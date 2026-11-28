@@ -110,13 +110,7 @@ async fn expect_msg(rx: &mut SwarmEventRx, want: MessageType, tag: &str) -> Goss
     let deadline = Duration::from_secs(20);
     let out = timeout(deadline, async {
         while let Some(ev) = rx.recv().await {
-            if let ViperSwarmEvent::Message {
-                msg,
-                source: _,
-                topic: _,
-                ..
-            } = ev
-            {
+            if let ViperSwarmEvent::Message { msg, .. } = ev {
                 if msg.msg_type == want {
                     return Some(msg);
                 }
@@ -368,13 +362,7 @@ async fn gossipsub_message_source_is_publisher_peer_id() {
     let deadline = Duration::from_secs(20);
     let source_on_b = timeout(deadline, async {
         while let Some(ev) = rx_b.recv().await {
-            if let ViperSwarmEvent::Message {
-                msg,
-                source,
-                topic: _,
-                ..
-            } = ev
-            {
+            if let ViperSwarmEvent::Message { msg, source, .. } = ev {
                 if msg.msg_type == MessageType::Transaction {
                     return source;
                 }

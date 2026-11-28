@@ -7,6 +7,7 @@
 
 pub mod ceremony;
 pub mod cold_storage;
+pub mod faucet;
 pub mod keygen;
 pub mod peer;
 pub mod snapshot;

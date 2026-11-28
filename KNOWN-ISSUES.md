@@ -5,11 +5,11 @@ author knows to be **incomplete**, **deferred**, or **accepted as risk**
 in this repository at the time of the public release. It is written for
 an external reviewer: if a limitation is not here, it is not known.
 
-Status of the network: **`viper-testnet-4` is live since 2026-11-16 — a TEST network**
-(no token, may be reset): a single validator run by the author, one public seed
+Status of the network: **`viper-testnet-5` (release v0.3.0) is the current public network — a TEST
+network** (test coins without value, may be reset): a single validator run by the author, one public seed
 (QUIC + TCP/TLS) and a full node serving the read API, on one cluster
 (`genesis/README.md` has the digest). §2 lists what was closed before genesis and what
-stays open. `viper-testnet-1`, `-2`, `-3` (2026-08-25 → 2026-11-16) and the chains that preceded them (`viper-pq-1`, `viper-research-1` and a
+stays open. `viper-testnet-1`, `-2`, `-3` and `-4` (from 2026-08-25) and the chains that preceded them (`viper-pq-1`, `viper-research-1` and a
 single-validator lab) are retired; §5 records what they taught.
 
 Conventions: `R-nn` accepted risk, `G-nn` gap to close before genesis,
@@ -65,7 +65,7 @@ Other open items that are not genesis blockers: the Quint model should state the
 
 | ID | Item | Why |
 |---|---|---|
-| D-01 | **Native token and fee economy.** Transfer, storage fund, slashing dispatch and fee revenue exist behind the `token_economics` Cargo feature and are compiled out of the public chain. The corresponding specifications are marked *Reserved*. | `viper-testnet-4` is a tokenless proof-of-authority network. There is no offering and nothing to buy; the feature stays dormant until a governance decision that is not on the roadmap. |
+| D-01 | **Test coins and fee economy.** Transfer, storage fund, slashing dispatch and fee revenue exist behind the `token_economics` Cargo feature, which is a crate default and is switched on in the `viper-testnet-5` release build. Some corresponding specifications may still be marked *Reserved*. | `viper-testnet-5` is a proof-of-authority network whose coins are test coins: no value, free from the faucet, wiped at every reset, not an offer of anything. The tokenless build (`--no-default-features`) remains supported for private deployments but cannot follow `viper-testnet-5` (different state root). |
 | D-02 | **Permissionless validator entry** (ADR-066 three-tier plan). | The testnet validator set is operator-run and admitted by the author; the `permissionless_enabled` parameter defaults to false at genesis. |
 | D-03 | **PQ-VRF** (ADR-062, reserved), **STARK signature aggregation** (ADR-061, reserved), **third signature family** (ADR-063, reserved), **FN-DSA** (ADR-067: `AlgId 0x0010` reserved, evaluation after FIPS 206 is final). | Each waits on a standard or on measured need; each has a reserved ADR slot with its trigger condition. |
 | D-04 | **Runtime addition of a signature algorithm** lands in two steps (ADR-049): governance registers the metadata, a coordinated software upgrade (ADR-031) teaches the binary the new `AlgId`. | The verifier dispatch is a static match by design; there is no plugin loading in a consensus binary. |
@@ -84,7 +84,7 @@ Other open items that are not genesis blockers: the Quint model should state the
 | V-02 | `vendor/libp2p-tls-pq`, `vendor/libp2p-quic-pq` | Patches of upstream `libp2p-tls` 0.6.2 and `libp2p-quic` 0.13.0 adding a `with_crypto_provider()` seam so `rustls-post-quantum` can be injected for the X25519MLKEM768 handshake (about 80 lines in total, behaviour-preserving). Dropped the day upstream `rust-libp2p#6236` lands. Submitting the diff upstream is an open follow-up. |
 | V-03 | `attack-modes` feature | Compiles the malicious-node behaviours used by `crates/pqcd/tests/malicious_node.rs`. Off by default; release builds must never enable it. |
 | V-04 | Two API routers | `pqcd api-serve` serves a read-only snapshot router (`crates/pqcd/src/api.rs`); the node runtime `pqcd devnet-serve` serves the live router (`crates/pqcd/src/devnet.rs`). The two route sets overlap but are not identical; `API.md` lists which endpoint lives where. Unifying them is a follow-up. |
-| V-05 | SDKs | `@v1p3r4llbl4ck/sdk` (npm) and `viper-pqchain` (PyPI) 0.3.0 are published (2026-04-25) and target the retired `viper-pq-1` API; they have not been re-tested against `viper-testnet-4`. Both must be re-aligned with `viper-testnet-4` and republished. |
+| V-05 | SDKs | `@v1p3r4llbl4ck/sdk` (npm) and `viper-pqchain` (PyPI) 0.3.0 are published (2026-04-25) and target the retired `viper-pq-1` API; they have not been re-tested against `viper-testnet-5`. Both must be re-aligned with `viper-testnet-5` and republished. |
 | V-06 | Ignored tests | 8 tests are `#[ignore]` on purpose: ACVP conformance and timing profiles (`pqc-crypto`, auditor evidence, run with `--ignored`), and two long three-node runs in `crates/pqcd/tests/product_workflows.rs` (gossipsub mesh formation, 20× determinism at 5–7 minutes) meant for explicit soaks. |
 | V-07 | Local devnet file names | `configs/producer.json`, `configs/follower-a.json`, `configs/follower-b.json` keep their historical file names; their `devnet.role` fields use the current vocabulary (`validator`, `full`). |
 

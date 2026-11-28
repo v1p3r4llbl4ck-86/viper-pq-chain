@@ -119,12 +119,15 @@ pub struct CeremonyConfig {
 
 /// An extra genesis account: label for the operator's records and the
 /// ML-DSA-65 public key (hex). The address is derived like a validator's
-/// (`derive_address(chain_id, alg_id, pk)`); balance = `genesis_balance`;
-/// key permissions VAULT | ATTESTATION | KEY_MGMT (no governance).
+/// (`derive_address(chain_id, alg_id, pk)`); balance = `balance`, or
+/// `genesis_balance` when unset (a test-network faucet wants far more than a
+/// validator bond); key permissions VAULT | ATTESTATION | KEY_MGMT (no
+/// governance).
 #[derive(Debug, Clone)]
 pub struct ServiceAccount {
     pub label: String,
     pub public_key_hex: String,
+    pub balance: Option<u128>,
 }
 
 /// A service account resolved against the chain id.
@@ -134,6 +137,10 @@ pub struct ServiceAccountEntry {
     pub address_hex: String,
     pub public_key_hex: String,
     pub alg_id: u16,
+    /// Genesis balance override (venom); `None` = the ceremony's
+    /// `genesis_balance`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<u128>,
 }
 
 /// FIPS 204 ML-DSA-65 public key size — the only algorithm the ceremony
@@ -167,6 +174,7 @@ pub fn derive_service_accounts(
                 address_hex: hex::encode(derive_address(chain_id_bytes, alg_id, &pk)),
                 public_key_hex: hex::encode(&pk),
                 alg_id: alg_id.as_u16(),
+                balance: sa.balance,
             })
         })
         .collect()
@@ -446,7 +454,7 @@ fn build_node_json(
             }],
         })).chain(service_accounts.iter().map(|a| serde_json::json!({
             "address_hex": a.address_hex,
-            "balance":     cfg.genesis_balance,
+            "balance":     a.balance.unwrap_or(cfg.genesis_balance),
             "nonce":       0,
             "keys": [{
                 "alg_id":           a.alg_id,

@@ -686,6 +686,9 @@ pub(super) async fn handle_account_nonce(
                 "address": address_hex,
                 "nonce": account.nonce,
                 "balance": account.balance.to_string(),
+                // 0 = keyless (created by a transfer, not yet claimed with
+                // `vault_create`): it can receive but not sign.
+                "keys": account.keys.0.len(),
             })),
         )
             .into_response(),

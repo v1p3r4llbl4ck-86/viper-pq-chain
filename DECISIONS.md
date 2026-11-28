@@ -2544,3 +2544,60 @@ skipped, when token economics are off), or fund operator services at genesis.
   wanted it gets its own ADR and a hard fork, not a patch.
 - The public networks keep the fee parameters of genesis; `base_fee` is not a knob to reach
   zero.
+
+## ADR-073 - The Public Test Network Runs With Test Coins; A Keyless Account Can Be Claimed
+
+**Date:** 2026-11-28 · **Status:** Accepted · **Supersedes in part:** ADR-072 (for the public test network)
+
+### Context
+
+`viper-testnet-1` to `-4` ran tokenless: the release binaries were built with
+`--no-default-features`, so transfers, the storage fund and economic slashing were compiled
+out and the only funded accounts were those written at genesis (ADR-072). That kept the
+network honest about what it was, and it also meant that nobody outside the operator could
+exercise the transaction path: no way to obtain a balance, so no way to sign anything that
+pays a fee. A test network whose protocols cannot be tested by its users tests little.
+
+Switching the feature on exposed a second problem. A `token_transfer` to an address that is
+not in state creates it implicitly with an empty KeySet; the code comment says "cannot sign
+until key_add or vault_create". `key_add` needs a signature the account cannot produce, and
+`vault_create` rejected any address already in state (`AccountExists`). Coins sent to someone
+who had not yet opened an account were stranded for good.
+
+### Decision
+
+1. **The public test network is built with the default feature set** (`token_economics` on):
+   `RELEASE_FEATURES = --features hybrid-kem-tls`. `viper-testnet-5` (release v0.3.0) is the
+   first such network. Its coins are **test coins**: no value, not for sale, handed out free
+   by a faucet, wiped at every reset. The feature set stays consensus-relevant: every node of
+   one network must be built with the same one, and the release image is the release binary.
+   The tokenless build remains a supported build for private or research deployments.
+2. **A faucet is part of the node binary** (`pqcd faucet-serve`): one genesis-funded service
+   account (`pqcd ceremony --service-account <label>:<pk>[:<balance>]`) opens the caller's
+   account and sends it a fixed amount, one request per address and per client address per
+   cooldown, served one at a time (an account has one nonce).
+3. **`vault_create` claims a pristine keyless account.** When the address derived from
+   `(chain_id, alg_id, pk)` already exists with no keys, nonce 0, no policy, the EOA template
+   and no auth data, the key is installed on it and the balance is kept. Anything else at that
+   address still fails with `AccountExists`.
+
+### Why the claim is safe
+
+The address commits to the public key: only the key an address was derived from can ever be
+installed there, whoever pays for the transaction. The claim adds no power `vault_create` did
+not already have — any funded account could always open the account of any public key it knew,
+choosing the key's permissions; that remains true and is a property to revisit before any
+network that carries value (see Consequences).
+
+### Consequences
+
+- State transition change: a network must not mix nodes from before and after v0.3.0. It lands
+  with a new chain id, like every consensus-relevant change so far.
+- `vault_create` still lets a third party choose `allowed_tx_types` for a key that is not
+  theirs. On a test network this is a nuisance at worst; a self-signed proof of possession in
+  the payload would close it and is the open item of this ADR.
+- The faucet's limits are per address and per client address, in memory. They bound
+  generosity, not abuse by someone with many addresses: the coins are worthless by design and
+  the faucet account is large.
+- Public wording changes from "no token" to "test coins, no value": README, WHITEPAPER §13,
+  the onboarding guide, the join script and the release notes say so in the same words.

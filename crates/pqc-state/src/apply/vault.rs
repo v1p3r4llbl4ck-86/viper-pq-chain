@@ -17,11 +17,21 @@ use pqc_types::{
 /// - `pk_bytes` length must match `expected_pk_size(alg_id)`
 /// - `valid_from_height` ≥ current block height
 /// - SLH-DSA genesis key must have `allowed_tx_types = 0x00000004`
-/// - `new_address` must not already exist in state
+/// - `new_address` must not already exist in state — except as a *keyless*
+///   account (see "Claim" below)
 ///
 /// State transition:
 /// - create account at `new_address` with `balance=0`, `nonce=0`
 /// - genesis key: `key_version=1`, `status=Pending` (→ Active at `valid_from_height`)
+///
+/// Claim (SPEC-OPS-001 §5.3, ADR-073): a `token_transfer` to an address that
+/// is not in state creates it implicitly with an empty KeySet ("cannot sign
+/// until key_add or vault_create"). `key_add` needs a signature the account
+/// cannot produce, so `vault_create` is the only way in: when the derived
+/// address already exists as a pristine keyless EOA (no keys, nonce 0, no
+/// policy, no auth data) the key is installed on it and the balance is kept.
+/// The address commits to `(chain_id, alg_id, pk)`, so only the holder of
+/// that public key can ever be installed there.
 pub fn apply_vault_create(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyError> {
     let payload = decode_vault_create_payload(&tx.payload)?;
 
@@ -61,10 +71,13 @@ pub fn apply_vault_create(store: &mut StateStore, tx: &Transaction) -> Result<()
         &payload.pk_bytes,
     ));
 
-    // Account must not already exist
-    if store.get_account(&new_address).is_some() {
-        return Err(ApplyError::AccountExists);
-    }
+    // Account must not already exist — unless it is a pristine keyless EOA
+    // left behind by an implicit-creation transfer, which this tx claims.
+    let claimed_balance = match store.get_account(&new_address) {
+        None => None,
+        Some(existing) if is_claimable_keyless(existing) => Some(existing.balance),
+        Some(_) => return Err(ApplyError::AccountExists),
+    };
 
     let key_status = if store.block_height() >= payload.valid_from_height {
         KeyStatus::Active
@@ -74,7 +87,7 @@ pub fn apply_vault_create(store: &mut StateStore, tx: &Transaction) -> Result<()
 
     let account = Account {
         address: new_address,
-        balance: 0,
+        balance: claimed_balance.unwrap_or(0),
         nonce: 0,
         keys: KeySet(vec![KeyEntry {
             alg_id,
@@ -97,12 +110,34 @@ pub fn apply_vault_create(store: &mut StateStore, tx: &Transaction) -> Result<()
 
     tracing::info!(
         address = %account.address.to_hex(),
+        claimed = claimed_balance.is_some(),
         "vault_create applied"
     );
 
-    store.insert_account(account);
+    if claimed_balance.is_some() {
+        let address = account.address.clone();
+        let existing = store
+            .get_account_mut(&address)
+            .ok_or(ApplyError::AccountExists)?;
+        *existing = account;
+        store.commit_account_mutation(&address);
+    } else {
+        store.insert_account(account);
+    }
 
     Ok(())
+}
+
+/// A keyless account that `vault_create` may claim: exactly what
+/// `token_transfer` creates implicitly and nothing that has ever been
+/// configured or has ever signed.
+fn is_claimable_keyless(account: &Account) -> bool {
+    account.keys.0.is_empty()
+        && account.nonce == 0
+        && account.policy_version == 0
+        && account.policy_hash.is_none()
+        && account.verifier_template_id == pqc_types::account::VERIFIER_TEMPLATE_ID_EOA
+        && account.auth_data.is_empty()
 }
 
 struct VaultCreatePayload {

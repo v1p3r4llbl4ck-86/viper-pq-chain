@@ -1,15 +1,17 @@
 # Architecture
 
 > **Status (2026-11)**: the **as-built** description of the code that runs
-> `viper-testnet-4`, the current public test network (live since 2026-11-16;
-> `viper-testnet-1`, `-2` and `-3` are retired). The protocol architecture is ADR-053 (BlockHeader v1, ForkDigest signing
+> `viper-testnet-5`, the current public test network (release v0.3.0;
+> `viper-testnet-1` to `-4` are retired; `-4` ran from 2026-11-16). The protocol architecture is ADR-053 (BlockHeader v1, ForkDigest signing
 > domains, chain-id-bound addresses, hash registry, binary Merkle state tree,
 > sync-committee light client), proven on the private chains that preceded the
 > release and carried forward unchanged. Forward-looking items are marked
 > "Forward:" with a pointer to their ADR. The normative contract is the `specs/`
 > corpus; this file is the system-level orientation. **Token-economics modules**
-> (transfer, storage fund, equivocation slashing dispatch) sit behind the dormant
-> `token_economics` Cargo feature and are compiled out of the public chain.
+> (transfer, storage fund, equivocation slashing dispatch) sit behind the
+> `token_economics` Cargo feature (a crate default): the `viper-testnet-5` release build has
+> them on, with test coins that have no value; a build with `--no-default-features` compiles
+> them out and computes a different state root.
 
 ## Architectural Intent
 
@@ -34,7 +36,7 @@ Viper PQ Chain is a post-quantum-native L1 whose product is trust infrastructure
 | Client or wallet | creates signed transactions and manages keys | must be algorithm-aware (`alg_id`, `key_version`) from day one |
 | Gateway or status page | exposes public read APIs and the chain status page | `rpc` nodes serve the read API; the public status page is a separate website outside this repository; it takes no part in consensus |
 
-The infrastructure and deployment model for these roles — runtime (Linux process, systemd), topology, storage layout, secrets handling, and automation — is defined by the Helm chart (`charts/viper-pq-chain/README.md`) (ADR-016 for the original model). The 3-host `viper-research-1` cluster was decommissioned in 2026-07; the current public deployment is `viper-testnet-4` (one validator). Routine ops are described in `docs/operators/RUNBOOK.md`.
+The infrastructure and deployment model for these roles — runtime (Linux process, systemd), topology, storage layout, secrets handling, and automation — is defined by the Helm chart (`charts/viper-pq-chain/README.md`) (ADR-016 for the original model). The 3-host `viper-research-1` cluster was decommissioned in 2026-07; the current public deployment is `viper-testnet-5` (one validator). Routine ops are described in `docs/operators/RUNBOOK.md`.
 
 ## Layered Architecture
 
@@ -139,11 +141,11 @@ Reference platform: Ubuntu 22.04 LTS (Linux 6.8.0-107-generic VM), AMD Ryzen 7 7
 
 Viper PQ Chain runs a BFT design with a constrained validator set so PQ commit material does not overwhelm every block. The chain is **semantic PoA** (PoS-shaped data structures with hardcoded `self_bond = 1` for all validators per the 2026-05-11 pivot, see the private planning notes) — `select_epoch_proposer` is pure RANDAO modulo and unaffected by stake; on-chain validator-staking lifecycle stays compiled under the `token_economics` feature and is reactivatable if a future genesis re-introduces a token. The first implementation is Tendermint/CometBFT-like (Prevote → Precommit → Commit), normatively specified in `specs/consensus.md` (SPEC-CONSENSUS-001, ADR-027); a HotStuff-like linear-communication evolution remains the documented later optimization path (ADR-007).
 
-Validator set sizing — the launch posture of `viper-testnet-4` and the forward growth path (ADR-013, retained for protocol-redesign discipline):
+Validator set sizing — the launch posture of `viper-testnet-4` (and `viper-testnet-5`, same shape) and the forward growth path (ADR-013, retained for protocol-redesign discipline):
 
 | Topology | Validator count | Quorum (2/3+1) | ML-DSA-65 commit | SLH-DSA-SHAKE-192s commit |
 |-------|----------------|----------------|-----------------|---------------|
-| `viper-testnet-4` at genesis, 2026-11-16 (author's validator; outside nodes run as full nodes, validator admission is not open yet) | 1 | 1 | ~3.3 KB | ~16 KB |
+| `viper-testnet-4` at genesis, 2026-11-16, retired; `viper-testnet-5` is launched the same way (author's validator; outside nodes run as full nodes, validator admission is not open yet) | 1 | 1 | ~3.3 KB | ~16 KB |
 | private chains 2026-04 → 2026-08 (retired) | 3 | 3 | ~10 KB | ~49 KB |
 | Forward: controlled growth | 24 | ~17 | ~56 KB | ~276 KB |
 | Forward: stress ceiling | 50 | ~34 | ~110 KB | ~552 KB |

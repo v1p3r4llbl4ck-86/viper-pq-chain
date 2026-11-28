@@ -88,6 +88,7 @@ fn rate_limited_node_config(
         rate_limit: RateLimitConfig {
             max_requests_per_window: max_requests,
             window_secs,
+            client_ip_header: None,
         },
         libp2p: None,
         sender_budget: Default::default(),

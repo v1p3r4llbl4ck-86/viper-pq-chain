@@ -15,13 +15,14 @@
 #   4. prints the command that starts the node, or installs a systemd unit when run as root
 #      with --systemd.
 #
-# THIS IS A TEST NETWORK. There is no token and nothing of value on it; it can be reset at
-# any time (a reset means a new chain id and a new genesis — re-run this script).
+# THIS IS A TEST NETWORK. Its coins are test coins: no value, not for sale, free from the
+# faucet, wiped at every reset. It can be reset at any time (a reset means a new chain id
+# and a new genesis — re-run this script).
 #
 # Options:
 #   --dir DIR        where config, data and the binary go (default: ~/.viper-testnet,
 #                    or /var/lib/viper-testnet with --systemd)
-#   --network NAME   network to join (default: viper-testnet-4)
+#   --network NAME   network to join (default: viper-testnet-5)
 #   --version vX.Y.Z release to download (default: latest)
 #   --systemd        install and start a systemd unit (root only)
 #   --api-public     bind the read API on 0.0.0.0 instead of 127.0.0.1
@@ -30,7 +31,7 @@
 set -euo pipefail
 
 REPO="v1p3r4llbl4ck-86/viper-pq-chain"
-NETWORK="viper-testnet-4"
+NETWORK="viper-testnet-5"
 DIR=""
 VERSION="latest"
 SYSTEMD=0

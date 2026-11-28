@@ -613,6 +613,10 @@ impl LiveNodeState {
         }
         let window = Duration::from_secs(self.rate_limit.window_secs);
         let now = Instant::now();
+        if self.ip_rate_limiter.len() >= 16_384 {
+            self.ip_rate_limiter
+                .retain(|_, (_, start)| now.duration_since(*start) < window);
+        }
         let entry = self.ip_rate_limiter.entry(ip).or_insert((0, now));
         // Reset the window if it has expired.
         if now.duration_since(entry.1) >= window {

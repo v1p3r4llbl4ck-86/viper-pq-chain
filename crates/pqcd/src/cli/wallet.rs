@@ -56,6 +56,13 @@ pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
                 );
                 i += 2;
             }
+            "--network" => {
+                chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
+                    args.get(i + 1)
+                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                )?);
+                i += 2;
+            }
             _ => bail!("unknown flag: {}", args[i]),
         }
     }
@@ -133,6 +140,13 @@ pub fn cmd_wallet_import_mnemonic(args: &[String]) -> Result<()> {
                 );
                 i += 2;
             }
+            "--network" => {
+                chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
+                    args.get(i + 1)
+                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                )?);
+                i += 2;
+            }
             _ => bail!("unknown flag: {}", args[i]),
         }
     }
@@ -208,6 +222,13 @@ pub fn cmd_wallet_import_seed(args: &[String]) -> Result<()> {
                 );
                 i += 2;
             }
+            "--network" => {
+                chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
+                    args.get(i + 1)
+                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                )?);
+                i += 2;
+            }
             _ => bail!("unknown flag: {}", args[i]),
         }
     }
@@ -259,6 +280,109 @@ pub fn cmd_wallet_address(args: &[String]) -> Result<()> {
         "Address (testnet): {}",
         pqc_crypto::address_to_bech32m(&addr_bytes, "vpt")?
     );
+    Ok(())
+}
+
+/// `pqcd wallet balance <keystore-path | address> --node <url>`
+///
+/// Balance, nonce and whether the account can sign (a keyless account was
+/// created by a transfer and still has to be opened with `vault_create`).
+pub async fn cmd_wallet_balance(args: &[String]) -> Result<()> {
+    use pqcd::wallet::Keystore;
+
+    const USAGE: &str = "Usage: pqcd wallet balance <keystore-path | address> --node <url>";
+    let who = args.get(3).context(USAGE)?;
+    let node = match (args.get(4).map(String::as_str), args.get(5)) {
+        (Some("--node"), Some(url)) => url.trim_end_matches('/').to_string(),
+        _ => bail!(USAGE),
+    };
+    let address = if who.len() == 64 && who.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut out = [0u8; 32];
+        hex::decode_to_slice(who, &mut out).context("invalid hex address")?;
+        out
+    } else if let Some(addr) = pqc_crypto::bech32m_to_address(who) {
+        addr
+    } else {
+        Keystore::load(std::path::Path::new(who))?.address()?
+    };
+
+    let resp = reqwest::Client::new()
+        .get(format!("{node}/v1/accounts/{}", hex::encode(address)))
+        .send()
+        .await
+        .context("failed to reach node")?;
+    println!("Address (hex): {}", hex::encode(address));
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        println!("Not on chain yet: no balance, no key.");
+        return Ok(());
+    }
+    if !resp.status().is_success() {
+        bail!("node answered HTTP {}", resp.status());
+    }
+    let body: serde_json::Value = resp.json().await.context("failed to parse account")?;
+    println!(
+        "Balance (venom): {}",
+        body["balance"].as_str().unwrap_or("0")
+    );
+    println!("Nonce:           {}", body["nonce"].as_u64().unwrap_or(0));
+    match body["keys"].as_u64() {
+        Some(0) => println!("Keys:            none — open the account with vault-create to sign"),
+        Some(n) => println!("Keys:            {n}"),
+        None => {}
+    }
+    Ok(())
+}
+
+/// `pqcd wallet faucet <keystore-path> --url <faucet-url>`
+///
+/// Ask a test network's faucet (`pqcd faucet-serve`) to open this wallet's
+/// account and fund it. Only the public key leaves the machine.
+pub async fn cmd_wallet_faucet(args: &[String]) -> Result<()> {
+    use pqcd::wallet::Keystore;
+
+    const USAGE: &str = "Usage: pqcd wallet faucet <keystore-path> --url <faucet-url>";
+    let ks_path = args.get(3).context(USAGE)?;
+    let url = match (args.get(4).map(String::as_str), args.get(5)) {
+        (Some("--url"), Some(url)) => url.trim_end_matches('/').to_string(),
+        _ => bail!(USAGE),
+    };
+    let ks = Keystore::load(std::path::Path::new(ks_path))?;
+    let alg_id = ks.parsed_alg_id()?;
+
+    println!("Asking the faucet (it answers when the transactions are in a block)…");
+    let resp = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .context("failed to build the HTTP client")?
+        .post(&url)
+        .json(&serde_json::json!({
+            "public_key_hex": ks.public_key,
+            "alg_id": alg_id.as_u16(),
+            "address": ks.address,
+        }))
+        .send()
+        .await
+        .context("failed to reach the faucet")?;
+    let status = resp.status();
+    let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+    if !status.is_success() {
+        let message = body["error"]["message"].as_str().unwrap_or("no details");
+        bail!("the faucet refused (HTTP {status}): {message}");
+    }
+    println!("Address (hex):   {}", ks.address);
+    println!(
+        "Received (venom): {}",
+        body["amount_venom"].as_str().unwrap_or("?")
+    );
+    if let Some(tx) = body["vault_create_tx"].as_str() {
+        println!("Account opened:  tx {tx}");
+    }
+    if let Some(tx) = body["transfer_tx"].as_str() {
+        println!("Transfer:        tx {tx}");
+    }
+    if let Some(balance) = body["balance_venom"].as_str() {
+        println!("Balance (venom): {balance}");
+    }
     Ok(())
 }
 
@@ -1091,6 +1215,13 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
                 );
                 i += 2;
             }
+            "--network" => {
+                chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
+                    args.get(i + 1)
+                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                )?);
+                i += 2;
+            }
             "--fee" => {
                 let s = args.get(i + 1).context("--fee requires a value")?;
                 fee = s
@@ -1485,6 +1616,13 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
                         .context("--chain-id requires a hex string")?
                         .clone(),
                 );
+                i += 2;
+            }
+            "--network" => {
+                chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
+                    args.get(i + 1)
+                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                )?);
                 i += 2;
             }
             "--fee" => {
@@ -2009,6 +2147,13 @@ pub async fn cmd_wallet_rotate_peer_id(args: &[String]) -> Result<()> {
                         .context("--chain-id requires a hex string")?
                         .clone(),
                 );
+                i += 2;
+            }
+            "--network" => {
+                chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
+                    args.get(i + 1)
+                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                )?);
                 i += 2;
             }
             "--fee" => {

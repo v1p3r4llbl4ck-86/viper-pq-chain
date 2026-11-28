@@ -191,6 +191,7 @@ fn producer_config(data_dir: &Path, p2p_addr: &str) -> NodeConfig {
         rate_limit: RateLimitConfig {
             max_requests_per_window: 0, // disabled
             window_secs: 60,
+            client_ip_header: None,
         },
         libp2p: None,
         sender_budget: SenderBudgetConfig {

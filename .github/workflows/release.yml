@@ -2,8 +2,9 @@ name: release
 
 # Tag vX.Y.Z → release binaries (linux x86_64), container images on ghcr.io
 # signed with cosign (keyless), SBOMs, checksums, and a GitHub Release that
-# carries all of it. The release build is the public-chain build: no token
-# economics, hybrid post-quantum TLS on.
+# carries all of it. The release build is the public test-network build: test
+# coins on (the default feature set), hybrid post-quantum TLS on. The feature
+# set is consensus: a `--no-default-features` build computes another state root.
 on:
   push:
     tags: ["v*"]
@@ -16,7 +17,7 @@ env:
   # librocksdb-sys 0.16 (RocksDB 8.10) misses <cstdint> under the GCC of the
   # current GitHub-hosted images.
   CXXFLAGS: "-include cstdint"
-  RELEASE_FEATURES: --no-default-features --features hybrid-kem-tls
+  RELEASE_FEATURES: --features hybrid-kem-tls
 
 jobs:
   binaries:
@@ -159,6 +160,6 @@ jobs:
           files: dist/*
           generate_release_notes: true
           body: |
-            Release build of Viper PQ Chain (`--no-default-features --features hybrid-kem-tls`: no token economics, hybrid post-quantum TLS).
+            Release build of Viper PQ Chain (`--features hybrid-kem-tls`: default feature set — test coins on — and hybrid post-quantum TLS). Test network software: the coins of a test network have no value, cannot be bought or sold and are wiped at every reset.
             Binaries for Linux x86_64 with `SHA256SUMS`; `SHA256SUMS` and every tarball are signed keyless with Sigstore (`*.sigstore.json`, verify with `cosign verify-blob --bundle … --certificate-identity-regexp '^https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/.github/workflows/release.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com`); container images `ghcr.io/${{ github.repository_owner }}/pqcd` and `…/viper-archival-sidecar` tagged `${{ github.ref_name }}`, signed with cosign (keyless); CycloneDX SBOM attached.
             Licences: LICENSE.md (Apache-2.0 verification path, BUSL-1.1 node, CC BY 4.0 documents).

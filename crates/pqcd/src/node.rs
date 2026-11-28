@@ -148,6 +148,14 @@ pub struct RateLimitConfig {
     /// Rolling window duration in seconds. Default: 60.
     #[serde(default = "default_rate_limit_window_secs")]
     pub window_secs: u64,
+    /// Request header that carries the client address when the node sits behind
+    /// a reverse proxy (e.g. `cf-connecting-ip`, or `x-forwarded-for`, whose
+    /// first entry is used). Unset (default): the TCP peer address, which behind
+    /// a proxy is the proxy itself, so every client would share one bucket.
+    /// Set it ONLY when every request reaches the node through that proxy and
+    /// the proxy overwrites the header — otherwise a client can forge it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_ip_header: Option<String>,
 }
 
 fn default_rate_limit_max() -> u32 {
@@ -162,6 +170,7 @@ impl Default for RateLimitConfig {
         Self {
             max_requests_per_window: default_rate_limit_max(),
             window_secs: default_rate_limit_window_secs(),
+            client_ip_header: None,
         }
     }
 }

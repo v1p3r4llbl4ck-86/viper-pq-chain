@@ -14,9 +14,13 @@ serves two HTTP routers on port 26657:
   data directory. It overlaps with the runtime router but is not
   identical.
 
-On the public test network `viper-testnet-4` the read API of the author's full node is
-served at `https://pqchain.agwswebconsulting.it/v1/` (GET only; rate limited to 150 requests per 10 s per IP). To submit
-transactions, run your own node (`scripts/join-testnet.sh`).
+On the public test network `viper-testnet-5` the API of the author's full node is
+served at `https://pqchain.agwswebconsulting.it/v1/` (read routes are GET; `POST /v1/txs`
+submits a signed transaction; rate limited to 150 requests per 10 s per IP). Test coins come
+from the faucet at `https://pqchain.agwswebconsulting.it/faucet` (`GET` for info, `POST` with
+`{"public_key_hex": "<hex>"}` to open the account and receive 10,000,000 venom; one request per
+address and per client IP every 24 hours); see [docs/wallet-quickstart.md](docs/wallet-quickstart.md).
+You can also run your own node (`scripts/join-testnet.sh`).
 
 Four configuration flags in the `api` section of `node.json` gate parts
 of the runtime surface (`crates/pqcd/src/node.rs`, `ApiConfig`):
@@ -24,7 +28,7 @@ of the runtime surface (`crates/pqcd/src/node.rs`, `ApiConfig`):
 | Flag | Gates | Default in code | In `configs/roles/*.json` |
 |---|---|---|---|
 | `public_tx_submission` | `POST /v1/txs` | `true` | `true` for `full`, `rpc`, `sentry`, `archive`; `false` for `validator`, `bootnode` (and `single_node` by role default) |
-| `expose_token_state` | `/v1/accounts/{address}`, `/v1/accounts/{address}/attestations`, `/v1/fee-market` | `true` | `false` in every role config (no native token) |
+| `expose_token_state` | `/v1/accounts/{address}`, `/v1/accounts/{address}/attestations`, `/v1/fee-market` | `true` | `true` in the `full`, `rpc`, `sentry` and `archive` role configs; `false` for `validator` and `bootnode` |
 | `expose_notary_routes` | `/api/credentials/*`, `/api/proofs/*` | `true` | `false` in every role config (the notary is a separate, private deployment) |
 | `expose_peer_addresses` | `GET /v1/peers` | `false` | `false` in every role config; off by default and blocked on the public host |
 
@@ -184,19 +188,12 @@ Returns account state by address (hex-encoded 32-byte address, 64 chars).
   "address": "64-hex-chars",
   "balance": 49900,
   "nonce": 2,
-  "keys": [
-    {
-      "alg_id": 2,
-      "key_version": 1,
-      "valid_from_height": 0,
-      "status": "active",
-      "allowed_tx_types": 4294967295
-    }
-  ]
+  "keys": 1
 }
 ```
 
-Returns `400` for malformed address, `404` if not found.
+`keys` is the number of keys on the account; `0` means a keyless account (it can receive
+funds but cannot sign, see ADR-073). Returns `400` for malformed address, `404` if not found.
 
 ### GET /v1/attestations/{id}
 
@@ -447,7 +444,7 @@ The `data`/`meta` envelope below is the specified shape; the implemented routes 
 {
   "data": { },
   "meta": {
-    "network_id": "viper-testnet-4",
+    "network_id": "viper-testnet-5",
     "api_version": "v1",
     "height": 12345
   }
@@ -522,7 +519,7 @@ Returns network metadata and public health signal. Serves as the minimal status 
 
 ```json
 {
-  "network_id": "viper-testnet-4",
+  "network_id": "viper-testnet-5",
   "chain_id_hex": "76697065722d72657365617263682d31",
   "status": "live",
   "syncing": false,

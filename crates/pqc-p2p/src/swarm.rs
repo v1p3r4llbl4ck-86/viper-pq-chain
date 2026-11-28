@@ -955,14 +955,12 @@ async fn handle_swarm_event(
         }
         SwarmEvent::ConnectionClosed {
             peer_id,
-            num_established,
+            num_established: 0,
             ..
         } => {
-            if num_established == 0 {
-                let _ = event_tx
-                    .send(ViperSwarmEvent::PeerDisconnected(peer_id))
-                    .await;
-            }
+            let _ = event_tx
+                .send(ViperSwarmEvent::PeerDisconnected(peer_id))
+                .await;
         }
         _ => {}
     }

@@ -5,8 +5,8 @@ signature, key exchange and hash is a NIST post-quantum primitive, built
 for attestations and proof anchoring rather than for payments. This
 roadmap has three horizons: what was built and proven on the retired
 chains, what this public release is, and what the first public network
-needs. Dates appear only where they are facts; there is no token and
-nothing for sale.
+needs. Dates appear only where they are facts; the public test network has
+test coins without value, and there is nothing for sale.
 
 `ADR-nnn` refers to `DECISIONS.md`.
 
@@ -75,7 +75,13 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-4` (live since 2026-11-16, TEST network)
+## Now — `viper-testnet-5` (release v0.3.0, TEST network)
+
+`viper-testnet-5` replaces `viper-testnet-4` (live since 2026-11-16, retired with this release).
+The difference is that the release build now has the chain's test coins switched on
+(`token_economics` feature), so that anyone can try wallets, transfers, fees, opening accounts,
+validator registration with a bond and slashing; the faucet hands out the coins for free. They
+have no value and are wiped at every reset.
 
 One validator run by the author, one public seed reachable over **QUIC** (primary) and
 TCP/TLS 1.3, both with X25519MLKEM768; a full node serving the read API. Anyone can join
@@ -173,7 +179,7 @@ Open items with a reference; none is scheduled.
 - bridge-heavy interoperability
 - retail payment optimisation
 - ecosystem grants and expansion programmes
-- any native token: the `token_economics` feature and the *Reserved*
-  specifications stay dormant; there is no offering planned.
+- any real-value coin: the test coins of `viper-testnet-5` have no value and no offering is
+  planned; a build without the `token_economics` feature stays supported.
 
 Last updated: 2026-11-16.

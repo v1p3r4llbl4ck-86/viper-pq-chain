@@ -197,8 +197,8 @@ fn build_live_chain() -> (StateStore, Vec<StoredBlock>, Vec<BlockHash>) {
     let sender = Address([0xA1; 32]);
     let recipient = Address([0xB2; 32]);
 
-    let mut base_ts = 1_710_000_000u64;
     for height in 1..=4u64 {
+        let base_ts = 1_710_000_000u64 + (height - 1);
         let tx = transfer_tx(sender.clone(), recipient.clone(), height - 1, height as u8);
         admit(&mut pool, &live_state, &tx);
         let result: BlockExecutionResult = proposer
@@ -206,7 +206,6 @@ fn build_live_chain() -> (StateStore, Vec<StoredBlock>, Vec<BlockHash>) {
             .expect("block assembly must succeed");
         chain.append_block(&result).expect("append must succeed");
         roots.push(result.state_root.clone());
-        base_ts += 1;
     }
 
     let stored: Vec<StoredBlock> = chain.blocks_in_order().into_iter().cloned().collect();

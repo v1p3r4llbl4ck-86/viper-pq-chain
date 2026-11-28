@@ -6,7 +6,7 @@ Licensed CC BY 4.0 (see `LICENSE.md`). The node binary is source-available under
 BUSL-1.1; the verification-path crates are Apache-2.0. Host names in examples are
 placeholders (`<host>`, `203.0.113.x`).
 
-`viper-testnet-4` (a TEST network: no token, may be reset) is live since 2026-11-16, created with
+`viper-testnet-5` (a TEST network: test coins without value, may be reset) is live since 2026-11-16, created with
 `pqcd ceremony`; §11 tells how to join it. Everything else in this runbook works on a laptop.
 
 ## Contents
@@ -40,7 +40,7 @@ Hardware for a local devnet or a full node: 2 CPU cores, 4 GiB RAM (the build is
 RAM-hungry), 40 GiB disk. A validator on a real network needs far more disk: at
 the 500 ms block time of the reference configs every block carries ~3.3 KB of
 ML-DSA-65 commit signature per validator, so even an empty chain grows by several
-GB a day (`viper-testnet-4` uses 6000 ms blocks and one validator: roughly 50 MB
+GB a day (`viper-testnet-5` uses 6000 ms blocks and one validator: roughly 50 MB
 a day of commit signatures). Size validator and
 archive storage for indefinite retention; full and rpc nodes prune (§15).
 
@@ -58,6 +58,12 @@ cargo build --release -p pqcd --bin pqcd        # release build — use it for e
 ./target/release/pqcd version                   # "pqcd <version>"
 sudo install -m 0755 target/release/pqcd /usr/local/bin/pqcd
 ```
+
+The public network `viper-testnet-5` runs the release build
+`cargo build --release -p pqcd --features hybrid-kem-tls` (default features on, test coins
+included). The feature set is consensus-relevant: a node built with `--no-default-features`
+(the tokenless build, still supported for private or research deployments) computes a different
+state root and cannot follow `viper-testnet-5`.
 
 A VM install script is not shipped in this repository; create the `pqchain` system user and copy the binary to `/usr/local/bin/pqcd` yourself.
 
@@ -117,17 +123,17 @@ Top level:
 | Key | Meaning |
 |---|---|
 | `node_id` | Unique name of this node. Feeds the deterministic libp2p PeerId (`pqcd peer-id <node_id>`). `$VIPER_NODE_ID` overrides it at start-up (the chart sets it from the pod name). |
-| `chain_id_hex` | Hex of the chain id string, e.g. `python3 -c "print('viper-testnet-4'.encode().hex())"`. Identical on every node; every transaction must carry it. |
+| `chain_id_hex` | Hex of the chain id string, e.g. `python3 -c "print('viper-testnet-5'.encode().hex())"`. Identical on every node; every transaction must carry it. |
 | `anchor_prev_hash_hex` | 32-byte genesis anchor. `0000…0000` for a fresh genesis; identical on every node. |
 | `data_dir` | Absolute path; the RocksDB store lives in `<data_dir>/rocksdb`. Distinct per node on a shared host. |
 | `fee_params` | `base_fee`, `byte_fee`, `sigverify_fee_v_a/_b/_c`, `exec_fee_per_gas`. Byte-for-byte identical on every node or `state_root` diverges at the first block. |
 | `genesis_accounts[]` | Initial account state: `address_hex`, `balance`, `nonce`, `keys[]` (`alg_id`, `pk_hex`, `key_version`, `valid_from_height`, `status`, `allowed_tx_types`). Identical on every node. |
 | `api_listen_addr` | `"0.0.0.0:26657"` to serve the HTTP API; absent = no API server. Validators and bootnodes bind `127.0.0.1:26657`. |
 | `p2p_listen_addr`, `peers[]` | Legacy HTTP transport (local devnet only). `peers[].node_id` must equal the peer's top-level `node_id`. |
-| `rate_limit` | Per-IP limit on `POST /v1/txs`: `max_requests_per_window` (100), `window_secs` (60). `0` disables. |
+| `rate_limit` | Per-IP limit on `POST /v1/txs`: `max_requests_per_window` (100), `window_secs` (60). `0` disables. Behind a reverse proxy set `client_ip_header` (e.g. `cf-connecting-ip`; for `x-forwarded-for` the first entry is used) — only when every request goes through that proxy and it overwrites the header, otherwise clients can forge it. Unset, the limit keys on the TCP peer, i.e. the proxy. |
 | `sender_budget` | Per-sender admission budget: `max_txs_per_window` (50), `window_secs` (60). `0` disables. |
 | `api.public_tx_submission` | Register `POST /v1/txs`. Default true; `false` on validators and bootnodes (a start-up warning names a mismatch). |
-| `api.expose_token_state` | Register `/v1/accounts/*` and `/v1/fee-market`. `false` on a tokenless chain. |
+| `api.expose_token_state` | Register `/v1/accounts/*` and `/v1/fee-market`. `false` on a tokenless chain (a build without `token_economics`); `true` on `viper-testnet-5`. |
 | `api.expose_notary_routes` | Register the `/api/credentials/*` and `/api/proofs/*` overlay. |
 | `api.expose_peer_addresses` | Register `GET /v1/peers` (connected peers with IP and transport). Default `false`. Meant for a seed whose API is internal; never expose it publicly (the public ingress blocks it). |
 
@@ -136,7 +142,7 @@ Top level:
 | Key | Meaning |
 |---|---|
 | `role` | One of the seven roles in §2. |
-| `block_time_ms` | Block interval. 6000 ms on `viper-testnet-4` (use `genesis/viper-testnet-4/full.json`); the local devnet and `configs/roles/*.json` use 500 ms. |
+| `block_time_ms` | Block interval. 6000 ms on `viper-testnet-5` (use `genesis/viper-testnet-5/full.json`); the local devnet and `configs/roles/*.json` use 500 ms. |
 | `sync_interval_ms` | Catch-up poll interval for non-validators; 100 ms on a LAN, 500–1000 ms across the internet. |
 | `proposer_address_hex` | Fee recipient / proposer identity. |
 | `validators[]` | Static validator set: `node_id`, `address_hex`, `sig_alg_id` (2 = ML-DSA-65), `public_key_hex`, optional `commit_seed_hex` (local devnet validator only) and `archival_sk_hex`. Same set and order on every node. |
@@ -404,7 +410,7 @@ new chain is created with `pqcd ceremony`, which generates genesis, validator
 secrets and one `node.json` per role into a values file:
 
 ```sh
-pqcd ceremony --chain-id viper-testnet-4 --validators 3 --block-time-ms 500 \
+pqcd ceremony --chain-id viper-testnet-5 --validators 3 --block-time-ms 500 \
   --namespace viper --release-name viper \
   --image-repository <your-registry>/pqcd --image-tag <tag> \
   --output values-ceremony.json --secrets-output secrets-ceremony.yaml
@@ -431,28 +437,29 @@ mounted (`docker/README.md`).
 
 ## 11. Joining a network as an external operator
 
-This section describes joining `viper-testnet-4`, the public test network
+This section describes joining `viper-testnet-5`, the public test network
 (`scripts/join-testnet.sh` automates it for a `full` node); the procedure is the
 same for any chain started per §12.
 
 | Purpose | Address |
 |---|---|
 | Status page | `https://agwswebconsulting.it/en/viper-pq-chain/network/` |
-| Read API (GET only, rate limited) | `https://pqchain.agwswebconsulting.it/v1/status` |
+| Read API (GET, plus `POST /v1/txs`; rate limited) | `https://pqchain.agwswebconsulting.it/v1/status` |
+| Faucet (free test coins) | `https://pqchain.agwswebconsulting.it/faucet` (see [wallet-quickstart.md](../wallet-quickstart.md)) |
 | P2P seed | `boot1.pqchain.agwswebconsulting.it:26656` (UDP QUIC primary, TCP/TLS fallback) |
 
 ### 11.1 Choose a role
 
 Start as `full` (or `rpc` to serve reads only, `archive` for the whole history
 plus the RFC 3161 sidecar). Validators are admitted by the operators of the
-network (proof of authority). On `viper-testnet-4` validator admission is not
+network (proof of authority). On `viper-testnet-5` validator admission is not
 open: outside operators run `full`, `rpc` or `archive` nodes.
 
 ### 11.2 Prepare and start the node
 
 ```sh
 sudo install -d -m 0750 -o pqchain -g pqchain /var/lib/pqchain /etc/pqchain
-cp genesis/viper-testnet-4/full.json /etc/pqchain/node.json   # already carries the genesis constants and both seed multiaddrs
+cp genesis/viper-testnet-5/full.json /etc/pqchain/node.json   # already carries the genesis constants and both seed multiaddrs
 ```
 
 For another network, start from `configs/roles/full.json` and copy these from
@@ -562,7 +569,7 @@ your records. Bare hosts: build the same artefacts by hand.
 3. `devnet.validators[]` = the cohort (public fields only), identical on every
    node; `devnet.distributed_signing: true` and `keystore_path` on each validator.
 4. `genesis_accounts[]` as your chain requires (a tokenless chain still needs the
-   operator accounts with their keys).
+   operator accounts with their keys; with test coins you can also open accounts later).
 5. `fee_params` — keep the values from `configs/roles/*.json` unless you have
    re-benchmarked (`specs/fee-model.md`).
 6. One `configs/roles/<role>.json`-derived `node.json` per host, a
@@ -836,7 +843,7 @@ publisher.
 | Symptom | Fix |
 |---|---|
 | `connection refused` on 26657 | `api_listen_addr` absent, or the firewall. `ss -tnlp \| grep 26657`. |
-| 404 on `/v1/accounts/*` or `/v1/fee-market` | `api.expose_token_state: false` (tokenless chain). |
+| 404 on `/v1/accounts/*` or `/v1/fee-market` | `api.expose_token_state: false` (tokenless chain, i.e. a build without `token_economics`). |
 | 404/405 on `POST /v1/txs` | `api.public_tx_submission: false`; submit through a full/rpc node. |
 | 429 `RATE_LIMITED` | Per-IP `rate_limit` exceeded (100/60 s). Raise it, or back off client-side. |
 | 429 `SENDER_RATE_LIMITED` | Per-sender `sender_budget` exceeded (50/60 s). |

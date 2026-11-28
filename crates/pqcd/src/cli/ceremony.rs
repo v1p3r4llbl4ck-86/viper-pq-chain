@@ -154,21 +154,35 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
                 i += 2;
             }
             "--service-account" => {
-                // <label>:<ml-dsa-65 public key hex> — a funded genesis account
-                // for an operator service (repeatable). Get the key with
-                // `pqcd wallet public-key <keystore>`.
+                // <label>:<ml-dsa-65 public key hex>[:<balance venom>] — a
+                // funded genesis account for an operator service
+                // (repeatable). Get the key with
+                // `pqcd wallet public-key <keystore>`. Without a balance the
+                // account gets --genesis-balance.
                 let raw = args
                     .get(i + 1)
-                    .context("--service-account requires <label>:<public-key-hex>")?;
-                let (label, pk) = raw.split_once(':').context(
-                    "--service-account must be <label>:<public-key-hex> (e.g. notary:abcd…)",
+                    .context("--service-account requires <label>:<public-key-hex>[:<balance>]")?;
+                let mut parts = raw.splitn(3, ':');
+                let label = parts.next().unwrap_or_default();
+                let pk = parts.next().context(
+                    "--service-account must be <label>:<public-key-hex>[:<balance>] \
+                     (e.g. faucet:abcd…:1000000000000000)",
                 )?;
                 if label.is_empty() || pk.is_empty() {
                     bail!("--service-account: label and public key must both be non-empty");
                 }
+                let balance = parts
+                    .next()
+                    .map(|b| {
+                        b.replace('_', "").parse::<u128>().context(
+                            "--service-account: balance must be an unsigned integer (venom)",
+                        )
+                    })
+                    .transpose()?;
                 service_accounts.push(ServiceAccount {
                     label: label.to_string(),
                     public_key_hex: pk.to_string(),
+                    balance,
                 });
                 i += 2;
             }

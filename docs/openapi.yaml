@@ -1,27 +1,28 @@
 openapi: "3.0.3"
 info:
   title: Viper Chain API
-  version: "0.2.5"
+  version: "0.3.0"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
-    L1. The current public network is `viper-testnet-4` (live since
-    2026-11-16; a test network that may be reset, no token, nothing has
-    monetary value). `chain_id_hex` is the hex of the ASCII chain id, e.g.
-    `76697065722d746573746e65742d34`. Not every documented route is served on
+    L1. The current public network is `viper-testnet-5` (release v0.3.0,
+    replacing the retired `viper-testnet-4`; a test network that may be
+    reset, with test coins that have no monetary value). `chain_id_hex` is
+    the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d35`. Not every documented route is served on
     every node: see the server descriptions below. Use these
     endpoints to query chain state, submit transactions, look up
     attestations / proofs / governance receipts, manage verifiable
     credentials, and anchor proofs.
     The published SDK 0.3.0 (TS + Python) targets the retired `viper-pq-1`
-    API and has not been re-tested against `viper-testnet-4`.
+    API and has not been re-tested against `viper-testnet-5`.
 
 servers:
   - url: https://pqchain.agwswebconsulting.it
     description: >
-      Public read API of viper-testnet-4: GET only, rate limited to 150 requests
-      per 10 s per IP. Routes under `/api/credentials`, `/api/proofs`,
-      `/api/notarize`, `/api/verify`, the token-state routes (`/v1/accounts`,
-      `/v1/fee-market`), `GET /v1/peers` and `POST /v1/txs` are not served here;
+      Public API of viper-testnet-5, rate limited to 150 requests per 10 s per
+      IP. Read routes are GET; the token-state routes (`/v1/accounts`,
+      `/v1/fee-market`) and `POST /v1/txs` (submit a signed transaction) are
+      served here. Routes under `/api/credentials`, `/api/proofs`,
+      `/api/notarize`, `/api/verify` and `GET /v1/peers` are not served here;
       they are available only on a node that enables the matching `api.*` flag.
   - url: http://localhost:26657
     description: Local devnet node (default API port)
@@ -95,7 +96,7 @@ paths:
                 $ref: "#/components/schemas/StatusResponse"
               example:
                 node_id: "validator-1"
-                chain_id: "viper-testnet-4"
+                chain_id: "viper-testnet-5"
                 height: 3462
                 tip_hash: "1c730e583768424c66b1312c70a062fadc41bf83670f94ca3f5604c236861a67"
                 state_root: "c69dce3dd8023da4a761e9cb1c5585910abbe906217e20ff070b0be62d2f80ea"
@@ -258,7 +259,7 @@ paths:
     get:
       tags: [Accounts]
       summary: Get account by address
-      description: Returns account balance and nonce for the given address (64-character hex).
+      description: Returns account balance, nonce and number of keys for the given address (64-character hex).
       operationId: getAccount
       parameters:
         - name: address
@@ -279,6 +280,7 @@ paths:
                 address: "087024f943f46283fbfffd2536313d74a87c39aee943f5b4dce88a6f1ba53cfc"
                 nonce: 2
                 balance: "49900"
+                keys: 1
         "400":
           description: Invalid address format
           content:
@@ -1119,7 +1121,7 @@ components:
       type: object
       description: >
         Returned by GET /v1/network. `chain_id` is the hex-encoded chain id
-        bytes (e.g. `viper-testnet-4` is `76697065722d746573746e65742d34`).
+        bytes (e.g. `viper-testnet-5` is `76697065722d746573746e65742d35`).
       properties:
         chain_id:
           type: string
@@ -1143,7 +1145,7 @@ components:
           type: string
         chain_id:
           type: string
-          description: Plain chain id string (e.g. `viper-testnet-4`)
+          description: Plain chain id string (e.g. `viper-testnet-5`)
         height:
           type: integer
           format: int64
@@ -1296,7 +1298,10 @@ components:
           type: integer
         balance:
           type: string
-          description: Balance as decimal string
+          description: Balance as decimal string (venom, test coins)
+        keys:
+          type: integer
+          description: Number of keys on the account; 0 means a keyless account (it can receive but not sign)
 
     # ── Validators ─────────────────────────────────────────────────────────────
     Validator:
@@ -1314,7 +1319,7 @@ components:
           enum: [candidate, active, jailed, unbonding, exited]
         self_bond:
           type: string
-          description: Reserved (token economics, not active on the public chain); always "0" on viper-testnet-4
+          description: Bond in venom (test coins, no value); "0" for validators seeded at genesis
         registered_height:
           type: integer
           format: int64

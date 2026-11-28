@@ -101,6 +101,7 @@ async fn main() -> Result<()> {
             let addr = args.get(3).map(String::as_str).unwrap_or("0.0.0.0:26657");
             cmd_api_serve(config_path, addr).await
         }
+        Some("faucet-serve") => cli::faucet::cmd_faucet_serve(&args).await,
         Some("devnet-serve") => {
             let config_path =
                 args.get(2).context("Usage: pqcd devnet-serve <node-config.json>")?;
@@ -146,6 +147,8 @@ async fn main() -> Result<()> {
                 Some("import-mnemonic") => cmd_wallet_import_mnemonic(&args),
                 Some("import-seed") => cmd_wallet_import_seed(&args),
                 Some("address") => cmd_wallet_address(&args),
+                Some("balance") => cmd_wallet_balance(&args).await,
+                Some("faucet") => cmd_wallet_faucet(&args).await,
                 Some("public-key") => cmd_wallet_public_key(&args),
                 Some("sign") => cmd_wallet_sign(&args),
                 Some("send") => cmd_wallet_send(&args).await,
@@ -158,7 +161,7 @@ async fn main() -> Result<()> {
                 Some("rotate-peer-id") => cmd_wallet_rotate_peer_id(&args).await,
                 Some("kem-init") => cmd_wallet_kem_init(&args),
                 Some("libp2p-init") => cmd_wallet_libp2p_init(&args),
-                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|register-validator|rotate-consensus-key|rotate-peer-id|kem-init|libp2p-init>"),
+                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|register-validator|rotate-consensus-key|rotate-peer-id|kem-init|libp2p-init>"),
             }
         }
         Some("version") | None => {
@@ -169,7 +172,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, faucet-serve, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }
@@ -190,6 +193,17 @@ pub(crate) fn resolve_chain_id_flag(flag: Option<String>) -> Result<Vec<u8>> {
         return hex::decode(env_val.trim()).context("VIPER_CHAIN_ID must be a valid hex string");
     }
     Ok(b"viper-pq-1".to_vec())
+}
+
+/// `--network <name>` is `--chain-id` for people: the chain id as it is
+/// written everywhere (`viper-testnet-5`), not its hex. Returns the hex the
+/// `--chain-id` path expects.
+pub(crate) fn network_flag_to_chain_id_hex(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("--network requires a chain id (e.g. viper-testnet-5)");
+    }
+    Ok(hex::encode(name.as_bytes()))
 }
 
 fn cmd_bootstrap(config_path: &str) -> Result<()> {

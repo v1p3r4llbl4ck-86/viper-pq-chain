@@ -62,7 +62,7 @@ docker buildx build \
 
 ## Running
 
-For joining `viper-testnet-4` with the image see the container recipe in [docs/validator-onboarding.md](../docs/validator-onboarding.md) (pin `ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.2.5`).
+For joining `viper-testnet-5` with the image see the container recipe in [docs/validator-onboarding.md](../docs/validator-onboarding.md) (pin `ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.3.0`).
 
 ```bash
 # pqcd — typically as a StatefulSet via the helm chart, but for a local

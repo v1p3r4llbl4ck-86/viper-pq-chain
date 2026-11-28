@@ -176,7 +176,7 @@ pub fn compute_genesis_validators_root(validators: &[(Address, AlgId, Vec<u8>)])
             )
         })
         .collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.sort_by_key(|e| e.0);
     let mut h = TaggedHasher::new(GENESIS_VALIDATORS_ROOT_DOMAIN);
     for (_, leaf) in &entries {
         h.push_chunk(leaf);

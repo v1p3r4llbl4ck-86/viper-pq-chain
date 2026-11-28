@@ -26,7 +26,7 @@
   },
   "api": {
     "public_tx_submission": true,
-    "expose_token_state": false,
+    "expose_token_state": true,
     "expose_notary_routes": false
   },
   "libp2p": {

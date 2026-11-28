@@ -425,6 +425,7 @@ fn service_accounts_land_in_every_node_json_with_the_chain_derived_address() {
     // with a balance on a tokenless network.
     let seed = [0x51u8; 32];
     let pk = ml_dsa_public_key_from_seed(AlgId::MlDsa65, &seed).unwrap();
+    let faucet_pk = ml_dsa_public_key_from_seed(AlgId::MlDsa65, &[0x52u8; 32]).unwrap();
     let cfg = CeremonyConfig {
         chain_id: "viper-pq-ceremony-test".into(),
         validators: 1,
@@ -435,11 +436,24 @@ fn service_accounts_land_in_every_node_json_with_the_chain_derived_address() {
         release_name: "viper-test".into(),
         namespace: "viper".into(),
         deploy_token: None,
-        service_accounts: vec![ServiceAccount {
-            label: "notary".into(),
-            public_key_hex: hex::encode(&pk),
-        }],
+        service_accounts: vec![
+            ServiceAccount {
+                label: "notary".into(),
+                public_key_hex: hex::encode(&pk),
+                balance: None,
+            },
+            ServiceAccount {
+                label: "faucet".into(),
+                public_key_hex: hex::encode(&faucet_pk),
+                balance: Some(1_000_000_000_000_000),
+            },
+        ],
     };
+    let faucet_address = hex::encode(derive_address(
+        b"viper-pq-ceremony-test",
+        AlgId::MlDsa65,
+        &faucet_pk,
+    ));
     let (values, validators, _) = generate_ceremony_values(&cfg).unwrap();
     let expected = hex::encode(derive_address(
         b"viper-pq-ceremony-test",
@@ -455,7 +469,17 @@ fn service_accounts_land_in_every_node_json_with_the_chain_derived_address() {
         )
         .unwrap();
         let accounts = parsed["genesis_accounts"].as_array().unwrap();
-        assert_eq!(accounts.len(), 2, "{role}: validator + service account");
+        assert_eq!(accounts.len(), 3, "{role}: validator + service accounts");
+        // A service account may carry its own genesis balance (a faucet).
+        let faucet = accounts
+            .iter()
+            .find(|a| a["address_hex"] == faucet_address)
+            .unwrap_or_else(|| panic!("{role}: faucet account missing"));
+        assert_eq!(
+            faucet["balance"],
+            serde_json::json!(1_000_000_000_000_000u128),
+            "{role}"
+        );
         let acc = accounts
             .iter()
             .find(|a| a["address_hex"] == expected)
@@ -474,8 +498,10 @@ fn service_accounts_land_in_every_node_json_with_the_chain_derived_address() {
         assert_eq!(key["allowed_tx_types"], 7, "{role}");
     }
     let summary = values["_service_accounts"].as_array().unwrap();
-    assert_eq!(summary.len(), 1);
+    assert_eq!(summary.len(), 2);
     assert_eq!(summary[0]["label"], "notary");
+    assert_eq!(summary[1]["label"], "faucet");
+    assert_eq!(summary[1]["address_hex"], faucet_address);
     assert_eq!(summary[0]["address_hex"], expected);
 }
 
@@ -494,6 +520,7 @@ fn a_service_account_with_a_malformed_public_key_is_rejected() {
         service_accounts: vec![ServiceAccount {
             label: "broken".into(),
             public_key_hex: "abcd".into(),
+            balance: None,
         }],
     };
     let err = generate_ceremony_values(&cfg).unwrap_err().to_string();

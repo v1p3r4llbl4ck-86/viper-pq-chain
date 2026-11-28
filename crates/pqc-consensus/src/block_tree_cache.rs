@@ -157,7 +157,7 @@ impl BlockTreeCache {
             return Vec::new();
         };
         let mut hashes: Vec<&BlockHash> = set.iter().collect();
-        hashes.sort_by(|a, b| a.0.cmp(&b.0));
+        hashes.sort_by_key(|h| h.0);
         hashes
             .into_iter()
             .filter_map(|h| self.entries.get(h))

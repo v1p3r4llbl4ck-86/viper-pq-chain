@@ -805,6 +805,83 @@ fn token_transfer_creates_recipient_implicitly() {
     );
 }
 
+/// ADR-073: the keyless account an implicit-creation transfer leaves behind
+/// is claimed by a `vault_create` carrying the public key its address commits
+/// to — the key is installed, the balance is kept.
+#[test]
+fn vault_create_claims_keyless_account_and_keeps_balance() {
+    let funder_addr = Address([0xAA; 32]);
+    let pk = vec![0x42u8; 1_952];
+    let claimed_addr = Address(pqc_crypto::derive_address(CHAIN_ID, AlgId::MlDsa65, &pk));
+
+    let mut store = StateStore::new();
+    // vault_create derives the address from the store's chain id.
+    store.set_chain_id(CHAIN_ID.to_vec());
+    let mut funder = creator_account(funder_addr.clone(), 0);
+    funder.balance = 5_000_000;
+    store.insert_account(funder);
+
+    let transfer = Transaction {
+        tx_version: 1,
+        chain_id: CHAIN_ID.to_vec(),
+        msg_type: MsgType::TokenTransfer,
+        sender: funder_addr.clone(),
+        nonce: 0,
+        fee: 0,
+        fee_tip: 0,
+        gas_limit: 100_000,
+        payload: transfer_payload(&claimed_addr, 300),
+        sig_alg_id: AlgId::MlDsa65,
+        sig_key_version: 1,
+        signature: vec![0u8; 3_309],
+    };
+    apply_tx(&mut store, &transfer, exec_ctx(&transfer)).expect("transfer must apply");
+    assert!(store.get_account(&claimed_addr).unwrap().keys.0.is_empty());
+    let root_keyless = store.state_root();
+
+    let vault = Transaction {
+        tx_version: 1,
+        chain_id: CHAIN_ID.to_vec(),
+        msg_type: MsgType::VaultCreate,
+        sender: funder_addr.clone(),
+        nonce: 1,
+        fee: 0,
+        fee_tip: 0,
+        gas_limit: 500_000,
+        payload: cbor_map(vec![
+            (1, CborVal::Int(AlgId::MlDsa65.as_u16() as u64)),
+            (2, CborVal::Bytes(pk.clone())),
+            (3, CborVal::Int(allowed_tx::ALL as u64)),
+            (4, CborVal::Int(0)),
+        ]),
+        sig_alg_id: AlgId::MlDsa65,
+        sig_key_version: 1,
+        signature: vec![0u8; 3_309],
+    };
+    let result = apply_tx(&mut store, &vault, exec_ctx(&vault)).expect("claim must apply");
+    assert_eq!(result.status, ExecutionStatus::Applied);
+
+    let claimed = store.get_account(&claimed_addr).expect("account stays");
+    assert_eq!(claimed.balance, 300, "the claim keeps the balance");
+    assert_eq!(claimed.nonce, 0);
+    assert_eq!(claimed.keys.0.len(), 1);
+    assert_eq!(claimed.keys.0[0].pk_bytes.as_ref() as &[u8], &pk[..]);
+    assert_ne!(
+        store.state_root(),
+        root_keyless,
+        "the installed key must be committed to the state root"
+    );
+
+    // A second vault_create for the same key finds a keyed account.
+    let mut again = vault.clone();
+    again.nonce = 2;
+    let err = apply_tx(&mut store, &again, exec_ctx(&again)).unwrap_err();
+    assert!(
+        matches!(err, crate::error::ApplyError::AccountExists),
+        "got: {err}"
+    );
+}
+
 #[test]
 fn token_transfer_rejects_self_transfer() {
     let addr = Address([0xAA; 32]);

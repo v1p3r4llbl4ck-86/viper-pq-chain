@@ -615,7 +615,7 @@ pub fn apply_archival_record_submit<V: SignatureVerifier>(
     // `ArchivalRecord` uses parallel `signer_addresses` + `slh_signatures`
     // vecs rather than a `Vec<(Address, Sig)>`; we split after sorting.
     let mut sig_set = payload.slh_sig_set;
-    sig_set.sort_by(|a, b| a.0 .0.cmp(&b.0 .0));
+    sig_set.sort_by_key(|e| e.0 .0);
     sig_set.dedup_by(|a, b| a.0 .0 == b.0 .0);
     let signer_addresses: Vec<[u8; 32]> = sig_set.iter().map(|(a, _)| a.0).collect();
     let slh_signatures: Vec<Vec<u8>> = sig_set.into_iter().map(|(_, s)| s).collect();

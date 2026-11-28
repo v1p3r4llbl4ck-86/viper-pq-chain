@@ -38,15 +38,33 @@ pub(super) struct TxSubmitErrorBody {
 
 // ── Tx submission handler ─────────────────────────────────────────────────────
 
+/// Client address for the per-IP limit: the configured proxy header when it
+/// holds a valid address (first entry of a comma-separated list), otherwise
+/// the TCP peer.
+fn client_ip(header: Option<&str>, headers: &axum::http::HeaderMap, peer: IpAddr) -> IpAddr {
+    header
+        .and_then(|name| headers.get(name))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        .unwrap_or(peer)
+}
+
 pub(super) async fn handle_tx_submit(
     State(state): State<SharedLiveNodeState>,
     ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<TxSubmitRequest>,
 ) -> Response {
     // Per-IP rate limit check — only POST /v1/txs is limited.
     {
         let mut guard = state.lock().await;
-        if guard.check_and_record_ip_request(peer_addr.ip()) {
+        let client_ip = client_ip(
+            guard.rate_limit.client_ip_header.as_deref(),
+            &headers,
+            peer_addr.ip(),
+        );
+        if guard.check_and_record_ip_request(client_ip) {
             let window_secs = guard.rate_limit.window_secs;
             let max = guard.rate_limit.max_requests_per_window;
             return (
@@ -228,5 +246,35 @@ pub(super) fn tx_error_code(err: &TxError) -> (&'static str, StatusCode) {
         TxError::TxTooLarge(_) => ("INVALID_PAYLOAD", StatusCode::BAD_REQUEST),
         TxError::PayloadInvalid(_) => ("INVALID_PAYLOAD", StatusCode::BAD_REQUEST),
         TxError::FeeBelowMarket { .. } => ("FEE_BELOW_MARKET", StatusCode::BAD_REQUEST),
+    }
+}
+
+#[cfg(test)]
+mod client_ip_tests {
+    use super::client_ip;
+    use axum::http::HeaderMap;
+    use std::net::IpAddr;
+
+    #[test]
+    fn header_used_only_when_configured_and_valid() {
+        let peer: IpAddr = "10.42.0.7".parse().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert("cf-connecting-ip", "203.0.113.9".parse().unwrap());
+        h.insert(
+            "x-forwarded-for",
+            "198.51.100.4, 10.42.0.1".parse().unwrap(),
+        );
+        assert_eq!(client_ip(None, &h, peer), peer);
+        assert_eq!(
+            client_ip(Some("cf-connecting-ip"), &h, peer),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(
+            client_ip(Some("x-forwarded-for"), &h, peer),
+            "198.51.100.4".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(client_ip(Some("x-real-ip"), &h, peer), peer);
+        h.insert("x-bad", "not-an-ip".parse().unwrap());
+        assert_eq!(client_ip(Some("x-bad"), &h, peer), peer);
     }
 }
