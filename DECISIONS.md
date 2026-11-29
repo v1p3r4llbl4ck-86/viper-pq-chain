@@ -299,7 +299,7 @@ Exception: a minimal public network status endpoint — chain status, current he
 
 ## ADR-015 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-016 - Linux-First Direct Process Runtime; No Container Or Orchestration Layer In Scope
 
@@ -413,7 +413,7 @@ The three deferred "High" items (StubVerifier in mempool, FeeParams zeroed, no t
 
 ## ADR-019 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-020 - Phase 3 `consensus_key_rotate` Implementation: Record-Only With Static Validator Config Gap
 
@@ -519,7 +519,7 @@ The Phase 4 backlog opens with:
 
 ## ADR-022 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-023 - Declare Phase 4 Exit: Hardening and Audit Readiness Complete
 
@@ -583,15 +583,15 @@ The following items are accepted Phase 5 risks; they are explicitly acknowledged
 
 ## ADR-024 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-025 — withdrawn from the public record
 
-Token-economics reserve (genesis allocation). This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve (genesis allocation). This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-026 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-027 - Adopt Tendermint-like BFT Consensus with PQ Signatures
 
@@ -933,11 +933,11 @@ Keep FN-DSA in the registry as Active (future-proofing). Do NOT implement FN-DSA
 
 ## ADR-037 — withdrawn from the public record
 
-Private CI infrastructure. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Private CI infrastructure. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-038 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-039 - ProposalStatus::ExecutionFailed — New Governance Execution Failure State
 
@@ -969,7 +969,7 @@ The `ExecutionFailed` state is terminal and observable via `GET /v1/governance/r
 
 ## ADR-040 — withdrawn from the public record
 
-Private deployment history. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Private deployment history. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-041 - P2P Layer Phase 8 — libp2p + QUIC + X25519MLKEM768
 
@@ -1249,7 +1249,7 @@ Migration plan. Devnet-2 keeps the config allow-list (no migration cost). Testne
 
 ## ADR-048 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-049 - AddAlgorithm Governance Proposal (Runtime Registry Extension)
 
@@ -1772,7 +1772,7 @@ Implementation is staged across nine tasks (TASK-207..215), targeted under the n
 
 ## ADR-055 — withdrawn from the public record
 
-Business planning. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Business planning. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-056 - Chart Deploy Ceremony Tooling (`pqcd ceremony` Subcommand)
 
@@ -2266,15 +2266,15 @@ Adds a 3rd algorithm (foundational diversity beyond ML-DSA + SLH-DSA — preferr
 
 ## ADR-064 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-065 — withdrawn from the public record
 
-Token-economics reserve (validator-set economics). This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve (validator-set economics). This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-066 — withdrawn from the public record
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (there is no token, and the validator set is operator-run).
+Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
 
 ## ADR-067 - FN-DSA Evaluation Post-FIPS-206-Final + AlgId 0x0010 Reservation
 

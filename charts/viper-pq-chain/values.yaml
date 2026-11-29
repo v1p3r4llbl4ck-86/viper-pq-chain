@@ -26,7 +26,7 @@ image:
 # ============================================================================
 chain:
   # Logical chain id of a local/dev install. The public test network
-  # (`viper-testnet-4`) is deployed from ceremony values, not from these defaults.
+  # (`viper-testnet-5`) is deployed from ceremony values, not from these defaults.
   id: viper-pq-2-test
 
   # Block target time in ms (informational — actual config is in node.json).

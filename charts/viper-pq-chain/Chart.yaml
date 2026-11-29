@@ -7,7 +7,7 @@ description: |
 
   For Kubernetes dev/test clusters and test networks. It deploys new
   networks (testnets, pilots, audit environments); the public
-  `viper-testnet-4` is deployed with it.
+  `viper-testnet-5` is deployed with it.
 type: application
 
 # Chart version — independent from app version, bumped on every chart change.

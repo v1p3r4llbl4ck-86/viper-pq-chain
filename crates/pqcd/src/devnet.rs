@@ -1637,7 +1637,7 @@ pub fn print_demo_chain_banner() {
 ║                                                                        ║
 ║   • One operator, one validator: no Byzantine fault tolerance yet      ║
 ║   • No external security audit (consensus / crypto / p2p)              ║
-║   • Test network: no token, nothing on it has monetary value           ║
+║   • Test coins only: no value, not for sale, wiped at every reset      ║
 ║   • The chain may be reset; do not rely on receipts or attestations    ║
 ║                                                                        ║
 ║  See KNOWN-ISSUES.md and SECURITY.md in the repository                 ║
@@ -1646,7 +1646,7 @@ pub fn print_demo_chain_banner() {
     eprintln!("{banner}");
     tracing::warn!(
         target: "viper.demo_banner",
-        "research test network — single operator, no external audit, no token; \
+        "research test network — single operator, no external audit, test coins only (no value); \
          not a production chain (see KNOWN-ISSUES.md)"
     );
 }
