@@ -918,6 +918,7 @@ impl RocksDbChainStore {
         &self,
         bytes: &[u8],
         chain_id: &[u8],
+        fork_digest: pqc_types::ForkDigest,
     ) -> Result<TrustedCheckpointMetadata, StorageError> {
         let record = decode_cbor_slice::<TrustedCheckpointRecord>(bytes, "<snapshot>")?;
         super::storage::check_state_format_version(record.version)?;
@@ -926,7 +927,7 @@ impl RocksDbChainStore {
             tip_hash: BlockHash(record.metadata.tip_hash),
             state_root: BlockHash(record.metadata.state_root),
         };
-        let state = record_into_state(record.state, chain_id)?;
+        let state = record_into_state(record.state, chain_id, fork_digest)?;
         if state.block_height() != metadata.height {
             return Err(StorageError::InvalidSnapshot(
                 "snapshot state height does not match metadata",
@@ -960,6 +961,7 @@ impl RocksDbChainStore {
         snapshot_bytes: &[u8],
         tail_block_bytes: &[Vec<u8>],
         chain_id: &[u8],
+        fork_digest: pqc_types::ForkDigest,
     ) -> Result<TrustedCheckpointMetadata, StorageError> {
         if self.chain.height() != 0 {
             return Err(StorageError::InvalidSnapshot(
@@ -975,7 +977,7 @@ impl RocksDbChainStore {
             tip_hash: BlockHash(record.metadata.tip_hash),
             state_root: BlockHash(record.metadata.state_root),
         };
-        let state = record_into_state(record.state, chain_id)?;
+        let state = record_into_state(record.state, chain_id, fork_digest)?;
         if state.block_height() != metadata.height {
             return Err(StorageError::InvalidSnapshot(
                 "snapshot state height does not match metadata",
@@ -1141,9 +1143,11 @@ impl RocksDbChainStore {
         fee_dist: pqc_state::FeeDistributionParams,
         validator_pool: Vec<pqc_types::account::Address>,
     ) -> Result<CheckpointRecoveryResult, StorageError> {
-        if let Some((metadata, checkpoint_state)) =
-            find_latest_checkpoint_with_state(&self.db, genesis_state.chain_id())?
-        {
+        if let Some((metadata, checkpoint_state)) = find_latest_checkpoint_with_state(
+            &self.db,
+            genesis_state.chain_id(),
+            genesis_state.fork_digest(),
+        )? {
             let tail: Vec<StoredBlock> = self
                 .chain
                 .blocks_in_order()
@@ -1345,7 +1349,12 @@ impl RocksDbChainStore {
         // `record_into_state` uses it only to initialise `StateStore::chain_id`.
         // The chain_id is re-derived from genesis config after recovery; the
         // migration only touches schema fields, not chain_id-dependent logic.
-        let mut state = record_into_state(record.state, &[])?;
+        let mut state = record_into_state(
+            record.state,
+            &[],
+            // Re-serialised and discarded: this state never signs or verifies.
+            pqc_types::ForkDigest::viper_research_1(),
+        )?;
 
         // Run migration handlers from disk_version to STATE_FORMAT_VERSION.
         registry
@@ -1571,6 +1580,7 @@ fn find_latest_checkpoint_pair(
 fn find_latest_checkpoint_with_state(
     db: &DB,
     chain_id: &[u8],
+    fork_digest: pqc_types::ForkDigest,
 ) -> Result<Option<(TrustedCheckpointMetadata, StateStore)>, StorageError> {
     let checkpoints_cf = db.cf_handle(CF_CHECKPOINTS).expect("checkpoints CF");
     let mut iter = db.iterator_cf(&checkpoints_cf, IteratorMode::End);
@@ -1601,7 +1611,7 @@ fn find_latest_checkpoint_with_state(
             return Ok(None);
         }
 
-        let state = match record_into_state(record.state, chain_id) {
+        let state = match record_into_state(record.state, chain_id, fork_digest) {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(

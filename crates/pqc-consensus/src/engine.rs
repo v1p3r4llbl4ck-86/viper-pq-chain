@@ -34,6 +34,17 @@ pub struct AssemblyContext {
     pub proposer: Vec<u8>,
 }
 
+/// The signature verifier a proposer re-checks transaction authorization with
+/// at inclusion time. A newtype so `AssemblyConfig` can stay `Debug`.
+#[derive(Clone)]
+pub struct TxVerifier(pub std::sync::Arc<dyn pqc_crypto::SignatureVerifier + Send + Sync>);
+
+impl std::fmt::Debug for TxVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TxVerifier(..)")
+    }
+}
+
 /// Block assembly limits and fee distribution configuration.
 #[derive(Debug, Clone)]
 pub struct AssemblyConfig {
@@ -59,6 +70,13 @@ pub struct AssemblyConfig {
     pub fee_dist: FeeDistributionParams,
     /// Epoch configuration — controls epoch duration and unbonding period (ADR-042).
     pub epoch_config: EpochConfig,
+    /// When set, every transaction taken from the pool is checked again for
+    /// authorization (`pqc_tx::validate::authorize_tx`) against the state it is
+    /// about to execute on, and dropped if the check fails. Admission verified
+    /// it once, against an older state: a key revoked since then must not sign
+    /// its way into a block. A node sets this; `None` is for unit tests that
+    /// assemble blocks from unsigned fixtures.
+    pub tx_verifier: Option<TxVerifier>,
 }
 
 impl Default for AssemblyConfig {
@@ -69,6 +87,7 @@ impl Default for AssemblyConfig {
             validator_pool: Vec::new(),
             fee_dist: FeeDistributionParams::default(),
             epoch_config: EpochConfig::default(),
+            tx_verifier: None,
         }
     }
 }
@@ -78,6 +97,9 @@ impl Default for AssemblyConfig {
 pub enum SkipReason {
     BlockSizeLimit,
     ApplyFailed(ApplyError),
+    /// The transaction is no longer authorized by its sender (key revoked or
+    /// expired since admission, or a signature that does not verify).
+    NotAuthorized(pqc_tx::TxError),
 }
 
 /// A skipped transaction plus its reason.
@@ -154,6 +176,18 @@ pub fn assemble_block(
         if next_size > config.max_block_bytes {
             deferred.push(TxHash(entry.tx_hash));
             continue;
+        }
+
+        if let Some(TxVerifier(verifier)) = &config.tx_verifier {
+            if let Err(err) = pqc_tx::validate::authorize_tx(&entry.tx, &*store, verifier.as_ref())
+            {
+                pool.evict(&entry.tx_hash);
+                skipped.push(SkippedTx {
+                    tx_hash: TxHash(entry.tx_hash),
+                    reason: SkipReason::NotAuthorized(err),
+                });
+                continue;
+            }
         }
 
         // Wire the current AIMD adaptive base fee into the ExecutionContext fee_params

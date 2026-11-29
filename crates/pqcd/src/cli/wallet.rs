@@ -24,6 +24,32 @@ use pqc_crypto::alg::AlgId;
 
 use crate::resolve_chain_id_flag;
 
+mod long_term;
+pub use long_term::{cmd_wallet_attest_lt, cmd_wallet_lt_key_add};
+
+/// The signing-domain prefix of the chain behind `node` (ADR-053 §T1.2), read
+/// from its `/v1/status`. Everything a wallet signs for that chain starts from
+/// it; a node that does not publish one predates v0.4.0 and cannot be signed
+/// for by this binary.
+pub(crate) async fn fetch_fork_digest(
+    client: &reqwest::Client,
+    node: &str,
+) -> Result<pqc_types::ForkDigest> {
+    let url = format!("{}/v1/status", node.trim_end_matches('/'));
+    let body: serde_json::Value = client
+        .get(&url)
+        .send()
+        .await
+        .with_context(|| format!("failed to reach node at {url}"))?
+        .json()
+        .await
+        .with_context(|| format!("{url} did not answer with JSON"))?;
+    body["fork_digest"]
+        .as_str()
+        .and_then(pqc_types::ForkDigest::from_hex)
+        .with_context(|| format!("{url} publishes no fork_digest: the node is older than v0.4.0"))
+}
+
 pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
     use pqcd::wallet::{default_keystore_path, parse_alg_flag, Keystore};
 
@@ -59,7 +85,7 @@ pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
                 )?);
                 i += 2;
             }
@@ -143,7 +169,7 @@ pub fn cmd_wallet_import_mnemonic(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
                 )?);
                 i += 2;
             }
@@ -225,7 +251,7 @@ pub fn cmd_wallet_import_seed(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
                 )?);
                 i += 2;
             }
@@ -402,12 +428,17 @@ pub fn cmd_wallet_public_key(args: &[String]) -> Result<()> {
 pub fn cmd_wallet_sign(args: &[String]) -> Result<()> {
     use pqcd::wallet::Keystore;
 
-    let ks_path = args
-        .get(3)
-        .context("Usage: pqcd wallet sign <keystore-path> <unsigned-tx-cbor-hex>")?;
-    let unsigned_hex = args
-        .get(4)
-        .context("Usage: pqcd wallet sign <keystore-path> <unsigned-tx-cbor-hex>")?;
+    const USAGE: &str = "Usage: pqcd wallet sign <keystore-path> <unsigned-tx-cbor-hex> \
+--fork-digest <hex>   (the `fork_digest` of the target chain, from its /v1/status)";
+    let ks_path = args.get(3).context(USAGE)?;
+    let unsigned_hex = args.get(4).context(USAGE)?;
+    // Offline signing has no node to ask: the chain's signing-domain prefix
+    // is an argument, and a wrong one yields a signature the chain rejects.
+    let fork_digest = match (args.get(5).map(String::as_str), args.get(6)) {
+        (Some("--fork-digest"), Some(value)) => pqc_types::ForkDigest::from_hex(value)
+            .context("--fork-digest must be 8 hex characters")?,
+        _ => bail!("{USAGE}"),
+    };
 
     let ks = Keystore::load(std::path::Path::new(ks_path))?;
     let unsigned_cbor =
@@ -419,7 +450,7 @@ pub fn cmd_wallet_sign(args: &[String]) -> Result<()> {
         rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")?
     };
 
-    let signed_cbor = ks.sign_transaction(&passphrase, &unsigned_cbor)?;
+    let signed_cbor = ks.sign_transaction(&passphrase, &fork_digest, &unsigned_cbor)?;
     println!("{}", hex::encode(&signed_cbor));
     Ok(())
 }
@@ -566,7 +597,11 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
         .map_err(|e| anyhow::anyhow!("failed to encode unsigned tx: {e}"))?;
 
-    let signed_cbor = ks.sign_transaction(&passphrase, &unsigned_cbor)?;
+    let signed_cbor = ks.sign_transaction(
+        &passphrase,
+        &fetch_fork_digest(&client, &node).await?,
+        &unsigned_cbor,
+    )?;
 
     // Submit to node.
     let txs_url = format!("{}/v1/txs", node.trim_end_matches('/'));
@@ -850,7 +885,11 @@ pub async fn cmd_wallet_vault_create(args: &[String]) -> Result<()> {
 
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
         .map_err(|e| anyhow::anyhow!("failed to encode tx: {e}"))?;
-    let signed_cbor = funder_ks.sign_transaction(&passphrase, &unsigned_cbor)?;
+    let signed_cbor = funder_ks.sign_transaction(
+        &passphrase,
+        &fetch_fork_digest(&client, &node).await?,
+        &unsigned_cbor,
+    )?;
 
     let txs_url = format!("{}/v1/txs", node.trim_end_matches('/'));
     let tx_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &signed_cbor);
@@ -1080,6 +1119,7 @@ pub async fn cmd_wallet_archival_register(args: &[String]) -> Result<()> {
     let mut seed = ks.decrypt_seed(&passphrase)?;
     let signed_cbor = pqcd::archival::build_signed_register_archival_key_tx(
         chain_id_str.as_bytes(),
+        &fetch_fork_digest(&client, &node).await?,
         pqc_types::account::Address(sender_addr),
         alg_id,
         &seed,
@@ -1218,7 +1258,7 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
                 )?);
                 i += 2;
             }
@@ -1403,7 +1443,11 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
 
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
         .map_err(|e| anyhow::anyhow!("failed to encode unsigned register tx: {e}"))?;
-    let signed_cbor = ks.sign_transaction(&passphrase, &unsigned_cbor)?;
+    let signed_cbor = ks.sign_transaction(
+        &passphrase,
+        &fetch_fork_digest(&client, &node).await?,
+        &unsigned_cbor,
+    )?;
 
     // Submit the register tx.
     let txs_url = format!("{}/v1/txs", node.trim_end_matches('/'));
@@ -1429,6 +1473,7 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
         let mut seed = ks.decrypt_seed(&passphrase)?;
         let build_res = pqcd::archival::build_signed_register_archival_key_tx(
             &chain_id,
+            &fetch_fork_digest(&client, &node).await?,
             Address(sender_addr),
             alg_id,
             &seed,
@@ -1621,7 +1666,7 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
                 )?);
                 i += 2;
             }
@@ -1809,7 +1854,11 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
     };
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
         .map_err(|e| anyhow::anyhow!("encode unsigned rotation tx: {e}"))?;
-    let signed_cbor = cur_ks.sign_transaction(&passphrase, &unsigned_cbor)?;
+    let signed_cbor = cur_ks.sign_transaction(
+        &passphrase,
+        &fetch_fork_digest(&client, &node).await?,
+        &unsigned_cbor,
+    )?;
 
     let txs_url = format!("{}/v1/txs", node.trim_end_matches('/'));
     let tx_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &signed_cbor);
@@ -2152,7 +2201,7 @@ pub async fn cmd_wallet_rotate_peer_id(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-5)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
                 )?);
                 i += 2;
             }
@@ -2342,7 +2391,11 @@ pub async fn cmd_wallet_rotate_peer_id(args: &[String]) -> Result<()> {
     };
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
         .map_err(|e| anyhow::anyhow!("encode unsigned rotation tx: {e}"))?;
-    let signed_cbor = cur_ks.sign_transaction(&passphrase, &unsigned_cbor)?;
+    let signed_cbor = cur_ks.sign_transaction(
+        &passphrase,
+        &fetch_fork_digest(&client, &node).await?,
+        &unsigned_cbor,
+    )?;
 
     let txs_url = format!("{}/v1/txs", node.trim_end_matches('/'));
     let tx_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &signed_cbor);

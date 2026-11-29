@@ -29,6 +29,13 @@ pub struct ReplayResult {
 
 #[derive(Debug, Error)]
 pub enum ReplayError {
+    #[error("TX_NOT_AUTHORIZED at height {height}, tx index {tx_index}: {source}")]
+    TxNotAuthorized {
+        height: u64,
+        tx_index: usize,
+        #[source]
+        source: pqc_tx::TxError,
+    },
     #[error("HEIGHT_GAP: expected height {expected}, got {got}")]
     HeightGap { expected: u64, got: u64 },
     #[error("PARENT_HASH_MISMATCH at height {height}: expected {expected:?}, got {got:?}")]
@@ -142,6 +149,10 @@ pub fn replay_blocks_from_genesis(
 ///
 /// `fee_dist` and `validator_pool` MUST match the values used during original
 /// block production; a mismatch causes a `STATE_ROOT_MISMATCH` replay error.
+/// Replay blocks this node already holds on its own disk. Transaction
+/// signatures are not checked again: they were checked when the block entered
+/// this node. For blocks that come from the network use
+/// [`replay_remote_blocks_from_state`].
 pub fn replay_blocks_from_state(
     base_state: &StateStore,
     anchor_prev_hash: &BlockHash,
@@ -149,6 +160,52 @@ pub fn replay_blocks_from_state(
     fee_params: FeeParams,
     fee_dist: FeeDistributionParams,
     validator_pool: Vec<Address>,
+) -> Result<ReplayResult, ReplayError> {
+    replay_blocks_inner(
+        base_state,
+        anchor_prev_hash,
+        blocks,
+        fee_params,
+        fee_dist,
+        validator_pool,
+        None,
+    )
+}
+
+/// Replay blocks received from the network. Before a transaction is executed
+/// its authorization is checked against the state it executes on
+/// (`pqc_tx::validate::authorize_tx`): registered algorithm, existing sender,
+/// a key allowed to sign that transaction type at that height, a signature
+/// that verifies. A commit quorum says the validators agreed on the block; it
+/// does not excuse a full node from checking what the block contains.
+pub fn replay_remote_blocks_from_state(
+    base_state: &StateStore,
+    anchor_prev_hash: &BlockHash,
+    blocks: &[StoredBlock],
+    fee_params: FeeParams,
+    fee_dist: FeeDistributionParams,
+    validator_pool: Vec<Address>,
+    verifier: &dyn pqc_crypto::SignatureVerifier,
+) -> Result<ReplayResult, ReplayError> {
+    replay_blocks_inner(
+        base_state,
+        anchor_prev_hash,
+        blocks,
+        fee_params,
+        fee_dist,
+        validator_pool,
+        Some(verifier),
+    )
+}
+
+fn replay_blocks_inner(
+    base_state: &StateStore,
+    anchor_prev_hash: &BlockHash,
+    blocks: &[StoredBlock],
+    fee_params: FeeParams,
+    fee_dist: FeeDistributionParams,
+    validator_pool: Vec<Address>,
+    tx_verifier: Option<&dyn pqc_crypto::SignatureVerifier>,
 ) -> Result<ReplayResult, ReplayError> {
     verify_stored_blocks_structure(
         base_state.block_height().saturating_add(1),
@@ -188,6 +245,16 @@ pub fn replay_blocks_from_state(
                     expected: expected_hash.clone(),
                     got: actual_hash,
                 });
+            }
+
+            if let Some(verifier) = tx_verifier {
+                pqc_tx::validate::authorize_tx(tx, &state, verifier).map_err(|source| {
+                    ReplayError::TxNotAuthorized {
+                        height: stored.metadata.height,
+                        tx_index,
+                        source,
+                    }
+                })?;
             }
 
             let execution = apply_tx(

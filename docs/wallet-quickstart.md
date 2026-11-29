@@ -1,14 +1,14 @@
-# Wallet quickstart — `viper-testnet-5`
+# Wallet quickstart — `viper-testnet-6`
 
 Create a wallet, get test coins from the faucet, send a transaction and watch it land in a
 block. Ten minutes, one binary, no account anywhere.
 
-> **`viper-testnet-5` is a test network.** Its coins are test coins: they have no value, cannot be
+> **`viper-testnet-6` is a test network.** Its coins are test coins: they have no value, cannot be
 > bought or sold, are given out for free by the faucet and are wiped at every reset. Nothing here
 > is an offer of a crypto-asset or an investment. No guarantees: the network can be reset at any
 > time.
 
-You need the `pqcd` binary of release v0.3.0 or later
+You need the `pqcd` binary of release v0.4.0 or later
 ([releases](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/releases), Linux x86_64; verify it
 as the release notes say) or the container image `ghcr.io/v1p3r4llbl4ck-86/pqcd`. You do **not**
 need to run a node: the wallet talks to the public API.
@@ -20,7 +20,7 @@ NODE=https://pqchain.agwswebconsulting.it
 ## 1. Create a wallet
 
 ```bash
-pqcd wallet create --network viper-testnet-5 --output alice.json
+pqcd wallet create --network viper-testnet-6 --output alice.json
 ```
 
 It asks for a passphrase (or reads `VIPER_PASSPHRASE`), prints the recovery words once and
@@ -62,7 +62,7 @@ pqcd wallet balance alice.json --node $NODE
 ## 3. Send a transaction
 
 ```bash
-pqcd wallet create --network viper-testnet-5 --output bob.json
+pqcd wallet create --network viper-testnet-6 --output bob.json
 pqcd wallet send alice.json --to "$(pqcd wallet address bob.json | awk '/hex/{print $NF}')" \
   --amount 1000000 --node $NODE
 ```
@@ -111,6 +111,54 @@ DEBUG pqc_mempool::admission: tx admitted tx_hash=… sender=… pool_depth=1
 DEBUG pqc_state::apply::transfer: token_transfer applied sender=… recipient=… amount=1000000
  INFO pqcd::devnet::consensus_loops: block produced and committed height=… included=1 skipped=0
 ```
+
+## 6. A long-lived attestation (two signatures)
+
+An ordinary transaction carries one ML-DSA signature. For a record meant to be checked decades
+from now — a notarized document, a provenance record — there is a second profile
+(`attestation_create_lt`): a 384-bit fingerprint of the file, signed twice by your account, with
+ML-DSA and with SLH-DSA, a hash-based scheme that rests on different mathematics. It is valid
+only if both signatures verify.
+
+Your wallet already holds both keys: the second one is derived from the same seed, so the
+mnemonic you wrote down in step 1 backs up both. The account on chain does not know the second
+key yet. Add it once:
+
+```bash
+pqcd wallet lt-key-add wallet.json --node https://pqchain.agwswebconsulting.it
+```
+
+```text
+co-signing key: SLH-DSA-SHAKE-192s, 9a52…
+key_version: 2
+active from height: 1234 (now 1224)
+```
+
+A new key becomes active a few blocks later (about a minute). Then:
+
+```bash
+pqcd wallet attest-lt wallet.json --node https://pqchain.agwswebconsulting.it --file contract.pdf
+```
+
+```text
+fingerprint (sha3-384): ec01…
+signatures: 0x0002 (envelope, key version 1) + SLH-DSA-SHAKE-192s (co-signature, key version 2)
+fee: 91000
+attestation_id: 5f3c…
+included in a block
+```
+
+`GET /v1/attestations/<attestation_id>` returns the record. The file never leaves your machine:
+only its fingerprint is sent. `--hash` picks SHA-384, SHA3-512 or SHA-512 instead of SHA3-384;
+`--fingerprint <hex>` takes a fingerprint you computed yourself.
+
+This costs about thirty times an ordinary transaction, by design: the SLH-DSA signature is 16 KB
+and its verification is the expensive kind. Test coins are free; the price is there so the
+profile is used for records that deserve it.
+
+What the chain attests is that this fingerprint was anchored at this height by this account,
+with these two keys. It does not attest that the document is true, and on a test network that
+can be reset it does not attest for long.
 
 ## Limits worth knowing
 

@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{anyhow, Context, Result};
 use pqc_consensus::{vote_preimage, RocksDbChainStore, StoredBlock, VoteStep};
-use pqc_crypto::{ml_dsa_sign_with_seed, AlgId, CryptoError};
+use pqc_crypto::{ml_dsa_sign_with_seed_hedged, AlgId, CryptoError};
 use pqc_p2p::{
     BlockFetchByHashRequest, BlockFetchByHashRequestId, BlockFetchByHashResponse,
     BlockFetchRequest, BlockFetchRequestId, BlockFetchResponse, GossipMessage, MessageType,
@@ -687,6 +687,7 @@ pub async fn publish_if_enabled(handle: Option<&SwarmHandle>, msg: GossipMessage
 /// SPEC-CONSENSUS-001 §8.3 so future consumers can validate these votes
 /// once the full precommit path lands.
 pub fn build_signed_precommit(
+    fork_digest: &pqc_types::ForkDigest,
     sig_alg_id: AlgId,
     commit_seed: &[u8; 32],
     validator_address: [u8; 32],
@@ -694,15 +695,8 @@ pub fn build_signed_precommit(
     block_hash: [u8; 32],
 ) -> Result<SignedVote, CryptoError> {
     let round: u32 = 0;
-    let fork_digest = pqc_types::ForkDigest::viper_research_1();
-    let preimage = vote_preimage(
-        &fork_digest,
-        height,
-        round,
-        VoteStep::Precommit,
-        &block_hash,
-    );
-    let signature = ml_dsa_sign_with_seed(sig_alg_id, commit_seed, &preimage)?;
+    let preimage = vote_preimage(fork_digest, height, round, VoteStep::Precommit, &block_hash);
+    let signature = ml_dsa_sign_with_seed_hedged(sig_alg_id, commit_seed, &preimage)?;
     Ok(SignedVote {
         msg_type: MSG_TYPE_PRECOMMIT,
         height,

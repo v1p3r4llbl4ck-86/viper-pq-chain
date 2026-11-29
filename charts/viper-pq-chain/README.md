@@ -5,7 +5,7 @@ blockchain (FIPS 203/204/205 baseline) with a role-based topology,
 for Kubernetes dev/test clusters and test networks.
 
 > **Scope**: this chart deploys new networks (testnets, pilots, audit
-> environments); the public `viper-testnet-5` is deployed with it.
+> environments); the public `viper-testnet-6` is deployed with it.
 
 ---
 

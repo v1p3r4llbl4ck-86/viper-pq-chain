@@ -22,7 +22,7 @@
 # Options:
 #   --dir DIR        where config, data and the binary go (default: ~/.viper-testnet,
 #                    or /var/lib/viper-testnet with --systemd)
-#   --network NAME   network to join (default: viper-testnet-5)
+#   --network NAME   network to join (default: viper-testnet-6)
 #   --version vX.Y.Z release to download (default: latest)
 #   --systemd        install and start a systemd unit (root only)
 #   --api-public     bind the read API on 0.0.0.0 instead of 127.0.0.1
@@ -31,7 +31,7 @@
 set -euo pipefail
 
 REPO="v1p3r4llbl4ck-86/viper-pq-chain"
-NETWORK="viper-testnet-5"
+NETWORK="viper-testnet-6"
 DIR=""
 VERSION="latest"
 SYSTEMD=0

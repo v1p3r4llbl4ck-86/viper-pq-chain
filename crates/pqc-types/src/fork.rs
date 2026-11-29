@@ -110,6 +110,32 @@ impl ForkDigest {
             &VIPER_RESEARCH_1_GENESIS_VALIDATORS_ROOT,
         )
     }
+
+    /// The digest of a chain, from its genesis validator set: what a node
+    /// computes once at start-up from its configuration and then carries in
+    /// its state. Two chains with different genesis validators (or different
+    /// fork versions) get different digests, so nothing signed on one verifies
+    /// on the other.
+    ///
+    /// `validators` are `(operator address, consensus algorithm, consensus
+    /// public key)`; order does not matter.
+    pub fn from_genesis_validators(
+        fork_version: u32,
+        validators: &[(Address, AlgId, Vec<u8>)],
+    ) -> Self {
+        Self::compute(fork_version, &compute_genesis_validators_root(validators))
+    }
+
+    /// Parse the 8-hex-character form `/v1/status` publishes.
+    pub fn from_hex(s: &str) -> Option<Self> {
+        let bytes = hex::decode(s.trim().trim_start_matches("0x")).ok()?;
+        <[u8; 4]>::try_from(bytes.as_slice()).ok().map(Self)
+    }
+
+    /// 8 hex characters, as published by `/v1/status`.
+    pub fn to_hex(&self) -> String {
+        hex::encode(self.0)
+    }
 }
 
 /// Per-validator genesis leaf hash. Commits to immutable identity:

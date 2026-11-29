@@ -5,6 +5,7 @@
 //!
 //! - `pqcd bootstrap <node-config.json>` — bootstrap node state from persisted history
 //! - `pqcd status <node-config.json>`    — print chain status after bootstrap
+//! - `pqcd fork-digest <node-config.json>` — print the chain's fork digest (8 hex), for offline signing
 //! - `pqcd api-serve <node-config.json> [addr]` — start read/status HTTP API (default: 0.0.0.0:26657)
 //! - `pqcd devnet-serve <node-config.json>` — run the local multi-node devnet node runtime
 //! - `pqcd snapshot-export <node-config.json> <output-file>` — export current checkpoint as snapshot file
@@ -95,6 +96,13 @@ async fn main() -> Result<()> {
             let config_path = args.get(2).context("Usage: pqcd status <node-config.json>")?;
             cmd_status(config_path)
         }
+        Some("fork-digest") => {
+            let config_path =
+                args.get(2).context("Usage: pqcd fork-digest <node-config.json>")?;
+            let digest = pqcd::node::fork_digest_from_config_path(config_path.as_ref())?;
+            println!("{}", digest.to_hex());
+            Ok(())
+        }
         Some("api-serve") => {
             let config_path =
                 args.get(2).context("Usage: pqcd api-serve <node-config.json> [addr]")?;
@@ -159,9 +167,11 @@ async fn main() -> Result<()> {
                 Some("register-validator") => cmd_wallet_register_validator(&args).await,
                 Some("rotate-consensus-key") => cmd_wallet_rotate_consensus_key(&args).await,
                 Some("rotate-peer-id") => cmd_wallet_rotate_peer_id(&args).await,
+                Some("lt-key-add") => cmd_wallet_lt_key_add(&args).await,
+                Some("attest-lt") => cmd_wallet_attest_lt(&args).await,
                 Some("kem-init") => cmd_wallet_kem_init(&args),
                 Some("libp2p-init") => cmd_wallet_libp2p_init(&args),
-                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|register-validator|rotate-consensus-key|rotate-peer-id|kem-init|libp2p-init>"),
+                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|register-validator|rotate-consensus-key|rotate-peer-id|lt-key-add|attest-lt|kem-init|libp2p-init>"),
             }
         }
         Some("version") | None => {
@@ -196,12 +206,12 @@ pub(crate) fn resolve_chain_id_flag(flag: Option<String>) -> Result<Vec<u8>> {
 }
 
 /// `--network <name>` is `--chain-id` for people: the chain id as it is
-/// written everywhere (`viper-testnet-5`), not its hex. Returns the hex the
+/// written everywhere (`viper-testnet-6`), not its hex. Returns the hex the
 /// `--chain-id` path expects.
 pub(crate) fn network_flag_to_chain_id_hex(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
-        bail!("--network requires a chain id (e.g. viper-testnet-5)");
+        bail!("--network requires a chain id (e.g. viper-testnet-6)");
     }
     Ok(hex::encode(name.as_bytes()))
 }

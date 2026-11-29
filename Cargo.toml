@@ -18,7 +18,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 authors = ["Alberto Galassi <agalassi@agwswebconsulting.it>"]
 license = "Apache-2.0"
@@ -95,6 +95,17 @@ libp2p-tls = { path = "vendor/libp2p-tls-pq" }
 # the libp2p-tls patch above (libp2p-quic uses libp2p-tls for the underlying
 # TLS handshake). Same drop-trigger: libp2p/rust-libp2p#6236.
 libp2p-quic = { path = "vendor/libp2p-quic-pq" }
+
+# Hash-based signatures are thousands of SHAKE calls per signature: without
+# optimisation one SLH-DSA-SHAKE-192s signature takes minutes in a debug build,
+# and every test that signs with it pays that. Optimise just these crates in
+# dev and test builds. Release builds are unaffected.
+[profile.dev.package.slh-dsa]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
 
 [profile.release]
 opt-level = 3

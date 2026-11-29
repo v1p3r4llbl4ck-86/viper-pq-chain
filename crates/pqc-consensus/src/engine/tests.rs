@@ -280,3 +280,90 @@ fn assembler_is_deterministic_across_input_permutations() {
     assert_eq!(result_1.tx_root, result_2.tx_root);
     assert_eq!(result_1.bytes_used, result_2.bytes_used);
 }
+
+// ── Authorization is checked again at inclusion ───────────────────────────
+
+fn stub_tx_verifier() -> Option<TxVerifier> {
+    Some(TxVerifier(std::sync::Arc::new(StubVerifier)))
+}
+
+#[test]
+fn a_transaction_whose_key_was_revoked_after_admission_is_not_included() {
+    use pqc_types::keyset::KeyStatus;
+
+    let revoked_sender = Address([0xA1; 32]);
+    let honest_sender = Address([0xB2; 32]);
+
+    let mut store = StateStore::new();
+    store.insert_account(signer_account(
+        revoked_sender.clone(),
+        10_000,
+        0,
+        AlgId::MlDsa65,
+    ));
+    store.insert_account(signer_account(
+        honest_sender.clone(),
+        10_000,
+        0,
+        AlgId::MlDsa65,
+    ));
+
+    let mut pool = Mempool::new();
+    let stale = transfer_tx(
+        revoked_sender.clone(),
+        Address([0x11; 32]),
+        0,
+        100,
+        0,
+        0x01,
+        AlgId::MlDsa65,
+    );
+    let good = transfer_tx(
+        honest_sender,
+        Address([0x22; 32]),
+        0,
+        100,
+        0,
+        0x02,
+        AlgId::MlDsa65,
+    );
+    let stale_hash = admit(&mut pool, &store, &stale);
+    let good_hash = admit(&mut pool, &store, &good);
+
+    // The key is revoked after the transaction entered the pool.
+    let mut account = signer_account(revoked_sender.clone(), 10_000, 0, AlgId::MlDsa65);
+    account.keys.0[0].status = KeyStatus::Revoked;
+    store.insert_account(account);
+
+    let result = assemble_block(
+        &mut store,
+        &mut pool,
+        &base_context(1),
+        AssemblyConfig {
+            tx_verifier: stub_tx_verifier(),
+            ..AssemblyConfig::default()
+        },
+    )
+    .expect("assembly must succeed");
+
+    let included: Vec<[u8; 32]> = result.included.iter().map(|hash| hash.0).collect();
+    assert_eq!(included, vec![good_hash]);
+    assert_eq!(result.skipped.len(), 1);
+    assert_eq!(result.skipped[0].tx_hash.0, stale_hash);
+    assert!(matches!(
+        result.skipped[0].reason,
+        SkipReason::NotAuthorized(pqc_tx::TxError::KeyLookupFailed(_))
+    ));
+    assert_eq!(
+        store
+            .get_account(&revoked_sender)
+            .expect("account exists")
+            .balance,
+        10_000,
+        "a transaction that is not authorized must not move a coin"
+    );
+    assert!(
+        pool.is_empty(),
+        "the unauthorized transaction leaves the pool"
+    );
+}

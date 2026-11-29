@@ -309,7 +309,16 @@ impl Keystore {
     /// Decrypts the seed, derives the keypair, builds the preimage,
     /// signs, and assembles the signed transaction CBOR.
     /// Zeroizes all sensitive material after use.
-    pub fn sign_transaction(&self, passphrase: &str, unsigned_tx_cbor: &[u8]) -> Result<Vec<u8>> {
+    ///
+    /// `fork_digest` is the signing-domain prefix of the chain the transaction
+    /// is for (ADR-053 §T1.2): a node publishes it in `/v1/status`. A signature
+    /// made with another chain's digest does not verify.
+    pub fn sign_transaction(
+        &self,
+        passphrase: &str,
+        fork_digest: &pqc_types::ForkDigest,
+        unsigned_tx_cbor: &[u8],
+    ) -> Result<Vec<u8>> {
         let alg_id = self.parsed_alg_id()?;
         let mut xi = self.decrypt_seed(passphrase)?;
 
@@ -318,15 +327,15 @@ impl Keystore {
             .map_err(|e| anyhow::anyhow!("failed to decode unsigned tx: {e}"))?;
 
         // Build the signing preimage (SPEC-TX-001 §9 + ADR-053 §T1.2).
-        let fork_digest = pqc_types::ForkDigest::viper_research_1();
-        let preimage = pqc_tx::preimage::build_preimage(&fork_digest, &tx)
+        let preimage = pqc_tx::preimage::build_preimage(fork_digest, &tx)
             .map_err(|e| anyhow::anyhow!("failed to build preimage: {e}"))?;
 
-        // Sign.
-        let signature = pqc_crypto::ml_dsa_sign_with_seed(alg_id, &xi, &preimage)
-            .map_err(|e| anyhow::anyhow!("signing failed: {e}"))?;
-
+        // Sign — hedged ML-DSA (FIPS 204 with fresh randomness, ADR-074): two
+        // signatures over the same transaction differ, both verify.
+        let signature = pqc_crypto::sign::ml_dsa_sign_with_seed_hedged(alg_id, &xi, &preimage)
+            .map_err(|e| anyhow::anyhow!("signing failed: {e}"));
         xi.zeroize();
+        let signature = signature?;
 
         // Set signature fields on the transaction.
         tx.signature = signature;
@@ -337,6 +346,88 @@ impl Keystore {
             .map_err(|e| anyhow::anyhow!("failed to encode signed tx: {e}"))?;
 
         Ok(signed_cbor)
+    }
+
+    /// Public key of this wallet's co-signing key for long-lived attestations
+    /// (ADR-074): SLH-DSA-SHAKE-192s, derived from the same seed as the
+    /// account key, so the wallet's mnemonic backs up both. It is the key to
+    /// add to the account with `key_add` before the first
+    /// `attestation_create_lt`.
+    pub fn long_term_cosigning_public_key(&self, passphrase: &str) -> Result<Vec<u8>> {
+        let mut xi = self.decrypt_seed(passphrase)?;
+        let keypair = pqc_crypto::sign::slh_dsa_shake_192s_keypair_from_seed(&xi);
+        xi.zeroize();
+        let (pk, mut sk) =
+            keypair.map_err(|e| anyhow::anyhow!("co-signing key derivation failed: {e}"))?;
+        sk.zeroize();
+        Ok(pk)
+    }
+
+    /// Co-sign and sign an `attestation_create_lt` transaction (ADR-074).
+    ///
+    /// `unsigned_tx_cbor` is the transaction with every envelope field set
+    /// except the signature; its payload is replaced by `payload` with the
+    /// co-signature filled in. The co-signature is SLH-DSA-SHAKE-192s over
+    /// [`AttestationCreateLtPayload::cosig_preimage`], the envelope signature
+    /// is hedged ML-DSA over the whole transaction. `payload.cosig_alg_id`
+    /// must be SLH-DSA-SHAKE-192s and the keystore key ML-DSA-65 or -87.
+    pub fn sign_long_term_attestation(
+        &self,
+        passphrase: &str,
+        fork_digest: &pqc_types::ForkDigest,
+        unsigned_tx_cbor: &[u8],
+        mut payload: pqc_types::attestation_lt::AttestationCreateLtPayload,
+    ) -> Result<Vec<u8>> {
+        use pqc_types::attestation_lt::is_lt_envelope_alg;
+
+        let alg_id = self.parsed_alg_id()?;
+        if !is_lt_envelope_alg(alg_id) {
+            anyhow::bail!(
+                "a long-lived attestation needs an ML-DSA-65 or ML-DSA-87 account key, this keystore is 0x{:04x}",
+                alg_id.as_u16()
+            );
+        }
+        if payload.cosig_alg_id != AlgId::SlhDsaShake192s {
+            anyhow::bail!("this wallet co-signs with SLH-DSA-SHAKE-192s only");
+        }
+        let mut tx = pqc_tx::codec::decode_tx(unsigned_tx_cbor)
+            .map_err(|e| anyhow::anyhow!("failed to decode unsigned tx: {e}"))?;
+        if tx.msg_type != pqc_types::transaction::MsgType::AttestationCreateLt {
+            anyhow::bail!("not an attestation_create_lt transaction");
+        }
+
+        let mut xi = self.decrypt_seed(passphrase)?;
+
+        let cosig_preimage = payload.cosig_preimage(fork_digest, &tx.sender, tx.nonce);
+        let cosignature = pqc_crypto::sign::slh_dsa_shake_192s_keypair_from_seed(&xi).and_then(
+            |(_pk, mut sk)| {
+                let sig = pqc_crypto::sign::slh_dsa_shake_192s_sign(&sk, &cosig_preimage);
+                sk.zeroize();
+                sig
+            },
+        );
+        let cosignature = match cosignature {
+            Ok(sig) => sig,
+            Err(e) => {
+                xi.zeroize();
+                anyhow::bail!("co-signing failed: {e}");
+            }
+        };
+        payload.cosignature = cosignature;
+        tx.payload = payload.encode();
+        tx.sig_alg_id = alg_id;
+
+        let signature = pqc_tx::preimage::build_preimage(fork_digest, &tx)
+            .map_err(|e| anyhow::anyhow!("failed to build preimage: {e}"))
+            .and_then(|preimage| {
+                pqc_crypto::sign::ml_dsa_sign_with_seed_hedged(alg_id, &xi, &preimage)
+                    .map_err(|e| anyhow::anyhow!("signing failed: {e}"))
+            });
+        xi.zeroize();
+        tx.signature = signature?;
+
+        pqc_tx::codec::encode_tx(&tx)
+            .map_err(|e| anyhow::anyhow!("failed to encode signed tx: {e}"))
     }
 }
 

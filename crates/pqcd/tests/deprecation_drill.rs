@@ -67,6 +67,12 @@ const ALG_UNDER_DRILL: AlgId = AlgId::MlDsa44;
 // ── Governance sender (ML-DSA-65) — submits governance proposals ───────────────
 const GOV_SEED: [u8; 32] = [0xA0; 32];
 
+/// Signing-domain prefix of the chain these tests run: derived from the
+/// genesis validators, exactly as the node derives it at start-up.
+fn test_fork_digest() -> pqc_types::ForkDigest {
+    pqcd::node::fork_digest_for_validators(&validator_configs()).expect("fork digest")
+}
+
 fn gov_pk() -> Vec<u8> {
     ml_dsa_public_key_from_seed(AlgId::MlDsa65, &GOV_SEED).expect("gov pk")
 }
@@ -78,8 +84,7 @@ fn gov_address() -> Address {
 }
 
 fn gov_sign(tx: &Transaction) -> Vec<u8> {
-    let preimage =
-        build_preimage(&pqc_types::ForkDigest::viper_research_1(), tx).expect("preimage");
+    let preimage = build_preimage(&test_fork_digest(), tx).expect("preimage");
     ml_dsa_sign_with_seed(AlgId::MlDsa65, &GOV_SEED, &preimage).expect("sign")
 }
 
@@ -97,8 +102,7 @@ fn drill_address() -> Address {
 }
 
 fn drill_sign(tx: &Transaction) -> Vec<u8> {
-    let preimage =
-        build_preimage(&pqc_types::ForkDigest::viper_research_1(), tx).expect("preimage");
+    let preimage = build_preimage(&test_fork_digest(), tx).expect("preimage");
     ml_dsa_sign_with_seed(AlgId::MlDsa44, &DRILL_SEED, &preimage).expect("sign")
 }
 
@@ -373,8 +377,7 @@ fn governance_vote_tx(
         sig_key_version: 1,
         signature: vec![0u8; 10],
     };
-    let preimage =
-        build_preimage(&pqc_types::ForkDigest::viper_research_1(), &tx).expect("preimage");
+    let preimage = build_preimage(&test_fork_digest(), &tx).expect("preimage");
     tx.signature =
         ml_dsa_sign_with_seed(AlgId::MlDsa65, &commit_seed, &preimage).expect("sign vote tx");
     encode_tx(&tx).expect("encode governance vote tx")

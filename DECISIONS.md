@@ -2601,3 +2601,85 @@ network that carries value (see Consequences).
   the faucet account is large.
 - Public wording changes from "no token" to "test coins, no value": README, WHITEPAPER §13,
   the onboarding guide, the join script and the release notes say so in the same words.
+
+---
+
+## ADR-074 - Long-Lived Attestations Carry Two Post-Quantum Signatures And A 384-Bit Fingerprint
+
+**Date:** 2026-11-29 · **Status:** Accepted · **Closes when shipped:** KNOWN-ISSUES R-18, R-19, R-20
+
+### Context
+
+Every signed object on the chain carries one ML-DSA signature. NIST (FIPS 204), CNSA 2.0 and
+ETSI TS 119 312 V2.1.1 accept that. BSI TR-02102-1 (2026-01) and ANSSI recommend ML-DSA only
+together with a second signature, because the scheme is young: if a flaw is found, the second
+signature keeps the evidence standing. Both make one exception, hash-based signatures
+(SLH-DSA, XMSS, LMS), which may stand alone.
+
+Three gaps were confirmed on the code on 2026-11-29:
+
+1. no second signature anywhere (R-19);
+2. ML-DSA signing uses the deterministic variant of FIPS 204, not the hedged one (R-18);
+3. `attestation_create` fixes `content_hash` at 32 bytes and the RFC 3161 encoder spoke
+   SHA-256 only (R-20), while ETSI asks for at least 192-bit classical security, i.e. a
+   384-bit digest, for evidence meant to hold for more than twenty years.
+
+The objects this matters for are the ones offered as long-lived evidence: notarized documents,
+`viper-ricordi-1` records, provenance records. A vote or a block is checked within seconds and
+the chain's history is already covered in the long run by SLH-DSA-signed checkpoints (the
+archival overlay, ADR-045).
+
+### Decision
+
+1. **A new transaction type, `attestation_create_lt` (`0x0103`), is the long-lived profile.**
+   It records what `attestation_create` records, with two differences:
+   - the fingerprint is 48 or 64 bytes and names its algorithm (`fingerprint_alg`: SHA3-384,
+     SHA-384, SHA3-512, SHA-512). The chain does not see the document and checks the length
+     only, as it always has;
+   - the payload carries a **co-signature**: an SLH-DSA signature (SHAKE-192s or SHAKE-256s,
+     the set ADR-045 already admits for archival) by a key of the **same account**, over a
+     domain-separated preimage that binds the fork, the sender, the nonce and every other
+     payload field.
+   The envelope signature must be ML-DSA-65 or ML-DSA-87 (Category 3 or higher; ML-DSA-44 is
+   refused for this type). The transaction is valid only if **both** signatures verify. The
+   record stores both, so a verifier decades later needs nothing but the record and the two
+   public keys.
+2. **The pair is lattice plus hash, with no classical algorithm.** Both schemes are already in
+   the algorithm registry and in the binary; nothing that NIST IR 8547 deprecates after 2030
+   enters a long-lived record. A composite profile with a classical signature (the hybrid of
+   ETSI TS 119 312 §6.4.1) can be added later under its own `alg_id` if a trust service
+   provider needs it in that form.
+3. **The envelope does not change.** The second signature travels inside the payload, so every
+   existing transaction and every existing record keeps its encoding. `attestation_create`
+   stays as it is, for records that do not need the long-lived profile.
+4. **The fee charges both verifications**: the envelope's signature class as today, plus the
+   Premium class for the SLH-DSA co-signature.
+5. **`pqc-tsa` builds RFC 3161 requests for SHA-384 and SHA-512 imprints.** SHA-2, not SHA-3,
+   on that path: time-stamping authorities accept SHA-2 imprints everywhere.
+6. **Hedged ML-DSA everywhere.** Wallet, service and consensus signing all use the hedged
+   variant; verification is unchanged. The first draft of this ADR kept consensus signing
+   deterministic until a test showed that two different signatures over the same vote are
+   never mistaken for equivocation. Reading the code settled it before the test did: a
+   block's hash does not cover its commit signatures, inbound votes are collected per
+   (height, block hash, validator), and equivocation is defined as two different block
+   hashes at one height. The multi-node, restart and fault-injection suites run on hedged
+   signatures.
+
+### Consequences
+
+- `attestation_create_lt` is a state-transition addition. A node older than the release that
+  ships it rejects the first block that contains one. There is no per-type activation height
+  in the protocol, so a running network takes it by upgrading every node before the first such
+  transaction is sent, or with a new chain id.
+- A long-lived attestation is large and deliberately expensive: an SLH-DSA-SHAKE-192s
+  signature is 16,224 bytes and its verification is priced about sixty times an ML-DSA one.
+  That is acceptable on a record written once and read for decades, and it is the reason the
+  profile is not the default.
+- An account that wants the profile needs a second key (SLH-DSA) in its KeySet, added with
+  `key_add`; the wallet has to learn to hold and use it.
+- An evaluator looking for the word "hybrid" in the post-quantum-plus-classical sense will not
+  find it. The public wording is "two post-quantum signatures of different families, no
+  classical algorithm".
+- Not addressed here: the Ed25519 GossipSub envelope (R-14), the single validator, the missing
+  external audit, and legal value under eIDAS, which no cryptographic change provides — that
+  needs a qualified trust service provider.

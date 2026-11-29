@@ -19,7 +19,11 @@ path = "src/main.rs"
 pqc-crypto    = { path = "../pqc-crypto", features = ["stub-verifier", "pq-verifier", "kem-backend"] }
 pqc-types     = { path = "../pqc-types", default-features = false }
 pqc-tx        = { path = "../pqc-tx", default-features = false, features = ["stub-verifier"] }
-pqc-state     = { path = "../pqc-state", default-features = false }
+# `pq-verifier` is not optional for the node: without it the state transitions
+# that carry signatures of their own (equivocation evidence, archival records)
+# check them with a verifier that accepts anything. `src/main.rs` refuses to
+# compile if it is off.
+pqc-state     = { path = "../pqc-state", default-features = false, features = ["pq-verifier"] }
 pqc-mempool   = { path = "../pqc-mempool", default-features = false }
 pqc-consensus = { path = "../pqc-consensus", default-features = false }
 pqc-p2p       = { path = "../pqc-p2p", default-features = false, features = ["libp2p-backend"] }

@@ -161,10 +161,11 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
         bytes: consensus_pk_bytes,
     };
 
-    verify_vote_signature(verifier, &pk, &evidence.vote_a)
+    let fork_digest = store.fork_digest();
+    verify_vote_signature(verifier, &fork_digest, &pk, &evidence.vote_a)
         .map_err(|_| ApplyError::InvalidSignature)?;
 
-    verify_vote_signature(verifier, &pk, &evidence.vote_b)
+    verify_vote_signature(verifier, &fork_digest, &pk, &evidence.vote_b)
         .map_err(|_| ApplyError::InvalidSignature)?;
 
     // ── Execution: all validation passed — apply state mutations (§9) ──────────
@@ -270,11 +271,11 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
 ///             round_be32 || step_u8 || block_hash, 32)
 fn verify_vote_signature<V: SignatureVerifier>(
     verifier: &V,
+    fork_digest: &pqc_types::ForkDigest,
     pk: &PublicKey,
     vote: &EquivocationVote,
 ) -> Result<(), pqc_crypto::CryptoError> {
-    let fork_digest = pqc_types::ForkDigest::viper_research_1();
-    let preimage = compute_vote_preimage(&fork_digest, vote);
+    let preimage = compute_vote_preimage(fork_digest, vote);
 
     let sig = Signature {
         alg_id: pk.alg_id,

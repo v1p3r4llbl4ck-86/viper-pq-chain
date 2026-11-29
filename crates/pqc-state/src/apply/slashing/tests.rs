@@ -610,3 +610,146 @@ fn compute_slash_amount_floor_divides() {
     assert_eq!(compute_slash_amount(1_000_000, 10_000), 1_000_000);
     assert_eq!(compute_slash_amount(1_000_000, 0), 0);
 }
+
+// ── The dispatch path verifies the votes for real ─────────────────────────
+//
+// `apply_tx` picks the verifier by build feature. A node is always built with
+// `pq-verifier` (pqcd refuses to compile otherwise): these tests pin what that
+// build does with evidence whose signatures are made up, and with evidence
+// that is genuine.
+
+#[cfg(all(feature = "pq-verifier", feature = "token_economics"))]
+mod real_verifier_dispatch {
+    use super::*;
+    use crate::apply::{apply_tx, ExecutionContext};
+    use pqc_types::transaction::{MsgType, Transaction};
+
+    const SEED: [u8; 32] = [0x5Au8; 32];
+
+    fn store_with_real_validator(current_height: u64) -> (StateStore, Address, Address) {
+        let mut store = StateStore::new();
+        for _ in 0..current_height {
+            store.advance_height();
+        }
+        let validator = make_address(0x11);
+        let submitter = make_address(0x22);
+        let pk = pqc_crypto::sign::ml_dsa_public_key_from_seed(AlgId::MlDsa65, &SEED)
+            .expect("ML-DSA-65 keygen");
+        store.insert_validator(ValidatorRecord {
+            operator: validator.clone(),
+            node_id: "real-key-node".into(),
+            consensus_alg_id: AlgId::MlDsa65,
+            consensus_pk: pk,
+            self_bond: 1_000_000,
+            status: ValidatorStatus::Active,
+            registered_height: 0,
+            tombstoned: false,
+        });
+        insert_operator_account(&mut store, &validator, 0);
+        insert_operator_account(&mut store, &submitter, 1_000_000);
+        (store, validator, submitter)
+    }
+
+    fn evidence_tx(submitter: &Address, payload: Vec<u8>) -> Transaction {
+        Transaction {
+            tx_version: 1,
+            chain_id: Vec::new(),
+            msg_type: MsgType::SubmitEquivocationEvidence,
+            sender: submitter.clone(),
+            nonce: 0,
+            fee: 0,
+            fee_tip: 0,
+            gas_limit: 1_000_000,
+            payload,
+            sig_alg_id: AlgId::MlDsa65,
+            sig_key_version: 1,
+            signature: Vec::new(),
+        }
+    }
+
+    fn signed_vote(height: u64, block_hash: [u8; 32]) -> EquivocationVote {
+        let mut vote = make_vote(height, 0, 0x01, block_hash);
+        let preimage =
+            super::super::compute_vote_preimage(&pqc_types::ForkDigest::viper_research_1(), &vote);
+        vote.signature = pqc_crypto::sign::ml_dsa_sign_with_seed(AlgId::MlDsa65, &SEED, &preimage)
+            .expect("ML-DSA-65 sign");
+        vote
+    }
+
+    fn exec_ctx() -> ExecutionContext {
+        ExecutionContext {
+            tx_bytes_len: 0,
+            fee_params: Default::default(),
+        }
+    }
+
+    #[test]
+    fn evidence_with_made_up_signatures_does_not_tombstone_a_validator() {
+        let (mut store, validator, submitter) = store_with_real_validator(100);
+        // Two different block hashes at the same height, signatures invented.
+        let payload = make_evidence(validator.0, 90, [0xA1; 32], [0xB2; 32]);
+
+        let err = apply_tx(&mut store, &evidence_tx(&submitter, payload), exec_ctx())
+            .expect_err("forged evidence must be rejected");
+        assert_eq!(err, ApplyError::InvalidSignature);
+
+        let record = store.get_validator(&validator).expect("validator exists");
+        assert!(!record.tombstoned);
+        assert_eq!(record.self_bond, 1_000_000);
+        assert_eq!(record.status, ValidatorStatus::Active);
+    }
+
+    #[test]
+    fn evidence_signed_by_someone_else_does_not_tombstone_a_validator() {
+        let (mut store, validator, submitter) = store_with_real_validator(100);
+        // Correctly formed ML-DSA-65 signatures, but by another key.
+        let other = [0x77u8; 32];
+        let sign = |hash: [u8; 32]| {
+            let mut vote = make_vote(90, 0, 0x01, hash);
+            let preimage = super::super::compute_vote_preimage(
+                &pqc_types::ForkDigest::viper_research_1(),
+                &vote,
+            );
+            vote.signature =
+                pqc_crypto::sign::ml_dsa_sign_with_seed(AlgId::MlDsa65, &other, &preimage)
+                    .expect("ML-DSA-65 sign");
+            vote
+        };
+        let payload = encode_equivocation_evidence(&EquivocationEvidence {
+            validator_address: validator.0,
+            height: 90,
+            vote_a: sign([0xA1; 32]),
+            vote_b: sign([0xB2; 32]),
+        });
+
+        let err = apply_tx(&mut store, &evidence_tx(&submitter, payload), exec_ctx())
+            .expect_err("evidence signed by another key must be rejected");
+        assert_eq!(err, ApplyError::InvalidSignature);
+        assert!(
+            !store
+                .get_validator(&validator)
+                .expect("validator")
+                .tombstoned
+        );
+    }
+
+    #[test]
+    fn genuine_evidence_still_tombstones() {
+        let (mut store, validator, submitter) = store_with_real_validator(100);
+        let payload = encode_equivocation_evidence(&EquivocationEvidence {
+            validator_address: validator.0,
+            height: 90,
+            vote_a: signed_vote(90, [0xA1; 32]),
+            vote_b: signed_vote(90, [0xB2; 32]),
+        });
+
+        apply_tx(&mut store, &evidence_tx(&submitter, payload), exec_ctx())
+            .expect("genuine evidence must be accepted");
+        assert!(
+            store
+                .get_validator(&validator)
+                .expect("validator")
+                .tombstoned
+        );
+    }
+}

@@ -130,7 +130,7 @@ PQCD=/opt/pqchain/bin/pqcd \
 
 ## External operator — public testnet
 
-To join `viper-testnet-5` do not edit these files: use `genesis/viper-testnet-5/full.json` or `scripts/join-testnet.sh`. The rest of this section is for building your own network.
+To join `viper-testnet-6` do not edit these files: use `genesis/viper-testnet-6/full.json` or `scripts/join-testnet.sh`. The rest of this section is for building your own network.
 
 The shipped configs (`single-node.json`, `producer.json`, `follower-*.json`) are **local devnet configs** derived from public test seeds. **Never use these key material values on any externally-facing network.**
 
@@ -153,7 +153,7 @@ The shipped configs (`single-node.json`, `producer.json`, `follower-*.json`) are
 | Field | Reason |
 |-------|--------|
 | `fee_params.*` | Calibrated from Linux 6.8 reference benchmarks. Re-benchmark only if your hardware differs significantly from the reference. |
-| `devnet.block_time_ms` | 500 ms is appropriate for a local devnet; `viper-testnet-5` uses 6000 ms. |
+| `devnet.block_time_ms` | 500 ms is appropriate for a local devnet; `viper-testnet-6` uses 6000 ms. |
 | `devnet.sync_interval_ms` | 100 ms is appropriate for LAN; increase to 500–1000 ms for WAN followers. |
 
 ### Mandatory uniformity across all cluster nodes

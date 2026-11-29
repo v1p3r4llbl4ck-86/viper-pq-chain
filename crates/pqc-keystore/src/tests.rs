@@ -132,7 +132,11 @@ fn test_sign_and_verify_roundtrip() {
 
     // Sign.
     let signed_cbor = ks
-        .sign_transaction(passphrase, &unsigned_cbor)
+        .sign_transaction(
+            passphrase,
+            &pqc_types::ForkDigest::viper_research_1(),
+            &unsigned_cbor,
+        )
         .expect("sign_transaction should succeed");
 
     // Decode the signed tx and verify signature.
@@ -184,4 +188,167 @@ fn test_parse_alg_flag() {
     assert_eq!(parse_alg_flag("ml-dsa-65").unwrap(), AlgId::MlDsa65);
     assert_eq!(parse_alg_flag("ml-dsa-87").unwrap(), AlgId::MlDsa87);
     assert!(parse_alg_flag("unknown").is_err());
+}
+
+// ── Hedged signing and the long-lived attestation profile (ADR-074) ────────
+
+/// A digest that is not the historical default: what a real chain has.
+const TEST_FORK: pqc_types::ForkDigest = pqc_types::ForkDigest([0xC4, 0x11, 0x7E, 0x05]);
+
+fn lt_unsigned_tx(address: [u8; 32], alg_id: AlgId) -> pqc_types::transaction::Transaction {
+    use pqc_types::account::Address;
+    use pqc_types::transaction::{MsgType, Transaction};
+    Transaction {
+        tx_version: 1,
+        chain_id: TEST_CHAIN_ID.to_vec(),
+        msg_type: MsgType::AttestationCreateLt,
+        sender: Address(address),
+        nonce: 4,
+        fee: 90_000,
+        fee_tip: 0,
+        gas_limit: 100,
+        payload: vec![],
+        sig_alg_id: alg_id,
+        sig_key_version: 1,
+        signature: vec![],
+    }
+}
+
+fn lt_payload() -> pqc_types::attestation_lt::AttestationCreateLtPayload {
+    pqc_types::attestation_lt::AttestationCreateLtPayload {
+        subject: [1; 32],
+        attestation_type: 0x0002,
+        fingerprint_alg: pqc_types::FingerprintAlg::Sha3_384,
+        fingerprint: vec![0xAB; 48],
+        schema_id: [3; 32],
+        metadata_hash: None,
+        expires_at_height: None,
+        cosig_alg_id: AlgId::SlhDsaShake192s,
+        cosig_key_version: 2,
+        cosignature: vec![0],
+    }
+}
+
+#[test]
+fn signing_the_same_transaction_twice_gives_two_different_valid_signatures() {
+    use pqc_crypto::SignatureVerifier;
+
+    let seed = [0x56u8; 32];
+    let alg_id = AlgId::MlDsa65;
+    let ks = Keystore::create_from_seed(TEST_CHAIN_ID, alg_id, &seed, "pw").expect("keystore");
+    let pk_bytes = pqc_crypto::ml_dsa_public_key_from_seed(alg_id, &seed).expect("pk");
+    let address = pqc_crypto::derive_address(TEST_CHAIN_ID, alg_id, &pk_bytes);
+
+    let mut unsigned = lt_unsigned_tx(address, alg_id);
+    unsigned.msg_type = pqc_types::transaction::MsgType::TokenTransfer;
+    let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned).expect("encode");
+
+    let a = ks
+        .sign_transaction("pw", &TEST_FORK, &unsigned_cbor)
+        .expect("sign");
+    let b = ks
+        .sign_transaction("pw", &TEST_FORK, &unsigned_cbor)
+        .expect("sign");
+    assert_ne!(a, b, "hedged signing must not repeat a signature");
+
+    let pk = pqc_crypto::PublicKey {
+        alg_id,
+        bytes: pk_bytes,
+    };
+    for signed in [a, b] {
+        let tx = pqc_tx::codec::decode_tx(&signed).expect("decode");
+        let preimage = pqc_tx::preimage::build_preimage(&TEST_FORK, &tx).expect("preimage");
+        let sig = pqc_crypto::Signature {
+            alg_id,
+            bytes: tx.signature,
+        };
+        assert!(pqc_crypto::PqVerifier.verify(&pk, &preimage, &sig).is_ok());
+    }
+}
+
+#[test]
+fn long_term_attestation_carries_two_signatures_that_verify() {
+    use pqc_crypto::SignatureVerifier;
+    use pqc_types::attestation_lt::AttestationCreateLtPayload;
+
+    let seed = [0x57u8; 32];
+    let alg_id = AlgId::MlDsa65;
+    let ks = Keystore::create_from_seed(TEST_CHAIN_ID, alg_id, &seed, "pw").expect("keystore");
+    let ml_pk = pqc_crypto::ml_dsa_public_key_from_seed(alg_id, &seed).expect("pk");
+    let address = pqc_crypto::derive_address(TEST_CHAIN_ID, alg_id, &ml_pk);
+
+    // The co-signing key is a function of the seed: stable across calls and
+    // equal to what pqc-crypto derives.
+    let slh_pk = ks.long_term_cosigning_public_key("pw").expect("slh pk");
+    assert_eq!(slh_pk.len(), 48);
+    assert_eq!(
+        slh_pk,
+        ks.long_term_cosigning_public_key("pw").expect("slh pk")
+    );
+    let (expected_pk, _) =
+        pqc_crypto::sign::slh_dsa_shake_192s_keypair_from_seed(&seed).expect("derive");
+    assert_eq!(slh_pk, expected_pk);
+
+    let unsigned_cbor = pqc_tx::codec::encode_tx(&lt_unsigned_tx(address, alg_id)).expect("encode");
+    let signed = ks
+        .sign_long_term_attestation("pw", &TEST_FORK, &unsigned_cbor, lt_payload())
+        .expect("sign long-lived attestation");
+    let tx = pqc_tx::codec::decode_tx(&signed).expect("decode");
+    let fork = TEST_FORK;
+
+    // Envelope: ML-DSA-65 over the whole transaction.
+    let preimage = pqc_tx::preimage::build_preimage(&fork, &tx).expect("preimage");
+    assert!(pqc_crypto::PqVerifier
+        .verify(
+            &pqc_crypto::PublicKey {
+                alg_id,
+                bytes: ml_pk
+            },
+            &preimage,
+            &pqc_crypto::Signature {
+                alg_id,
+                bytes: tx.signature.clone()
+            },
+        )
+        .is_ok());
+
+    // Co-signature: SLH-DSA-SHAKE-192s over the co-signature preimage.
+    let payload = AttestationCreateLtPayload::decode(&tx.payload).expect("payload");
+    assert_eq!(payload.cosignature.len(), 16_224);
+    assert_eq!(payload.fingerprint, vec![0xAB; 48]);
+    let cosig_preimage = payload.cosig_preimage(&fork, &tx.sender, tx.nonce);
+    assert!(pqc_crypto::PqVerifier
+        .verify(
+            &pqc_crypto::PublicKey {
+                alg_id: AlgId::SlhDsaShake192s,
+                bytes: slh_pk
+            },
+            &cosig_preimage,
+            &pqc_crypto::Signature {
+                alg_id: AlgId::SlhDsaShake192s,
+                bytes: payload.cosignature
+            },
+        )
+        .is_ok());
+}
+
+#[test]
+fn long_term_attestation_refuses_an_ml_dsa_44_wallet_and_a_wrong_tx_type() {
+    let seed = [0x58u8; 32];
+    let weak =
+        Keystore::create_from_seed(TEST_CHAIN_ID, AlgId::MlDsa44, &seed, "pw").expect("keystore");
+    let unsigned_cbor =
+        pqc_tx::codec::encode_tx(&lt_unsigned_tx([9; 32], AlgId::MlDsa44)).expect("encode");
+    assert!(weak
+        .sign_long_term_attestation("pw", &TEST_FORK, &unsigned_cbor, lt_payload())
+        .is_err());
+
+    let ok =
+        Keystore::create_from_seed(TEST_CHAIN_ID, AlgId::MlDsa65, &seed, "pw").expect("keystore");
+    let mut other = lt_unsigned_tx([9; 32], AlgId::MlDsa65);
+    other.msg_type = pqc_types::transaction::MsgType::AttestationCreate;
+    let other_cbor = pqc_tx::codec::encode_tx(&other).expect("encode");
+    assert!(ok
+        .sign_long_term_attestation("pw", &TEST_FORK, &other_cbor, lt_payload())
+        .is_err());
 }

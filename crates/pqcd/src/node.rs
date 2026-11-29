@@ -834,8 +834,13 @@ pub fn snapshot_import(
     )?);
     let mut disk = open_disk_store_from_config(&config, anchor_prev_hash)?;
     let chain_id = genesis_state.chain_id().to_vec();
-    disk.bootstrap_from_external_snapshot(snapshot_bytes, &[], &chain_id)
-        .context("snapshot import failed")
+    disk.bootstrap_from_external_snapshot(
+        snapshot_bytes,
+        &[],
+        &chain_id,
+        genesis_state.fork_digest(),
+    )
+    .context("snapshot import failed")
 }
 
 /// TASK-187a — permanently delete blocks below `tip - keep_tail_blocks` from
@@ -1291,6 +1296,53 @@ pub fn migrate_store(config_path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The signing-domain prefix of the chain this configuration describes
+/// (ADR-053 §T1.2): `ForkDigest::compute(fork_version, genesis_validators_root)`
+/// over `devnet.validators`, the genesis validator set every node of the
+/// network carries in its configuration. It is the same value the ceremony
+/// writes into `genesis.json` as `genesis_validators_root`, hashed with the
+/// fork version.
+///
+/// Every signature a node makes or checks — transactions, votes, commits,
+/// archival signatures, long-lived co-signatures — starts from this value, so
+/// nothing signed on one network verifies on another.
+///
+/// A configuration without genesis validators (isolated tooling, a few unit
+/// tests) has no validator set to derive from and gets the historical
+/// `viper-research-1` digest; such a node cannot take part in a network.
+pub fn chain_fork_digest(config: &NodeConfig) -> Result<pqc_types::ForkDigest> {
+    fork_digest_for_validators(&config.devnet.validators)
+}
+
+/// [`chain_fork_digest`] of the chain a node configuration file describes,
+/// without opening its data directory: what `pqcd fork-digest` prints, for
+/// signing offline when no node is at hand to ask.
+pub fn fork_digest_from_config_path(config_path: &Path) -> Result<pqc_types::ForkDigest> {
+    chain_fork_digest(&load_node_config(config_path)?)
+}
+
+/// [`chain_fork_digest`] from the genesis validator list alone.
+pub fn fork_digest_for_validators(validators: &[ValidatorConfig]) -> Result<pqc_types::ForkDigest> {
+    if validators.is_empty() {
+        return Ok(pqc_types::ForkDigest::viper_research_1());
+    }
+    let validators = validators
+        .iter()
+        .map(|v| {
+            let alg_id = AlgId::from_u16(v.sig_alg_id)
+                .ok_or_else(|| anyhow!("unknown devnet validator alg_id 0x{:04x}", v.sig_alg_id))?;
+            let pk = decode_hex_bytes(&v.public_key_hex, "devnet.validators[].public_key_hex")?;
+            let operator =
+                decode_hex_array::<32>(&v.address_hex, "devnet.validators[].address_hex")?;
+            Ok((Address(operator), alg_id, pk))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(pqc_types::ForkDigest::from_genesis_validators(
+        pqc_types::VIPER_FORK_VERSION_V1,
+        &validators,
+    ))
+}
+
 pub(crate) fn build_genesis_state(config: &NodeConfig) -> Result<StateStore> {
     let chain_id = decode_hex_bytes(&config.chain_id_hex, "chain_id_hex")?;
     let accounts = config
@@ -1299,6 +1351,7 @@ pub(crate) fn build_genesis_state(config: &NodeConfig) -> Result<StateStore> {
         .map(account_from_config)
         .collect::<Result<Vec<_>>>()?;
     let mut store = StateStore::from_snapshot_accounts(accounts, 0, chain_id);
+    store.set_fork_digest(chain_fork_digest(config)?);
 
     // Seed on-chain validator registry from genesis config (TASK-064, GAP-04 closure).
     // Genesis validators are inserted with status Active at height 0.
@@ -1336,8 +1389,9 @@ pub(crate) fn build_commit_quorum_policy(
         .iter()
         .map(commit_validator_from_config)
         .collect::<Result<Vec<_>>>()?;
+    let fork_digest = chain_fork_digest(config)?;
     CommitQuorumPolicy::new(validators, config.devnet.quorum_threshold)
-        .map(Some)
+        .map(|policy| Some(policy.with_fork_digest(fork_digest)))
         .map_err(|err| anyhow!("invalid devnet validator config: {err}"))
 }
 

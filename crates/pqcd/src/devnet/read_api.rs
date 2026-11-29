@@ -28,6 +28,7 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
     let guard = state.lock().await;
     let height = guard.state.block_height();
     let chain_id = String::from_utf8_lossy(guard.state.chain_id()).to_string();
+    let fork_digest = guard.state.fork_digest().to_hex();
     let state_root = hex::encode(guard.state.state_root());
     let tip_hash = guard
         .disk
@@ -42,6 +43,9 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
         Json(serde_json::json!({
             "height": height,
             "chain_id": chain_id,
+            // Signing-domain prefix of this chain (ADR-053 §T1.2): a client
+            // needs it to sign anything this node will accept.
+            "fork_digest": fork_digest,
             "state_root": state_root,
             "tip_hash": tip_hash,
             "node_id": guard.config.node_id,
@@ -84,6 +88,9 @@ pub(super) async fn handle_fee_market(State(state): State<SharedLiveNodeState>) 
             "base_fee": fm.compute.base_fee,
             "block_gas_limit": fm.compute.limit,
             "burn_rate_bps": fm.burn_rate_bps,
+            // What a client needs to compute the fee of a transaction before
+            // signing it: per-byte, per-signature-class and per-gas prices.
+            "fee_params": guard.fee_params,
             "compute": dim_json(&fm.compute),
             "storage": dim_json(&fm.storage),
             "witness": dim_json(&fm.witness),
@@ -647,6 +654,18 @@ pub(super) async fn handle_attestation(
                     "issued_at_height": att.anchor_height,
                     "revoked_at_height": revoked_at,
                     "attestation_type": att.attestation_type,
+                    // Long-lived attestation (ADR-074): the 384/512-bit
+                    // fingerprint and the two keys that signed. `null` on an
+                    // ordinary attestation; when present, `payload_hash` is an
+                    // index value derived from the fingerprint.
+                    "long_term": att.long_term.as_ref().map(|lt| serde_json::json!({
+                        "fingerprint_alg": lt.fingerprint_alg.name(),
+                        "fingerprint": hex::encode(&lt.fingerprint),
+                        "sig_alg_id": lt.sig_alg_id.as_u16(),
+                        "sig_key_version": lt.sig_key_version,
+                        "cosig_alg_id": lt.cosig_alg_id.as_u16(),
+                        "cosig_key_version": lt.cosig_key_version,
+                    })),
                 })),
             )
                 .into_response()
@@ -689,6 +708,20 @@ pub(super) async fn handle_account_nonce(
                 // 0 = keyless (created by a transfer, not yet claimed with
                 // `vault_create`): it can receive but not sign.
                 "keys": account.keys.0.len(),
+                // The registered keys themselves (no key material): a wallet
+                // needs the versions in use to add a key and the algorithm
+                // of each to co-sign a long-lived attestation (ADR-074).
+                "key_list": account.keys.0.iter().map(|k| serde_json::json!({
+                    "alg_id": k.alg_id.as_u16(),
+                    "key_version": k.key_version,
+                    "valid_from_height": k.valid_from_height,
+                    "status": match k.status {
+                        pqc_types::KeyStatus::Pending => "pending",
+                        pqc_types::KeyStatus::Active => "active",
+                        pqc_types::KeyStatus::Revoked => "revoked",
+                    },
+                    "allowed_tx_types": k.allowed_tx_types,
+                })).collect::<Vec<_>>(),
             })),
         )
             .into_response(),

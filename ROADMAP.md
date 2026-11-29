@@ -75,10 +75,13 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-5` (release v0.3.0, TEST network)
+## Now — `viper-testnet-6` (release v0.4.0, TEST network)
 
-`viper-testnet-5` replaces `viper-testnet-4` (live since 2026-11-16, retired with this release).
-The difference is that the release build now has the chain's test coins switched on
+`viper-testnet-6` replaces `viper-testnet-5` (2026-11-28 → 2026-11-30), which had replaced
+`viper-testnet-4` (live since 2026-11-16). v0.4.0 is not compatible with v0.3.0 on the wire or in
+state — per-chain fork digest, transaction signatures re-verified at inclusion and on block import,
+long-lived attestations with two post-quantum signatures (ADR-074) — hence the new network.
+Since v0.3.0 the release build has the chain's test coins switched on
 (`token_economics` feature), so that anyone can try wallets, transfers, fees, opening accounts,
 validator registration with a bond and slashing; the faucet hands out the coins for free. They
 have no value and are wiped at every reset.
@@ -179,7 +182,7 @@ Open items with a reference; none is scheduled.
 - bridge-heavy interoperability
 - retail payment optimisation
 - ecosystem grants and expansion programmes
-- any real-value coin: the test coins of `viper-testnet-5` have no value and no offering is
+- any real-value coin: the test coins of `viper-testnet-6` have no value and no offering is
   planned; a build without the `token_economics` feature stays supported.
 
 Last updated: 2026-11-16.

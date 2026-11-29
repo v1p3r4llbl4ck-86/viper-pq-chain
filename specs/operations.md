@@ -376,6 +376,89 @@ Distinct from `attestation_create` in that it has a leaner on-chain footprint (n
 
 **Gas tier**: L
 
+### 6.4 `attestation_create_lt` — `msg_type = 0x0103`
+
+**Purpose**: the long-lived attestation profile (ADR-074). It records what `attestation_create` records, for evidence meant to hold for more than twenty years: the fingerprint is at least 384 bits and names its algorithm, and the transaction is signed twice by its sender, with two post-quantum schemes of different families — ML-DSA on the envelope, SLH-DSA as a co-signature inside the payload. The transaction is valid only if **both** signatures verify. No classical algorithm is involved.
+
+**Signer policy**: any account (`sender`) that holds two keys with bit 1 set (`allowed_tx_types` includes attestation operations):
+
+- the envelope key (`sig_alg_id`, `sig_key_version`) MUST be ML-DSA-65 (`0x0002`) or ML-DSA-87 (`0x0003`). ML-DSA-44 is refused for this type;
+- the co-signing key (`cosig_alg_id`, `cosig_key_version`) MUST be SLH-DSA-SHAKE-192s (`0x0021`) or SLH-DSA-SHAKE-256s (`0x0022`), the set ADR-045 admits for archival evidence, and its algorithm MUST admit transactions in the Algorithm Registry.
+
+**Payload schema**:
+
+```
+{
+  1: subject,             -- bstr(32); as in §6.1
+  2: attestation_type,    -- uint(u16); claim type code (see §6.1.1)
+  3: fingerprint_alg,     -- uint(u8); 1 = SHA3-384, 2 = SHA-384, 3 = SHA3-512, 4 = SHA-512
+  4: fingerprint,         -- bstr(48) for algorithms 1 and 2, bstr(64) for 3 and 4
+  5: schema_id,           -- bstr(32); as in §6.1
+  6: metadata_hash,       -- (optional) bstr(32)
+  7: expires_at_height,   -- (optional) uint(u64)
+  8: cosig_alg_id,        -- uint(u16)
+  9: cosig_key_version,   -- uint(u32)
+  10: cosignature         -- bstr; SLH-DSA signature over the co-signature preimage
+}
+```
+
+Unknown keys and duplicate keys are rejected. The chain does not see the attested content: it checks that `fingerprint` has the length `fingerprint_alg` produces, as §6.1 checks 32 bytes.
+
+**Co-signature preimage** (fixed layout, no CBOR, so the bytes do not depend on an encoder):
+
+```
+"VIPER-ATTEST-LT-COSIG-V1" || fork_digest(4) || sender(32) || nonce(8, BE)
+  || subject(32) || attestation_type(2, BE)
+  || fingerprint_alg(1) || fingerprint_len(1) || fingerprint
+  || schema_id(32)
+  || 0x00 | 0x01 metadata_hash(32)
+  || 0x00 | 0x01 expires_at_height(8, BE)
+  || cosig_alg_id(2, BE) || cosig_key_version(4, BE)
+```
+
+It covers every field of the attestation except the co-signature itself and binds the fork, the sender and the nonce, so a co-signature cannot be moved to another network, account or transaction. The envelope signature (SPEC-TX-001 §7) covers the whole payload, co-signature included.
+
+**When the signatures are checked**: at mempool admission, again when a proposer takes the transaction from its pool, and again before a node executes a block received from the network (SPEC-TX-001 §8, steps 8–9b). The co-signature is step 9b, after the envelope signature, so that only a holder of an account key can make a node spend an SLH-DSA verification.
+
+**Attestation record** stored on-chain: the record of §6.1, where
+
+```
+{
+  content_hash:   SHAKE-256/32("VIPER-ATTEST-LT-FP-V1" || fingerprint_alg || fingerprint)
+  long_term: {
+    fingerprint_alg, fingerprint,
+    sig_alg_id, sig_key_version,       -- the envelope key
+    cosig_alg_id, cosig_key_version    -- the co-signing key
+  }
+}
+```
+
+`content_hash` keeps every index that addresses attestations by a 32-byte hash working; the evidence is `long_term.fingerprint`. The two signatures stay in the transaction, which `attestation_id` (the transaction hash) commits to: a verifier needs the transaction, the two public keys and the fork digest, nothing else. The state-merkle leaf of an ordinary attestation is unchanged; a long-lived one appends the `long_term` fields to it.
+
+`attestation_revoke` (§6.2) applies unchanged and keeps `long_term` on the record.
+
+**Preconditions**:
+- `attestation_type` MUST be a recognized value
+- `fingerprint_alg` MUST be 1–4 and `len(fingerprint)` MUST match it
+- if `expires_at_height` is present, it MUST be greater than the anchor height
+- both signatures verify; both keys are active, valid at the current height and carry the attestation bit
+
+**Rejection conditions**:
+
+| Condition | Code |
+|-----------|------|
+| Payload is not the map above, a field is missing, unknown or duplicated, `fingerprint_alg` is unknown or the fingerprint has the wrong length | `LT_PAYLOAD_INVALID` |
+| Envelope algorithm is not ML-DSA-65 or ML-DSA-87 | `LT_ENVELOPE_ALG` |
+| Co-signature algorithm is not SLH-DSA-SHAKE-192s or -256s | `LT_COSIG_ALG` |
+| Co-signing key missing, revoked, not yet valid or without the attestation bit | `KEY_LOOKUP_FAILED` |
+| Co-signature does not verify | `COSIGNATURE_INVALID` |
+| Unrecognized `attestation_type` | `INVALID_ATTESTATION_TYPE` |
+| `expires_at_height` not in the future | `INVALID_EXPIRY` |
+
+**Fee**: the signature-verification component is the envelope's class plus the Premium class (V-C) for the co-signature (SPEC-FEE-001 §3). The byte component makes the 16,224-byte (192s) or 29,792-byte (256s) co-signature the dominant cost, by design: the profile is for records written once and read for decades.
+
+**Gas tier**: M
+
 ---
 
 ## 7. Key Management Family (`0x0200–0x02FF`)
@@ -564,6 +647,7 @@ Per-operation gas costs are defined as tiers here. Exact gas unit values are cal
 | `attestation_create` | 0x0100 | M |
 | `attestation_revoke` | 0x0101 | L |
 | `proof_anchor` | 0x0102 | L |
+| `attestation_create_lt` | 0x0103 | M |
 | `key_add` | 0x0200 | H |
 | `key_rotate` | 0x0201 | H |
 | `key_revoke` | 0x0202 | H |
@@ -587,6 +671,7 @@ Per-operation gas costs are defined as tiers here. Exact gas unit values are cal
 | `attestation_create` | user | any account with attestation bit |
 | `attestation_revoke` | user | original attester only |
 | `proof_anchor` | user | any account with attestation bit |
+| `attestation_create_lt` | user | any account with an ML-DSA-65/87 key and an SLH-DSA key, both with attestation bit |
 | `key_add` | user | account with key management bit |
 | `key_rotate` | user | account with key management bit |
 | `key_revoke` | user | account with key management bit |

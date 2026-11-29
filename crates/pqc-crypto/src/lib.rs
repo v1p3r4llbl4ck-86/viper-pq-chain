@@ -45,7 +45,7 @@ pub use sign::{PublicKey, Signature, SignatureVerifier};
 pub use verify::MlDsaVerifier;
 
 #[cfg(feature = "ml-dsa-backend")]
-pub use sign::{ml_dsa_public_key_from_seed, ml_dsa_sign_with_seed};
+pub use sign::{ml_dsa_public_key_from_seed, ml_dsa_sign_with_seed, ml_dsa_sign_with_seed_hedged};
 
 #[cfg(feature = "slh-dsa-backend")]
 pub use sign::{

@@ -6,7 +6,11 @@
 
 use crate::{compute_tx_hash, error::TxError, preimage};
 use pqc_crypto::{AlgId, Lifecycle, Signature, SignatureVerifier};
-use pqc_types::{account::Account, transaction::Transaction, ForkDigest};
+use pqc_types::{
+    account::Account,
+    transaction::{MsgType, Transaction},
+    ForkDigest,
+};
 use serde::{Deserialize, Serialize};
 
 /// External context required to validate a transaction.
@@ -160,28 +164,15 @@ pub fn validate_tx(
     // ── Step 7: sender account exists ───────────────────────────────────────
     let account = ctx.sender_account.ok_or(TxError::SenderNotFound)?;
 
-    // ── Step 8: key lookup ───────────────────────────────────────────────────
-    let permission_bit = tx.msg_type.required_permission_bit();
-    let key_entry = account.keys.lookup(
-        tx.sig_alg_id,
-        tx.sig_key_version,
-        permission_bit,
+    // ── Steps 8-9: key lookup + signature verification ──────────────────────
+    check_key_and_signature(
+        tx,
+        account,
+        ctx.fork_digest,
         ctx.current_height,
+        ctx.verifier,
+        ctx.alg_lifecycle,
     )?;
-
-    // ── Step 9: signature verification ──────────────────────────────────────
-    let preimage =
-        preimage::build_preimage(ctx.fork_digest, tx).map_err(|_| TxError::EncodingInvalid)?;
-
-    let public_key = pqc_types::keyset::KeySet::resolve_public_key(key_entry);
-    let sig = Signature {
-        alg_id: tx.sig_alg_id,
-        bytes: tx.signature.clone(),
-    };
-
-    ctx.verifier
-        .verify(&public_key, &preimage, &sig)
-        .map_err(|_| TxError::SignatureInvalid)?;
 
     // ── Step 10: nonce ───────────────────────────────────────────────────────
     let expected_nonce = account.nonce;
@@ -235,6 +226,149 @@ pub fn validate_tx(
     Ok(())
 }
 
+/// Steps 8-9 of the pipeline: the key named by the envelope exists on the
+/// sender account, may sign this transaction type at `current_height`, and the
+/// signature verifies against the signed preimage.
+fn check_key_and_signature(
+    tx: &Transaction,
+    account: &Account,
+    fork_digest: &ForkDigest,
+    current_height: u64,
+    verifier: &dyn SignatureVerifier,
+    alg_lifecycle: &dyn Fn(AlgId) -> Option<Lifecycle>,
+) -> Result<(), TxError> {
+    // ── Step 8: key lookup ───────────────────────────────────────────────────
+    let permission_bit = tx.msg_type.required_permission_bit();
+    let key_entry = account.keys.lookup(
+        tx.sig_alg_id,
+        tx.sig_key_version,
+        permission_bit,
+        current_height,
+    )?;
+
+    // ── Step 9: signature verification ──────────────────────────────────────
+    let preimage =
+        preimage::build_preimage(fork_digest, tx).map_err(|_| TxError::EncodingInvalid)?;
+
+    let public_key = pqc_types::keyset::KeySet::resolve_public_key(key_entry);
+    let sig = Signature {
+        alg_id: tx.sig_alg_id,
+        bytes: tx.signature.clone(),
+    };
+
+    verifier
+        .verify(&public_key, &preimage, &sig)
+        .map_err(|_| TxError::SignatureInvalid)?;
+
+    // ── Step 9b: co-signature of a long-lived attestation (ADR-074) ─────────
+    // After step 9 on purpose: only a holder of an account key can make a node
+    // spend an SLH-DSA verification.
+    if tx.msg_type == MsgType::AttestationCreateLt {
+        verify_long_term_cosignature(
+            tx,
+            account,
+            fork_digest,
+            current_height,
+            verifier,
+            alg_lifecycle,
+        )?;
+    }
+    Ok(())
+}
+
+/// Step 9b — SPEC-OPS-001 §6.4. A long-lived attestation is signed twice by
+/// its sender: the envelope (ML-DSA, Category 3 or higher, checked in step 9)
+/// and a co-signature in the payload (SLH-DSA) over a preimage that excludes
+/// only the co-signature itself. Both must verify.
+fn verify_long_term_cosignature(
+    tx: &Transaction,
+    account: &Account,
+    fork_digest: &ForkDigest,
+    current_height: u64,
+    verifier: &dyn SignatureVerifier,
+    alg_lifecycle: &dyn Fn(AlgId) -> Option<Lifecycle>,
+) -> Result<(), TxError> {
+    use pqc_types::attestation_lt::{is_cosig_alg, is_lt_envelope_alg, AttestationCreateLtPayload};
+
+    if !is_lt_envelope_alg(tx.sig_alg_id) {
+        return Err(TxError::LongTermEnvelopeAlg(tx.sig_alg_id.as_u16()));
+    }
+
+    let payload = AttestationCreateLtPayload::decode(&tx.payload)?;
+    let cosig_alg = payload.cosig_alg_id;
+    if !is_cosig_alg(cosig_alg) {
+        return Err(TxError::LongTermCosigAlg(cosig_alg.as_u16()));
+    }
+    let lifecycle =
+        alg_lifecycle(cosig_alg).ok_or(TxError::AlgorithmNotFound(cosig_alg.as_u16()))?;
+    if !lifecycle.admits_transactions() {
+        return Err(TxError::AlgorithmBanned(cosig_alg.as_u16()));
+    }
+
+    let key_entry = account.keys.lookup(
+        cosig_alg,
+        payload.cosig_key_version,
+        tx.msg_type.required_permission_bit(),
+        current_height,
+    )?;
+    let public_key = pqc_types::keyset::KeySet::resolve_public_key(key_entry);
+    let preimage = payload.cosig_preimage(fork_digest, &tx.sender, tx.nonce);
+    let cosig = Signature {
+        alg_id: cosig_alg,
+        bytes: payload.cosignature,
+    };
+    verifier
+        .verify(&public_key, &preimage, &cosig)
+        .map_err(|_| TxError::CosignatureInvalid)
+}
+
+/// Extra signature-verification fee of a transaction type that carries a
+/// second signature in its payload. `attestation_create_lt` pays the Premium
+/// class for its SLH-DSA co-signature on top of the envelope's class (ADR-074).
+fn cosig_fee_for_msg_type(msg_type: MsgType, params: &FeeParams) -> u64 {
+    match msg_type {
+        MsgType::AttestationCreateLt => params.sigverify_fee_v_c,
+        _ => 0,
+    }
+}
+
+/// Is `tx` authorized by its sender, judged against `state`?
+///
+/// Steps 5-9 of the admission pipeline, and nothing else: the signature
+/// algorithm is admitted by the registry, the sender exists, the key may sign
+/// this transaction type now, the signature verifies. No nonce, fee or balance
+/// check — those are the state transition's job at execution time.
+///
+/// Admission runs the whole pipeline once, against the finalized state. This
+/// function is for the two later moments at which authorization has to hold
+/// again: when a proposer takes a transaction out of its pool (the key may
+/// have been revoked since admission), and when a node executes a block it
+/// received from the network (the transactions in it were admitted by someone
+/// else).
+pub fn authorize_tx(
+    tx: &Transaction,
+    state: &dyn crate::state_view::StateView,
+    verifier: &dyn SignatureVerifier,
+) -> Result<(), TxError> {
+    let lifecycle = state
+        .alg_lifecycle(tx.sig_alg_id)
+        .ok_or(TxError::AlgorithmNotFound(tx.sig_alg_id.as_u16()))?;
+    if !lifecycle.admits_transactions() {
+        return Err(TxError::AlgorithmBanned(tx.sig_alg_id.as_u16()));
+    }
+    let account = state
+        .get_account(&tx.sender)
+        .ok_or(TxError::SenderNotFound)?;
+    check_key_and_signature(
+        tx,
+        account,
+        &state.fork_digest(),
+        state.current_height(),
+        verifier,
+        &|alg_id| state.alg_lifecycle(alg_id),
+    )
+}
+
 fn sigverify_fee_for_alg(alg_id: AlgId, params: &FeeParams, registry_min_fee: u64) -> u64 {
     use pqc_crypto::alg::AlgId::*;
     use pqc_crypto::SigClass;
@@ -242,8 +376,13 @@ fn sigverify_fee_for_alg(alg_id: AlgId, params: &FeeParams, registry_min_fee: u6
     let class = match alg_id {
         FnDsaPadded512 => SigClass::Reduced,
         MlDsa44 | MlDsa65 | MlDsa87 => SigClass::Standard,
-        SlhDsaSha2128s => SigClass::Premium,
-        _ => SigClass::Standard,
+        // Every SLH-DSA parameter set is Premium: before 2026-11-29 only the
+        // SHA2-128s arm was listed and the SHAKE sets fell through to
+        // Standard, pricing a 16-30 KB hash-based signature like ML-DSA.
+        SlhDsaSha2128s | SlhDsaShake128s | SlhDsaShake192s | SlhDsaShake256s => SigClass::Premium,
+        // KEM identifiers never sign; the registry rejects them long before
+        // a fee is computed.
+        MlKem768 => SigClass::Standard,
     };
 
     let class_fee = match class {
@@ -269,7 +408,8 @@ pub fn required_fee_breakdown(
     FeeBreakdown {
         base: effective_base_fee(params, tx.msg_type),
         bytes: params.byte_fee.saturating_mul(raw_bytes_len as u64),
-        sigverify: sigverify_fee_for_alg(tx.sig_alg_id, params, registry_min_fee),
+        sigverify: sigverify_fee_for_alg(tx.sig_alg_id, params, registry_min_fee)
+            .saturating_add(cosig_fee_for_msg_type(tx.msg_type, params)),
         exec: params.exec_fee_per_gas.saturating_mul(tx.gas_limit),
     }
 }
@@ -287,7 +427,8 @@ pub fn actual_fee_breakdown(
     FeeBreakdown {
         base: effective_base_fee(params, tx.msg_type),
         bytes: params.byte_fee.saturating_mul(raw_bytes_len as u64),
-        sigverify: sigverify_fee_for_alg(tx.sig_alg_id, params, registry_min_fee),
+        sigverify: sigverify_fee_for_alg(tx.sig_alg_id, params, registry_min_fee)
+            .saturating_add(cosig_fee_for_msg_type(tx.msg_type, params)),
         exec: params
             .exec_fee_per_gas
             .saturating_mul(gas_used.min(tx.gas_limit)),

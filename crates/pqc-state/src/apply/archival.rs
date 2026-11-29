@@ -582,7 +582,7 @@ pub fn apply_archival_record_submit<V: SignatureVerifier>(
     // without a registered archival key fails admission at `ArchivalMissingKey`
     // — production devnet-2 nodes call `ValidatorRegisterArchivalKey` before
     // they can sign an epoch (see M4.4 for the sidecar cron path).
-    let fork_digest = pqc_types::ForkDigest::viper_research_1();
+    let fork_digest = store.fork_digest();
     let preimage = archival_sig_preimage(&fork_digest, payload.epoch_number, &payload.epoch_root);
     let mut verified: u32 = 0;
     for (addr, sig_bytes) in &payload.slh_sig_set {

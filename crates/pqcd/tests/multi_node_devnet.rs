@@ -125,6 +125,13 @@ struct MaliciousPeerState {
 const MALICIOUS_KEM_D: [u8; 32] = [0xCC; 32];
 const MALICIOUS_KEM_Z: [u8; 32] = [0xDD; 32];
 
+/// Signing-domain prefix of the chain these tests run: derived from the
+/// genesis validators, exactly as the node derives it at start-up.
+fn test_fork_digest() -> pqc_types::ForkDigest {
+    pqcd::node::fork_digest_for_validators(&validator_configs(&test_validators(), false))
+        .expect("fork digest")
+}
+
 fn reserve_local_addr() -> String {
     let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -362,7 +369,7 @@ fn attach_test_commit_quorum(
     block_hash: &BlockHash,
     validators: &[TestValidator],
 ) -> Result<()> {
-    let fd = pqc_types::ForkDigest::viper_research_1();
+    let fd = test_fork_digest();
     let preimage = commit_preimage(&fd, block.header.height, block_hash);
     block.commit_signatures = validators
         .iter()

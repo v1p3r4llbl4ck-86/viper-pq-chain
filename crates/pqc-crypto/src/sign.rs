@@ -62,6 +62,33 @@ pub fn ml_dsa_sign_with_seed(
     })
 }
 
+/// Sign with the **hedged** variant of ML-DSA.Sign (FIPS 204 Algorithm 2 with
+/// fresh `rnd`): 32 bytes from the operating system's generator are mixed into
+/// every signature, so two signatures over the same message differ and a fault
+/// or side channel on the signer cannot be replayed against a fixed nonce.
+/// This is the variant FIPS 204 makes the default and BSI TR-02102-1
+/// recommends (ADR-074, KNOWN-ISSUES R-18). Verification is identical.
+///
+/// This is what the node, the wallet and the services sign with. Consensus
+/// messages included: a block's identity does not cover its commit
+/// signatures, votes are collected per (height, block, validator) and
+/// equivocation is two different blocks at one height, so two signatures over
+/// the same vote are the same vote. [`ml_dsa_sign_with_seed`] (deterministic)
+/// stays for test vectors that pin signature bytes.
+///
+/// Fails, rather than falling back to the deterministic variant, if the
+/// operating system cannot supply randomness.
+#[cfg(feature = "ml-dsa-backend")]
+pub fn ml_dsa_sign_with_seed_hedged(
+    alg_id: AlgId,
+    seed: &[u8; 32],
+    preimage: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    ml_dsa_dispatch(alg_id, seed, |signing_key| {
+        signing_key.signing_key().sign_hedged(preimage)
+    })?
+}
+
 #[cfg(feature = "ml-dsa-backend")]
 fn ml_dsa_dispatch<T>(
     alg_id: AlgId,
@@ -159,6 +186,36 @@ impl MlDsaExpandedSigningKey<'_> {
     }
 }
 
+#[cfg(feature = "ml-dsa-backend")]
+impl MlDsaExpandedSigningKey<'_> {
+    fn sign_hedged(&self, preimage: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        use ml_dsa::signature::SignatureEncoding;
+
+        let mut rng = getrandom::SysRng;
+        let failed = |_| CryptoError::Backend("ML-DSA hedged signing: no OS randomness".into());
+        Ok(match self {
+            Self::MlDsa44(signing_key) => signing_key
+                .sign_randomized(preimage, &[], &mut rng)
+                .map_err(failed)?
+                .to_bytes()
+                .as_slice()
+                .to_vec(),
+            Self::MlDsa65(signing_key) => signing_key
+                .sign_randomized(preimage, &[], &mut rng)
+                .map_err(failed)?
+                .to_bytes()
+                .as_slice()
+                .to_vec(),
+            Self::MlDsa87(signing_key) => signing_key
+                .sign_randomized(preimage, &[], &mut rng)
+                .map_err(failed)?
+                .to_bytes()
+                .as_slice()
+                .to_vec(),
+        })
+    }
+}
+
 /// Generate an SLH-DSA-SHA2-128s keypair.
 ///
 /// Returns `(pk_bytes, sk_bytes)` where pk is 32 bytes and sk is 64 bytes.
@@ -232,6 +289,34 @@ pub fn slh_dsa_shake_192s_generate() -> Result<(Vec<u8>, Vec<u8>), CryptoError> 
     use rand_core_06::OsRng;
     use slh_dsa::{Shake192s, SigningKey};
     let sk = SigningKey::<Shake192s>::new(&mut OsRng);
+    let pk: Vec<u8> = sk.as_ref().to_vec();
+    let sk_bytes: Vec<u8> = sk.to_vec();
+    Ok((pk, sk_bytes))
+}
+
+/// Domain separator of [`slh_dsa_shake_192s_keypair_from_seed`].
+pub const SLH_DSA_SHAKE_192S_SEED_DOMAIN: &[u8] = b"VIPER-SLH-DSA-SHAKE-192S-KEYGEN-V1";
+
+/// Derive an SLH-DSA-SHAKE-192s keypair from a 32-byte seed.
+///
+/// Returns `(pk_bytes, sk_bytes)` like [`slh_dsa_shake_192s_generate`], but
+/// deterministically: the three 24-byte inputs of FIPS 205 `slh_keygen_internal`
+/// (`SK.seed`, `SK.prf`, `PK.seed`) are the first 72 bytes of
+/// `SHAKE-256(SLH_DSA_SHAKE_192S_SEED_DOMAIN || seed)`.
+///
+/// This is what lets one wallet seed (one mnemonic, one backup) carry both the
+/// ML-DSA key of an account and the SLH-DSA key that co-signs its long-lived
+/// attestations (ADR-074). The domain separator keeps the derived key
+/// independent of the ML-DSA key generated from the same seed.
+#[cfg(feature = "slh-dsa-backend")]
+pub fn slh_dsa_shake_192s_keypair_from_seed(
+    seed: &[u8; 32],
+) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+    use slh_dsa::{Shake192s, SigningKey};
+    let okm: [u8; 72] = crate::hash::shake256_n(&[SLH_DSA_SHAKE_192S_SEED_DOMAIN, seed]);
+    let (sk_seed, rest) = okm.split_at(24);
+    let (sk_prf, pk_seed) = rest.split_at(24);
+    let sk = SigningKey::<Shake192s>::slh_keygen_internal(sk_seed, sk_prf, pk_seed);
     let pk: Vec<u8> = sk.as_ref().to_vec();
     let sk_bytes: Vec<u8> = sk.to_vec();
     Ok((pk, sk_bytes))

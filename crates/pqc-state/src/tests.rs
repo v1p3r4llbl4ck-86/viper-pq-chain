@@ -329,6 +329,9 @@ mod token_transfer;
 #[cfg(not(feature = "token_economics"))]
 mod tokenless_invariants;
 
+#[cfg(feature = "pq-verifier")]
+mod attestation_lt;
+
 // ── Fee distribution accounting tests ────────────────────────────────────────
 
 #[test]

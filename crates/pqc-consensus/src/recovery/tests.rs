@@ -327,3 +327,103 @@ fn verify_chain_consistency_accepts_valid_active_chain() {
     let (_, chain, _) = build_chain();
     verify_chain_consistency(&chain).expect("valid chain must verify");
 }
+
+// ── Blocks from the network: authorization is checked before execution ─────
+
+/// A verifier that refuses every signature: stands in for "the signature in
+/// this transaction does not verify".
+struct RefuseAll;
+
+impl pqc_crypto::SignatureVerifier for RefuseAll {
+    fn verify(
+        &self,
+        _public_key: &pqc_crypto::PublicKey,
+        _preimage: &[u8],
+        signature: &pqc_crypto::Signature,
+    ) -> Result<(), pqc_crypto::CryptoError> {
+        Err(pqc_crypto::CryptoError::NotASigningAlgorithm(
+            signature.alg_id,
+        ))
+    }
+}
+
+#[test]
+fn remote_replay_accepts_blocks_whose_transactions_are_authorized() {
+    let (genesis_state, chain, live_state) = build_chain();
+    let blocks: Vec<_> = chain.blocks_in_order().into_iter().cloned().collect();
+
+    let replay = super::replay_remote_blocks_from_state(
+        &genesis_state,
+        chain.anchor_prev_hash(),
+        &blocks,
+        FeeParams::default(),
+        Default::default(),
+        vec![],
+        &pqc_crypto::sign::StubVerifier,
+    )
+    .expect("authorized transactions must replay");
+
+    assert_eq!(replay.height, live_state.block_height());
+    assert_eq!(replay.state_root, chain.tip().unwrap().metadata.state_root);
+}
+
+#[test]
+fn remote_replay_rejects_a_block_with_a_signature_that_does_not_verify() {
+    let (genesis_state, chain, _) = build_chain();
+    let blocks: Vec<_> = chain.blocks_in_order().into_iter().cloned().collect();
+
+    let err = super::replay_remote_blocks_from_state(
+        &genesis_state,
+        chain.anchor_prev_hash(),
+        &blocks,
+        FeeParams::default(),
+        Default::default(),
+        vec![],
+        &RefuseAll,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        err,
+        ReplayError::TxNotAuthorized {
+            height: 1,
+            tx_index: 0,
+            source: pqc_tx::TxError::SignatureInvalid,
+        }
+    ));
+}
+
+#[test]
+fn remote_replay_rejects_a_block_signed_with_a_key_the_sender_does_not_have() {
+    let (genesis_state, chain, _) = build_chain();
+    let blocks: Vec<_> = chain.blocks_in_order().into_iter().cloned().collect();
+
+    // Same history, but the sender's only key is a different version than the
+    // one the transactions name: a block like this can only come from a
+    // producer that did not check.
+    let mut tampered_genesis = genesis_state.clone();
+    let sender = Address([0xA1; 32]);
+    let mut account = signer_account(sender, 10_000, 0, AlgId::MlDsa65);
+    account.keys.0[0].key_version = 7;
+    tampered_genesis.insert_account(account);
+
+    let err = super::replay_remote_blocks_from_state(
+        &tampered_genesis,
+        chain.anchor_prev_hash(),
+        &blocks,
+        FeeParams::default(),
+        Default::default(),
+        vec![],
+        &pqc_crypto::sign::StubVerifier,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        err,
+        ReplayError::TxNotAuthorized {
+            height: 1,
+            tx_index: 0,
+            source: pqc_tx::TxError::KeyLookupFailed(_),
+        }
+    ));
+}

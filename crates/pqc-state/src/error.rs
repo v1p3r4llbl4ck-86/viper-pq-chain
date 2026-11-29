@@ -198,6 +198,8 @@ pub enum ApplyError {
     ArchivalSignerNotAuthorized,
     #[error("ARCHIVAL_THRESHOLD_NOT_MET: verified signatures below m/n threshold (SPEC-ARCHIVAL-001 §4.3)")]
     ArchivalThresholdNotMet,
+    #[error("LT_SIGNATURE_PROFILE: a long-lived attestation needs an ML-DSA-65/87 envelope signature and an SLH-DSA-SHAKE-192s/256s co-signature")]
+    LongTermSignatureProfile,
     #[error("ARCHIVAL_SIGNATURE_INVALID: SLH-DSA-SHAKE-256s signature verification failed")]
     ArchivalSignatureInvalid,
     #[error("ARCHIVAL_MISSING_KEY: signer has no registered archival public key")]

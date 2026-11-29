@@ -71,6 +71,12 @@ const PRODUCER_ADDRESS: [u8; 32] = [0x99; 32];
 /// Gas cost for a token_transfer — matches GAS_TOKEN_TRANSFER in gas_schedule.rs.
 const GAS_TOKEN_TRANSFER: u64 = 5;
 
+/// Signing-domain prefix of the chain these tests run: derived from the
+/// genesis validators, exactly as the node derives it at start-up.
+fn test_fork_digest() -> pqc_types::ForkDigest {
+    pqcd::node::fork_digest_for_validators(&test_validators()).expect("fork digest")
+}
+
 /// Calibrated FeeParams matching the Ubuntu VM reference node (TASK-042).
 ///
 /// SPEC-TEST-001 §6.2 requires the fee model to be active during throughput
@@ -121,8 +127,7 @@ fn sender_address(seed: &[u8; 32]) -> Address {
 }
 
 fn sign_tx_with_seed(tx: &Transaction, seed: &[u8; 32]) -> Vec<u8> {
-    let preimage = build_preimage(&pqc_types::ForkDigest::viper_research_1(), tx)
-        .expect("preimage must build");
+    let preimage = build_preimage(&test_fork_digest(), tx).expect("preimage must build");
     ml_dsa_sign_with_seed(AlgId::MlDsa65, seed, &preimage).expect("signing must succeed")
 }
 

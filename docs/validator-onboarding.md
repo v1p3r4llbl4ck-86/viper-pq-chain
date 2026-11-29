@@ -1,8 +1,8 @@
-# Node and Validator Onboarding — `viper-testnet-5`
+# Node and Validator Onboarding — `viper-testnet-6`
 
 **Audience.** Operators who want to run a node of the public chain
-`viper-testnet-5`, and operators who want to be admitted as validators.
-**Status.** Live. `viper-testnet-5` is a **test network**. Its coins are
+`viper-testnet-6`, and operators who want to be admitted as validators.
+**Status.** Live. `viper-testnet-6` is a **test network**. Its coins are
 test coins: they have no value, cannot be bought or sold, are given out
 for free by the faucet and are wiped at every reset. Nothing here is an
 offer of a crypto-asset or an investment. No guarantees: the network can
@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/mai
 
 ```bash
 mkdir -p ~/viper/data && cd ~/viper
-curl -fsSLO https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/genesis/viper-testnet-5/full.json
+curl -fsSLO https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/genesis/viper-testnet-6/full.json
 # Edit only the node's own fields (a blanket sed on "node_id" would also rename the genesis
 # validator and fork the node at block 1): a unique node_id, the per-node secret salts (without
 # them the node's libp2p and ML-KEM keys would be derivable from its public node_id) and the API
@@ -36,7 +36,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.3.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.4.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -58,14 +58,14 @@ operations), `docs/observability.md` (logs, metrics, audit log),
 
 ## 1. Who can run what
 
-`viper-testnet-5` is a proof-of-authority network with **test coins**
+`viper-testnet-6` is a proof-of-authority network with **test coins**
 (smallest unit: venom). The `token_economics` feature (the crate default)
 is switched on in the public binary, so wallets, transfers, fees, the
 fee market, account opening, validator bonds and slashing all work. The
 coins have no value: the faucet gives them out for free and every reset
 wipes them. A build without the feature (`--no-default-features`)
 exists for private or research deployments, but it computes a different
-state root and cannot follow `viper-testnet-5`.
+state root and cannot follow `viper-testnet-6`.
 
 | Role (`devnet.role`) | Who | What it does |
 |---|---|---|
@@ -118,8 +118,8 @@ pqcd version
 
 ## 3. Join flow (every role)
 
-1. **Pick your starting file.** For `viper-testnet-5` copy
-   `genesis/viper-testnet-5/full.json` to `/etc/pqchain/node.json` (genesis
+1. **Pick your starting file.** For `viper-testnet-6` copy
+   `genesis/viper-testnet-6/full.json` to `/etc/pqchain/node.json` (genesis
    constants and seeds already filled). For other roles or networks start from
    `configs/roles/<role>.json`. Each role file already carries the right
    `devnet.role`, listen field (`validator_listen`, `vfn_listen` or
@@ -128,8 +128,8 @@ pqcd version
    `crates/pqcd/src/node/tests.rs::configs_roles_examples_match_their_role`
    keeps them consistent with the binary.
 2. **Fill the chain constants from the published genesis.** The genesis
-   publication for `viper-testnet-5` gives you `chain_id_hex`
-   (`76697065722d746573746e65742d35`, the hex of the ASCII chain id),
+   publication for `viper-testnet-6` gives you `chain_id_hex`
+   (`76697065722d746573746e65742d36`, the hex of the ASCII chain id),
    `anchor_prev_hash_hex`, `fee_params`, `devnet.block_time_ms`,
    `devnet.epoch_duration`, `devnet.unbonding_period` and the
    `devnet.validators[]` list (the genesis validator set: `node_id`,
@@ -192,7 +192,7 @@ this key.
 mkdir -p /etc/pqchain && chmod 0750 /etc/pqchain
 VIPER_PASSPHRASE='<strong passphrase>' \
   pqcd wallet create --alg ml-dsa-65 \
-    --network viper-testnet-5 \
+    --network viper-testnet-6 \
     --output /etc/pqchain/operator-keystore.json
 pqcd wallet address    /etc/pqchain/operator-keystore.json   # hex + bech32m (vpt1… on testnets)
 pqcd wallet public-key /etc/pqchain/operator-keystore.json
@@ -246,8 +246,8 @@ controlled deployments.
 You can also seed the store by hand from a snapshot you trust:
 
 ```bash
-pqcd snapshot-export /etc/pqchain/node.json /var/tmp/viper-testnet-5.snap   # on a synced node
-pqcd snapshot-import /etc/pqchain/node.json /var/tmp/viper-testnet-5.snap   # on the new node, stopped
+pqcd snapshot-export /etc/pqchain/node.json /var/tmp/viper-testnet-6.snap   # on a synced node
+pqcd snapshot-import /etc/pqchain/node.json /var/tmp/viper-testnet-6.snap   # on the new node, stopped
 ```
 
 Importing means trusting the snapshot source. Before recovery the node
@@ -294,7 +294,7 @@ What the code implements today (`crates/pqc-state/src/apply/validator.rs`,
   limit, and appear as `Active` in `GET /v1/validators`. The active set
   is capped at `VALIDATOR_MAX_ACTIVE_SET_SIZE = 24`.
 - `ValidatorRegister` requires `--self-bond` greater than zero and
-  debits that amount from the operator account. On `viper-testnet-5` a
+  debits that amount from the operator account. On `viper-testnet-6` a
   new operator gets test coins from the faucet
   (`POST https://pqchain.agwswebconsulting.it/faucet`, see
   [wallet-quickstart.md](wallet-quickstart.md)), then registers with
@@ -306,7 +306,7 @@ What the code implements today (`crates/pqc-state/src/apply/validator.rs`,
   validator set; the emergency `Reconfig` transaction described in
   `specs/consensus.md` is not implemented. Jailing and slashing are
   reachable only through equivocation evidence, which needs the
-  `token_economics` feature (on in the `viper-testnet-5` build).
+  `token_economics` feature (on in the `viper-testnet-6` build).
 
 In practice, therefore, **admission is the chain operator's decision,
 executed by the operator**: you send the operator your `node_id`, your
@@ -360,4 +360,4 @@ Once admitted:
 | No peers, height stuck at 0 | `bootstrap_peers` empty or without `/p2p/<PeerId>`; port `26656` closed; `/dns4` name not resolving. |
 | `commit_seed_hex does not match public_key_hex` | Wrong seed in the node keystore for that `address_hex`. Re-export from the operator keystore. |
 | Registered but still `Candidate` | Wait for the next epoch boundary; if the churn limit is full you activate at the following one. |
-| `TokenEconomicsDisabled` in a response | The node was built with `--no-default-features`: transfers and evidence transactions do not exist in that build. Use the default-features build to follow `viper-testnet-5`. |
+| `TokenEconomicsDisabled` in a response | The node was built with `--no-default-features`: transfers and evidence transactions do not exist in that build. Use the default-features build to follow `viper-testnet-6`. |

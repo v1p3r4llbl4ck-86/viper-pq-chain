@@ -160,7 +160,15 @@ fn build_attestation(
         sig_key_version: SIG_KEY_VERSION,
         signature: vec![],
     };
-    let fork_digest = pqc_types::ForkDigest::viper_research_1();
+    // Signing-domain prefix of the target chain (ADR-053 §T1.2).
+    // `viper-ricordi-1` was launched before chains had a digest of their own
+    // and uses the historical one; for a chain launched with v0.4.0 or later
+    // set VIPER_FORK_DIGEST to the `fork_digest` of its /v1/status.
+    let fork_digest = match std::env::var("VIPER_FORK_DIGEST") {
+        Ok(v) => pqc_types::ForkDigest::from_hex(&v)
+            .context("VIPER_FORK_DIGEST must be 8 hex characters")?,
+        Err(_) => pqc_types::ForkDigest::viper_research_1(),
+    };
     let preimage = build_preimage(&fork_digest, &tx).context("preimage")?;
     tx.signature = ml_dsa_sign_with_seed(ALG, seed, &preimage)?;
     let raw = encode_tx(&tx).context("encode tx")?;

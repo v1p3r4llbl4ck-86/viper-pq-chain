@@ -1,6 +1,6 @@
 # Security Policy
 
-Viper PQ Chain is a research project run by one person. `viper-testnet-5` is a
+Viper PQ Chain is a research project run by one person. `viper-testnet-6` is a
 **test network**: its coins are test coins without value, and it may be reset at any time.
 No external security audit has been completed. Do not use this software to
 protect anything of value.

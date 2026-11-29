@@ -306,18 +306,24 @@ async fn submit_add_anchor(
 
     // Fetch chain_id from /v1/status.
     let status_url = format!("{}/v1/status", node_url.trim_end_matches('/'));
-    let chain_id = http
+    let status = http
         .get(&status_url)
         .timeout(Duration::from_secs(5))
         .send()
         .await?
         .json::<serde_json::Value>()
         .await
-        .context("parse status for chain_id")?["chain_id"]
+        .context("parse status for chain_id")?;
+    let chain_id = status["chain_id"]
         .as_str()
         .context("chain_id missing from status")?
         .as_bytes()
         .to_vec();
+    // Signing-domain prefix of the chain (ADR-053 §T1.2).
+    let fork_digest = status["fork_digest"]
+        .as_str()
+        .and_then(pqc_types::ForkDigest::from_hex)
+        .context("fork_digest missing from status: the node is older than v0.4.0")?;
 
     // Build AddAnchor payload.
     let external_hash = shake256_external_hash(tst_bytes);
@@ -350,7 +356,7 @@ async fn submit_add_anchor(
     };
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
         .map_err(|e| anyhow::anyhow!("encode unsigned AddAnchor: {e}"))?;
-    let signed_cbor = keystore.sign_transaction(passphrase, &unsigned_cbor)?;
+    let signed_cbor = keystore.sign_transaction(passphrase, &fork_digest, &unsigned_cbor)?;
 
     let txs_url = format!("{}/v1/txs", node_url.trim_end_matches('/'));
     let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &signed_cbor);

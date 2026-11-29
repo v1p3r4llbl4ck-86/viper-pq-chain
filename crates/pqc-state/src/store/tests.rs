@@ -285,6 +285,7 @@ mod store_pin_tests {
             expires_at_height: None,
             status: AttestationStatus::Active,
             revocation: None,
+            long_term: None,
         }
     }
 

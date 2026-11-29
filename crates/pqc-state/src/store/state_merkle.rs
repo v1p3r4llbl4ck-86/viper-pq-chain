@@ -100,6 +100,18 @@ pub(super) fn compute_attestation_leaf_hash(attestation: &Attestation) -> [u8; 3
         }
         None => d.push_chunk(&[0]),
     }
+    // Long-lived evidence (ADR-074). Nothing is appended for an ordinary
+    // attestation, so every leaf written before this field existed keeps its
+    // hash.
+    if let Some(lt) = &attestation.long_term {
+        d.push_chunk(b"LT");
+        d.push_chunk(&[lt.fingerprint_alg.as_u8()]);
+        d.push_chunk(&lt.fingerprint);
+        d.push_chunk(&lt.sig_alg_id.as_u16().to_be_bytes());
+        d.push_chunk(&lt.sig_key_version.to_be_bytes());
+        d.push_chunk(&lt.cosig_alg_id.as_u16().to_be_bytes());
+        d.push_chunk(&lt.cosig_key_version.to_be_bytes());
+    }
     d.finish()
 }
 

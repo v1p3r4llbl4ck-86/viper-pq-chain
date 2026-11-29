@@ -64,6 +64,8 @@ struct Faucet {
     node: String,
     client: reqwest::Client,
     chain_id: Vec<u8>,
+    /// Signing-domain prefix of the chain, from the node's `/v1/status`.
+    fork_digest: pqc_types::ForkDigest,
     address: [u8; 32],
     alg_id: AlgId,
     drip: u128,
@@ -196,6 +198,7 @@ pub async fn cmd_faucet_serve(args: &[String]) -> Result<()> {
         .context("failed to build the HTTP client")?;
 
     let chain_id = fetch_chain_id(&client, &node).await?;
+    let fork_digest = crate::cli::wallet::fetch_fork_digest(&client, &node).await?;
     let expected = pqc_crypto::derive_address(&chain_id, alg_id, &keystore.public_key_bytes()?);
     if expected != address {
         bail!(
@@ -211,6 +214,7 @@ pub async fn cmd_faucet_serve(args: &[String]) -> Result<()> {
         node,
         client,
         chain_id,
+        fork_digest,
         address,
         alg_id,
         drip,
@@ -341,9 +345,9 @@ impl Faucet {
         };
         let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned)
             .map_err(|e| anyhow::anyhow!("failed to encode the transaction: {e}"))?;
-        let signed = self
-            .keystore
-            .sign_transaction(&self.passphrase, &unsigned_cbor)?;
+        let signed =
+            self.keystore
+                .sign_transaction(&self.passphrase, &self.fork_digest, &unsigned_cbor)?;
         let tx_hash = hex::encode(pqc_crypto::shake256_32(&signed));
         let tx_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &signed);
         let resp = self

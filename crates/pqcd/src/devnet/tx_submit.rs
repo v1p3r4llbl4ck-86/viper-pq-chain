@@ -238,6 +238,11 @@ pub(super) fn tx_error_code(err: &TxError) -> (&'static str, StatusCode) {
         TxError::SenderNotFound => ("INVALID_SENDER", StatusCode::BAD_REQUEST),
         TxError::KeyLookupFailed(_) => ("KEY_NOT_FOUND", StatusCode::BAD_REQUEST),
         TxError::SignatureInvalid => ("INVALID_SIGNATURE", StatusCode::BAD_REQUEST),
+        TxError::CosignatureInvalid => ("INVALID_COSIGNATURE", StatusCode::BAD_REQUEST),
+        TxError::LongTermPayloadInvalid(_) => ("INVALID_PAYLOAD", StatusCode::BAD_REQUEST),
+        TxError::LongTermEnvelopeAlg(_) | TxError::LongTermCosigAlg(_) => {
+            ("UNSUPPORTED_ALGORITHM", StatusCode::BAD_REQUEST)
+        }
         TxError::NonceInvalid { .. } => ("NONCE_CONFLICT", StatusCode::CONFLICT),
         TxError::FeeInsufficient { .. } => ("INSUFFICIENT_FEE", StatusCode::BAD_REQUEST),
         TxError::GasLimitTooLow(_) => ("GAS_LIMIT_TOO_LOW", StatusCode::BAD_REQUEST),

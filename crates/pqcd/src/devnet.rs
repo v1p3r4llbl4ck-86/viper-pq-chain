@@ -46,11 +46,12 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use pqc_consensus::{
-    replay_blocks_from_state, select_proposer, AssemblyConfig, CommitQuorumPolicy, EpochConfig,
-    LocalProposer, LocalProposerConfig, RecoverySource, RocksDbChainStore, StoredBlock,
+    replay_remote_blocks_from_state, select_proposer, AssemblyConfig, CommitQuorumPolicy,
+    EpochConfig, LocalProposer, LocalProposerConfig, RecoverySource, RocksDbChainStore,
+    StoredBlock,
 };
 use pqc_crypto::{
-    kem_encapsulate, ml_dsa_public_key_from_seed, ml_dsa_sign_with_seed, shake256_32,
+    kem_encapsulate, ml_dsa_public_key_from_seed, ml_dsa_sign_with_seed_hedged, shake256_32,
     sign::SignatureVerifier, AlgId, PqVerifier, KEM_CT_LEN, KEM_PK_LEN,
 };
 use pqc_mempool::{admission::try_admit, error::MempoolError, Mempool};
@@ -283,7 +284,7 @@ impl pqc_hsm::CommitSigner for LocalCommitSigner {
     }
 
     fn sign_commit(&self, preimage: &[u8]) -> Result<Vec<u8>, pqc_hsm::SignerError> {
-        ml_dsa_sign_with_seed(self.sig_alg_id, &self.commit_seed, preimage).map_err(|e| {
+        ml_dsa_sign_with_seed_hedged(self.sig_alg_id, &self.commit_seed, preimage).map_err(|e| {
             pqc_hsm::SignerError::Other(anyhow!("ML-DSA commit signing failed: {e:?}"))
         })
     }
@@ -854,13 +855,16 @@ impl LiveNodeState {
             .tip_hash()
             .cloned()
             .unwrap_or_else(|| self.disk.chain().anchor_prev_hash().clone());
-        let replay = replay_blocks_from_state(
+        // The block came from the network: check that every transaction in it
+        // is authorized by its sender before executing it.
+        let replay = replay_remote_blocks_from_state(
             &self.state,
             &prev_hash,
             std::slice::from_ref(&stored),
             self.fee_params.clone(),
             Default::default(),
             self.validator_pool.clone(),
+            self.verifier.as_ref(),
         )
         .context("remote block replay failed")?;
 
@@ -1245,6 +1249,7 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
     //   * otherwise skip (node genesis-replays from scratch).
     if disk.height() == 0 && !disk.has_checkpoint() {
         let chain_id = decode_hex_bytes(&config.chain_id_hex, "chain_id_hex")?;
+        let fork_digest = crate::node::chain_fork_digest(&config)?;
         if libp2p_enabled {
             if let (Some(handle), Some(rx), Some(libp2p_cfg)) = (
                 p2p_handle.as_ref(),
@@ -1253,7 +1258,12 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             ) {
                 if !libp2p_cfg.bootstrap_peers.is_empty() {
                     if let Err(e) = cold_start_from_libp2p_snapshot(
-                        &mut disk, handle, rx, libp2p_cfg, &chain_id,
+                        &mut disk,
+                        handle,
+                        rx,
+                        libp2p_cfg,
+                        &chain_id,
+                        fork_digest,
                     )
                     .await
                     {
@@ -1275,7 +1285,7 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
                 }
             }
         } else if let Some(ref snapshot_source_addr) = config.devnet.snapshot_source {
-            cold_start_from_snapshot(&mut disk, snapshot_source_addr, &chain_id)
+            cold_start_from_snapshot(&mut disk, snapshot_source_addr, &chain_id, fork_digest)
                 .await
                 .context("cold-start snapshot bootstrap failed")?;
         }
@@ -1458,6 +1468,7 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
                         unbonding_period: config.devnet.unbonding_period,
                         ..EpochConfig::devnet()
                     },
+                    tx_verifier: Some(pqc_consensus::TxVerifier(std::sync::Arc::new(PqVerifier))),
                     ..AssemblyConfig::default()
                 },
                 initial_prev_hash: disk

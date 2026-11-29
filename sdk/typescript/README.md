@@ -1,6 +1,6 @@
 # @v1p3r4llbl4ck/sdk
 
-> **Status**: version 0.3.0 (published 2026-04-25) targets the retired `viper-pq-1` API and has not been re-tested against `viper-testnet-5`. The helpers below predate the test coins of `viper-testnet-5`: do not rely on them for balances, transfers or the VPR/venom helpers until the SDK is re-aligned; the public API now also serves `/v1/accounts`, `/v1/fee-market` and `POST /v1/txs` (see `docs/wallet-quickstart.md` for the `pqcd wallet` path). Read-only helpers (status, blocks, validators) work against https://pqchain.agwswebconsulting.it.
+> **Status**: version 0.3.0 (published 2026-04-25) targets the retired `viper-pq-1` API and has not been re-tested against `viper-testnet-6`. The helpers below predate the test coins of `viper-testnet-6`: do not rely on them for balances, transfers or the VPR/venom helpers until the SDK is re-aligned; the public API now also serves `/v1/accounts`, `/v1/fee-market` and `POST /v1/txs` (see `docs/wallet-quickstart.md` for the `pqcd wallet` path). Read-only helpers (status, blocks, validators) work against https://pqchain.agwswebconsulting.it.
 
 TypeScript SDK for [Viper PQ Chain](../../README.md) — post-quantum-native blockchain.
 

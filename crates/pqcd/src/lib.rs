@@ -1,4 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
+// A node must verify the signatures that travel inside state transitions
+// (equivocation evidence, archival records). `pqc-state` does that only when
+// its `pq-verifier` feature is on; this assertion makes a build without it a
+// compile error instead of a silently unsafe binary.
+const _: () = assert!(
+    pqc_state::PQ_VERIFIER_ENABLED,
+    "pqcd must be built with pqc-state/pq-verifier"
+);
+
 pub mod api;
 pub mod archival;
 pub mod audit_log;

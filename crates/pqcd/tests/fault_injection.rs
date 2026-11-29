@@ -150,6 +150,13 @@ struct MaliciousPeerState {
     sessions: tokio::sync::Mutex<HashMap<String, [u8; 32]>>,
 }
 
+/// Signing-domain prefix of the chain these tests run: derived from the
+/// genesis validators, exactly as the node derives it at start-up.
+fn test_fork_digest() -> pqc_types::ForkDigest {
+    pqcd::node::fork_digest_for_validators(&validator_configs(&test_validators(), false))
+        .expect("fork digest")
+}
+
 fn reserve_local_addr() -> String {
     let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -361,7 +368,7 @@ fn attach_equivocating_quorum(
     equivocating_hash: &BlockHash,
     validators: &[TestValidator],
 ) -> Result<()> {
-    let fd = pqc_types::ForkDigest::viper_research_1();
+    let fd = test_fork_digest();
     let legitimate_preimage = commit_preimage(&fd, block.header.height, legitimate_hash);
     let equivocating_preimage = commit_preimage(&fd, block.header.height, equivocating_hash);
 
@@ -578,7 +585,7 @@ fn attach_honest_quorum(
     block_hash: &BlockHash,
     validators: &[TestValidator],
 ) -> Result<()> {
-    let fd = pqc_types::ForkDigest::viper_research_1();
+    let fd = test_fork_digest();
     let preimage = commit_preimage(&fd, block.header.height, block_hash);
     block.commit_signatures = validators
         .iter()
@@ -636,7 +643,7 @@ fn build_undersigned_block(
     let block_hash = proposal.block_hash.clone();
 
     // Only the first `num_signers` validators sign — the others withhold their signature.
-    let fd = pqc_types::ForkDigest::viper_research_1();
+    let fd = test_fork_digest();
     let preimage = commit_preimage(&fd, 1, &block_hash);
     proposal.execution.block.commit_signatures = validators[..num_signers]
         .iter()

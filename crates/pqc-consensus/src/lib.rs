@@ -42,7 +42,7 @@ pub use commit::{
 };
 pub use engine::{
     assemble_block, compute_block_hash, AssembleError, AssemblyConfig, AssemblyContext,
-    BlockExecutionResult, SkipReason, SkippedTx,
+    BlockExecutionResult, SkipReason, SkippedTx, TxVerifier,
 };
 pub use epoch::{
     advance_randao, epoch_for_height, is_epoch_boundary, select_epoch_proposer, EpochConfig,
@@ -53,8 +53,8 @@ pub use proposer::{LocalProposer, LocalProposerConfig, ProposedBlock, ProposerEr
 pub use quorum::quorum_size;
 pub use reception::{classify_incoming_block, BlockReceptionClass, BlockReceptionError};
 pub use recovery::{
-    recover_tip, replay_blocks_from_genesis, replay_blocks_from_state, verify_chain_consistency,
-    ReplayError, ReplayResult,
+    recover_tip, replay_blocks_from_genesis, replay_blocks_from_state,
+    replay_remote_blocks_from_state, verify_chain_consistency, ReplayError, ReplayResult,
 };
 pub use round::{
     proposal_preimage, select_proposer, vote_preimage, ConsensusRound, ConsensusVote,

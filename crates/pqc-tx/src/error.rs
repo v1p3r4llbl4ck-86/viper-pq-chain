@@ -41,6 +41,19 @@ pub enum TxError {
     #[error("SIGNATURE_INVALID: signature does not verify against the signed preimage")]
     SignatureInvalid,
 
+    // ── Long-lived attestation profile (step 9b, ADR-074) ───────────────────
+    #[error("LT_PAYLOAD_INVALID: {0}")]
+    LongTermPayloadInvalid(#[from] pqc_types::attestation_lt::LtPayloadError),
+
+    #[error("LT_ENVELOPE_ALG: alg_id 0x{0:04x} may not sign a long-lived attestation (ML-DSA-65 or ML-DSA-87 only)")]
+    LongTermEnvelopeAlg(u16),
+
+    #[error("LT_COSIG_ALG: alg_id 0x{0:04x} may not co-sign a long-lived attestation (SLH-DSA-SHAKE-192s or -256s only)")]
+    LongTermCosigAlg(u16),
+
+    #[error("COSIGNATURE_INVALID: co-signature does not verify against the co-signature preimage")]
+    CosignatureInvalid,
+
     // ── Replay / ordering (steps 10-11) ─────────────────────────────────────
     #[error("NONCE_INVALID: expected nonce {expected}, got {got}")]
     NonceInvalid { expected: u64, got: u64 },

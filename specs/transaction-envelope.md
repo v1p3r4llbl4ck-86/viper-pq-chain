@@ -3,7 +3,7 @@
 **Spec ID**: SPEC-TX-001  
 **Version**: 0.3  
 **Status**: Accepted  
-**History**: v0.3 revised for the `viper-pq-1` launch (2026-04-25); that chain is retired, the envelope format is unchanged on `viper-testnet-5`.  
+**History**: v0.3 revised for the `viper-pq-1` launch (2026-04-25); that chain is retired, the envelope format is unchanged on `viper-testnet-6`.  
 **Date**: 2026-04-25  
 **Depends on**: ADR-004 (deterministic CBOR), ADR-005 (fee model), ADR-006 (algorithm baseline), ADR-044 (crypto agility), ADR-053 (`viper-pq-1` genesis architecture)
 
@@ -314,9 +314,13 @@ ForkDigest binding at the signing layer is **complementary** to chain-id binding
 
 A cross-chain replay must defeat both layers simultaneously; defeating either alone is insufficient.
 
-### 6.4 Pre-genesis placeholder (test/dev only)
+### 6.4 Where a node gets its digest
 
-Test harnesses and pre-genesis devnet code paths use `ForkDigest::viper_pq_1_placeholder()` (`crates/pqc-types/src/fork.rs:66`), which computes the digest from `(VIPER_FORK_VERSION_V1, [0u8; 32])`. This placeholder is NOT the production digest — each chain's real digest is sealed when its genesis block is produced and is pinned in the genesis JSON (`viper-testnet-5`: assigned at genesis). Production nodes MUST configure the real digest (via `CommitQuorumPolicy::with_fork_digest` and the equivalent tx-validation-context wiring). The placeholder is retained only so internal test fixtures sign and verify bytes with the same shape as production.
+A node derives the digest once, at start-up, from the genesis validator set in its configuration (`devnet.validators`: operator address, consensus algorithm, consensus public key — the same set the ceremony commits to as `genesis_validators_root` in `genesis.json`) and the fork version (`pqcd::node::chain_fork_digest`). It carries the value in its state, next to `chain_id`: identity, not state, so it is not part of the state root or of a checkpoint and is set again whenever state is rebuilt from disk or from a snapshot.
+
+Every signer and every verifier reads it from there. Clients read it from the node: `GET /v1/status` (and `/v1/network`) publish it as `fork_digest`, eight hexadecimal characters. A wallet that signs offline takes it as an argument (`pqcd wallet sign … --fork-digest <hex>`).
+
+Before v0.4.0 the reference implementation used one constant for every network (the digest of the retired `viper-research-1` validator set); the construction above was specified but not wired. A configuration without genesis validators — isolated tooling and unit tests — still falls back to that constant, and such a node cannot take part in a network. `viper-ricordi-1`, launched before v0.4.0, keeps it.
 
 ---
 
@@ -423,11 +427,25 @@ Nodes MUST execute validation in the following order. A failure at any step MUST
 | 10b | `len(signature_bytes)` inside TLV matches `expected_size(sig_alg_id)` | `INVALID_SIGNATURE_SIZE` |
 | 11 | `(sender, sig_key_version)` resolves to an active key with permission for `msg_type` | `KEY_NOT_FOUND` / `KEY_PERMISSION_DENIED` |
 | 12 | Signature verifies against reconstructed preimage (host-chain `ForkDigest` re-derived per §6.1; BIP340 double-tagged outer hash applied per §8.1; on-chain verifier dispatch per §5a.3) | `INVALID_SIGNATURE` |
+| 12b | For `attestation_create_lt` (`0x0103`) only: the envelope algorithm is ML-DSA-65 or ML-DSA-87, and the co-signature in the payload verifies against its own preimage under a second key of the sender (SPEC-OPS-001 §6.4, ADR-074) | `LT_ENVELOPE_ALG` / `LT_COSIG_ALG` / `LT_PAYLOAD_INVALID` / `KEY_NOT_FOUND` / `COSIGNATURE_INVALID` |
 | 13 | `nonce = account_nonce + 1` | `NONCE_CONFLICT` |
 | 14 | Fee sufficiency: `fee ≥ base_fee + byte_fee × tx_bytes + sigverify_fee[sig_alg_id] + exec_fee × gas_limit` | `INSUFFICIENT_FEE` |
 | 15 | Per-sender verify budget not exceeded | `RATE_LIMITED` |
 
 Steps 1–8 (structural checks) MUST be performed before any cryptographic or state operations. Steps 9–12 (cryptographic checks) MUST be performed before any state reads beyond key and account lookup. Steps 13–15 (state and economic checks) follow.
+
+
+### 10.1 Authorization is checked three times
+
+Steps 9, 11, 12 and 12b — the signature algorithm is admitted, the key exists and may sign this operation at the current height, every signature verifies — answer one question: *is this transaction authorized by its sender?* A node MUST answer it at three moments, each against the state the transaction is about to meet:
+
+1. **at mempool admission**, as part of the full pipeline above, against the finalized state;
+2. **at inclusion**, when a proposer takes the transaction from its pool: the key may have been revoked since admission, and a transaction that fails the check is dropped from the pool and left out of the block;
+3. **on import**, before executing a block received from the network: a commit quorum proves that the validators agreed on the block, it does not excuse a full node from checking what the block contains. A block with a transaction that fails the check is rejected (`TX_NOT_AUTHORIZED`).
+
+Nonce, fee and balance are not re-checked this way: they are enforced by the state transition itself when the transaction executes. Blocks a node replays from its own disk are not re-checked either; they were checked when they entered the node.
+
+The reference implementation is `pqc_tx::validate::authorize_tx`, called from `pqc_consensus::assemble_block` and `pqc_consensus::replay_remote_blocks_from_state`.
 
 ---
 
@@ -481,7 +499,7 @@ The following are non-exhaustive conditions that MUST result in rejection:
 
 The TLV envelope format introduced in v0.2 (ADR-044) changed the wire representation of `signature` (key 12) from a raw byte string to a versioned TLV-prefixed byte string. The v0.3 revision (ADR-053) layered the `ForkDigest` signing-domain prefix (§6.1, ADR-053 §T1.2) and the BIP340 double-tagged outer hash (§8.1, ADR-053 §T2.4) on top of the v0.2 format.
 
-These were breaking changes that ran on the `viper-devnet-2` → `viper-pq-1` cutover. v0.1 envelopes are not accepted on `viper-pq-1`, and v0.3 envelopes are not accepted on the retired `viper-devnet-2` chain. The v0.3 envelope format has been canonical since the `viper-pq-1` genesis (chain_id_hex `0x76697065722d70712d31`; chain since retired) and is the format used by `viper-testnet-5`.
+These were breaking changes that ran on the `viper-devnet-2` → `viper-pq-1` cutover. v0.1 envelopes are not accepted on `viper-pq-1`, and v0.3 envelopes are not accepted on the retired `viper-devnet-2` chain. The v0.3 envelope format has been canonical since the `viper-pq-1` genesis (chain_id_hex `0x76697065722d70712d31`; chain since retired) and is the format used by `viper-testnet-6`.
 
 ---
 

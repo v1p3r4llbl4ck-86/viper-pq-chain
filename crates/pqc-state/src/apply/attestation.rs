@@ -48,6 +48,7 @@ pub fn apply_attestation_create(
         expires_at_height: payload.expires_at_height,
         status: AttestationStatus::Active,
         revocation: None,
+        long_term: None,
     };
 
     tracing::info!(
@@ -56,6 +57,75 @@ pub fn apply_attestation_create(
         attestation_type = attestation.attestation_type,
         anchor_height = attestation.anchor_height,
         "attestation_create applied"
+    );
+
+    store.insert_attestation(attestation);
+    Ok(())
+}
+
+/// Apply an `attestation_create_lt` operation — SPEC-OPS-001 §6.4, ADR-074.
+///
+/// The record is an attestation with a long fingerprint and the names of the
+/// two keys that signed it. Both signatures were verified before this runs
+/// (`pqc_tx::validate::authorize_tx`, at admission, at inclusion and on
+/// import); what is checked here is the shape of the record.
+pub fn apply_attestation_create_lt(
+    store: &mut StateStore,
+    tx: &Transaction,
+) -> Result<(), ApplyError> {
+    use pqc_types::attestation::{long_term_content_hash, LongTermEvidence};
+    use pqc_types::attestation_lt::{is_cosig_alg, is_lt_envelope_alg, AttestationCreateLtPayload};
+
+    let payload = AttestationCreateLtPayload::decode(&tx.payload)
+        .map_err(|err| ApplyError::PayloadDecode(err.to_string()))?;
+    let anchor_height = store.block_height().saturating_add(1);
+
+    if !is_supported_attestation_type(payload.attestation_type) {
+        return Err(ApplyError::InvalidAttestationType);
+    }
+    if !is_lt_envelope_alg(tx.sig_alg_id) || !is_cosig_alg(payload.cosig_alg_id) {
+        return Err(ApplyError::LongTermSignatureProfile);
+    }
+    if let Some(expires_at_height) = payload.expires_at_height {
+        if expires_at_height <= anchor_height {
+            return Err(ApplyError::InvalidExpiry);
+        }
+    }
+
+    let raw = encode_tx(tx).map_err(|err| ApplyError::PayloadDecode(err.to_string()))?;
+    let attestation_id = AttestationId(compute_tx_hash(&raw));
+    if store.get_attestation(&attestation_id).is_some() {
+        return Err(ApplyError::AttestationExists);
+    }
+
+    let attestation = Attestation {
+        attestation_id,
+        attester: tx.sender.clone(),
+        subject: payload.subject,
+        attestation_type: payload.attestation_type,
+        content_hash: long_term_content_hash(payload.fingerprint_alg, &payload.fingerprint),
+        schema_id: payload.schema_id,
+        metadata_hash: payload.metadata_hash,
+        anchor_height,
+        expires_at_height: payload.expires_at_height,
+        status: AttestationStatus::Active,
+        revocation: None,
+        long_term: Some(LongTermEvidence {
+            fingerprint_alg: payload.fingerprint_alg,
+            fingerprint: payload.fingerprint,
+            sig_alg_id: tx.sig_alg_id,
+            sig_key_version: tx.sig_key_version,
+            cosig_alg_id: payload.cosig_alg_id,
+            cosig_key_version: payload.cosig_key_version,
+        }),
+    };
+
+    tracing::info!(
+        attestation_id = %attestation.attestation_id.to_hex(),
+        attester = %tx.sender,
+        attestation_type = attestation.attestation_type,
+        anchor_height = attestation.anchor_height,
+        "attestation_create_lt applied"
     );
 
     store.insert_attestation(attestation);

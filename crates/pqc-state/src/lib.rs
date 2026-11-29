@@ -39,3 +39,10 @@ pub use upgrade::{global_registry, UpgradeHandler, UpgradeRegistry};
 
 #[cfg(test)]
 mod tests;
+
+/// `true` when the state transitions that carry signatures of their own
+/// (`SubmitEquivocationEvidence`, `ArchivalRecordSubmit`) verify them for real.
+/// `false` means the build uses a passthrough verifier that accepts any
+/// signature: acceptable for this crate's unit tests, never for a node. The node
+/// binary asserts this constant at compile time.
+pub const PQ_VERIFIER_ENABLED: bool = cfg!(feature = "pq-verifier");

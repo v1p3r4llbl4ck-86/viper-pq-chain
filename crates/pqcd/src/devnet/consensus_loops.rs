@@ -46,7 +46,7 @@ pub(super) async fn producer_loop(
                 refresh_keystore_from_file(&state).await;
 
                 // Phase 1: build proposal — holds lock only for state reads.
-                let (mut proposal, signers, preimage_mode) = {
+                let (mut proposal, signers, preimage_mode, fork_digest) = {
                     let mut guard = state.lock().await;
                     let proposer = guard
                         .proposer
@@ -80,7 +80,7 @@ pub(super) async fn producer_loop(
                     } else {
                         pqc_consensus::CommitPreimageMode::Legacy
                     };
-                    (proposal, signers, preimage_mode)
+                    (proposal, signers, preimage_mode, guard.state.fork_digest())
                 }; // lock released before ML-DSA signing
 
                 // Phase 2: compute commit signatures AND observation-mode
@@ -100,14 +100,13 @@ pub(super) async fn producer_loop(
                         // — identical bytes to what `build_signed_precommit`
                         // signs, so peer-gossip precommits are zero-copy
                         // usable as commit sigs.
-                        let fork_digest = pqc_types::ForkDigest::viper_research_1();
                         let preimage = pqc_consensus::commit_preimage_for_mode(
                             &fork_digest, preimage_mode, block_height, &block_hash_for_sign,
                         );
                         let mut sigs = Vec::with_capacity(signers.len());
                         let mut votes = Vec::with_capacity(signers.len());
                         for signer in &signers {
-                            let signature = ml_dsa_sign_with_seed(
+                            let signature = ml_dsa_sign_with_seed_hedged(
                                 signer.sig_alg_id,
                                 &signer.commit_seed,
                                 &preimage,
@@ -136,6 +135,7 @@ pub(super) async fn producer_loop(
                             match <[u8; 32]>::try_from(signer.validator_address.as_slice()) {
                                 Ok(addr) => {
                                     match crate::p2p::build_signed_precommit(
+                                        &fork_digest,
                                         signer.sig_alg_id,
                                         &signer.commit_seed,
                                         addr,
@@ -403,7 +403,7 @@ pub(super) async fn consensus_loop(
                 refresh_keystore_from_file(&state).await;
 
                 // Phase 1: compute proposer rotation and build block candidate.
-                let (mut proposal, signers, preimage_mode) = {
+                let (mut proposal, signers, preimage_mode, fork_digest) = {
                     let mut guard = state.lock().await;
 
                     // Snapshot the active validator set for THIS iteration
@@ -529,7 +529,7 @@ pub(super) async fn consensus_loop(
                     } else {
                         pqc_consensus::CommitPreimageMode::Legacy
                     };
-                    (proposal, signers, preimage_mode)
+                    (proposal, signers, preimage_mode, guard.state.fork_digest())
                 };
 
                 // Phase 2: sign commit material AND observation-mode precommit
@@ -541,14 +541,13 @@ pub(super) async fn consensus_loop(
                 let block_hash_for_merge = block_hash_for_sign.clone();
                 let (sigs, precommit_votes) = tokio::task::spawn_blocking(
                     move || -> Result<(Vec<pqc_types::block::CommitSig>, Vec<pqc_types::SignedVote>)> {
-                        let fork_digest = pqc_types::ForkDigest::viper_research_1();
                         let preimage = pqc_consensus::commit_preimage_for_mode(
                             &fork_digest, preimage_mode, block_height, &block_hash_for_sign,
                         );
                         let mut sigs = Vec::with_capacity(signers.len());
                         let mut votes = Vec::with_capacity(signers.len());
                         for signer in &signers {
-                            let signature = ml_dsa_sign_with_seed(
+                            let signature = ml_dsa_sign_with_seed_hedged(
                                 signer.sig_alg_id,
                                 &signer.commit_seed,
                                 &preimage,
@@ -568,6 +567,7 @@ pub(super) async fn consensus_loop(
                             match <[u8; 32]>::try_from(signer.validator_address.as_slice()) {
                                 Ok(addr) => {
                                     match crate::p2p::build_signed_precommit(
+                                        &fork_digest,
                                         signer.sig_alg_id,
                                         &signer.commit_seed,
                                         addr,
@@ -670,8 +670,6 @@ pub(super) async fn consensus_loop(
                         let twin_hash_for_sign = twin_hash.clone();
                         let twin_sigs = match tokio::task::spawn_blocking(
                             move || -> Result<Vec<pqc_types::block::CommitSig>> {
-                                let fork_digest =
-                                    pqc_types::ForkDigest::viper_research_1();
                                 let preimage = pqc_consensus::commit_preimage_for_mode(
                                     &fork_digest,
                                     preimage_mode,
@@ -680,7 +678,7 @@ pub(super) async fn consensus_loop(
                                 );
                                 let mut sigs = Vec::with_capacity(twin_signers.len());
                                 for signer in &twin_signers {
-                                    let signature = ml_dsa_sign_with_seed(
+                                    let signature = ml_dsa_sign_with_seed_hedged(
                                         signer.sig_alg_id,
                                         &signer.commit_seed,
                                         &preimage,

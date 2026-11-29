@@ -160,7 +160,7 @@ pub(super) async fn emit_archival_submissions_if_epoch_boundary(
 ) {
     // Phase 1: under the state lock, decide whether this height closes an
     // epoch and, if so, collect the submission candidates for this node.
-    let (summary, chain_id, candidates) = {
+    let (summary, chain_id, candidates, fork_digest) = {
         let guard = state.lock().await;
         let epoch_duration = guard.config.devnet.epoch_duration;
         if !pqc_consensus::is_epoch_boundary(block_height, epoch_duration) {
@@ -184,7 +184,7 @@ pub(super) async fn emit_archival_submissions_if_epoch_boundary(
         let candidates =
             crate::archival::collect_submission_candidates(&guard.state, &keystore_guard);
         drop(keystore_guard);
-        (summary, chain_id, candidates)
+        (summary, chain_id, candidates, guard.state.fork_digest())
     };
 
     if candidates.is_empty() {
@@ -210,7 +210,12 @@ pub(super) async fn emit_archival_submissions_if_epoch_boundary(
     let candidates_owned = candidates.clone();
     let summary_owned = summary.clone();
     let submissions: Vec<Vec<u8>> = match tokio::task::spawn_blocking(move || {
-        crate::archival::build_submissions(&chain_id_bytes, &candidates_owned, &summary_owned)
+        crate::archival::build_submissions(
+            &chain_id_bytes,
+            &fork_digest,
+            &candidates_owned,
+            &summary_owned,
+        )
     })
     .await
     {
@@ -304,12 +309,16 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
         sig_alg_id: pqc_crypto::AlgId,
         seed: [u8; 32],
     }
-    let inputs: Option<(
+    /// Swarm handle, chain id, header to attest, local committee signers and
+    /// the chain's fork digest: what phase 2 needs, read under one lock.
+    type AttestationInputs = (
         Option<pqc_p2p::SwarmHandle>,
         String,
         CompactHeader,
         Vec<LocalSigner>,
-    )> = {
+        [u8; 4],
+    );
+    let inputs: Option<AttestationInputs> = {
         let guard = state.lock().await;
         if guard.p2p_handle.is_none() {
             None
@@ -368,25 +377,33 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
             if signers.is_empty() {
                 None
             } else {
-                Some((guard.p2p_handle.clone(), chain_id, compact, signers))
+                Some((
+                    guard.p2p_handle.clone(),
+                    chain_id,
+                    compact,
+                    signers,
+                    *guard.state.fork_digest().as_bytes(),
+                ))
             }
         }
     };
-    let Some((handle, chain_id, compact, signers)) = inputs else {
+    let Some((handle, chain_id, compact, signers, fork_digest)) = inputs else {
         return;
     };
 
     // Phase 2: ML-DSA signing on a blocking thread.
     let attestations: Vec<LightClientAttestation> =
         match tokio::task::spawn_blocking(move || -> Result<Vec<LightClientAttestation>> {
-            let fork_digest = *pqc_types::ForkDigest::viper_research_1().as_bytes();
             let preimage = compact.preimage(fork_digest);
             let header_root = compact.header_root(fork_digest);
             let mut atts = Vec::with_capacity(signers.len());
             for signer in signers {
-                let sig =
-                    pqc_crypto::ml_dsa_sign_with_seed(signer.sig_alg_id, &signer.seed, &preimage)
-                        .context("light-client ML-DSA signing failed")?;
+                let sig = pqc_crypto::ml_dsa_sign_with_seed_hedged(
+                    signer.sig_alg_id,
+                    &signer.seed,
+                    &preimage,
+                )
+                .context("light-client ML-DSA signing failed")?;
                 atts.push(LightClientAttestation {
                     epoch: compact.epoch,
                     header_root,
@@ -783,7 +800,7 @@ pub(super) async fn handle_inbound_precommit(
             return;
         }
     };
-    let fork_digest = pqc_types::ForkDigest::viper_research_1();
+    let fork_digest = guard.state.fork_digest();
     let preimage = pqc_consensus::vote_preimage(
         &fork_digest,
         vote.height,
@@ -1031,6 +1048,7 @@ pub(super) async fn handle_non_proposer_proposal_if_applicable(
             continue;
         }
         match crate::p2p::build_signed_precommit(
+            &guard.state.fork_digest(),
             signer.sig_alg_id,
             &signer.commit_seed,
             addr_arr,

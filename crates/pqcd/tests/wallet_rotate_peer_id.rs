@@ -53,6 +53,17 @@ use pqcd::{
 const OPERATOR_SEED: [u8; 32] = [0xDDu8; 32];
 const ANCHOR_PREV_HASH: [u8; 32] = [0x11u8; 32];
 
+/// Signing-domain prefix of the chain these tests run: derived from the
+/// genesis validators, exactly as the node derives it at start-up.
+fn test_fork_digest() -> pqc_types::ForkDigest {
+    pqcd::node::chain_fork_digest(&single_node_config(
+        Path::new("."),
+        "127.0.0.1:0",
+        "127.0.0.1:0",
+    ))
+    .expect("fork digest")
+}
+
 fn operator_pk() -> Vec<u8> {
     ml_dsa_public_key_from_seed(AlgId::MlDsa65, &OPERATOR_SEED)
         .expect("operator pk derivation must succeed")
@@ -64,8 +75,7 @@ fn operator_address() -> Address {
 }
 
 fn sign_tx(tx: &Transaction) -> Vec<u8> {
-    let preimage = build_preimage(&pqc_types::ForkDigest::viper_research_1(), tx)
-        .expect("preimage must build");
+    let preimage = build_preimage(&test_fork_digest(), tx).expect("preimage must build");
     ml_dsa_sign_with_seed(AlgId::MlDsa65, &OPERATOR_SEED, &preimage).expect("signing must succeed")
 }
 

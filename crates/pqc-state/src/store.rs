@@ -374,6 +374,13 @@ pub struct StateStore {
     /// Chain identifier — set from genesis config. Empty in tests that do not
     /// exercise chain_id validation (test txs use Vec::new(), which matches).
     chain_id: Vec<u8>,
+    /// Signing-domain prefix of this chain (ADR-053 §T1.2): every signature
+    /// made or verified against this state uses it. Like `chain_id` it is
+    /// identity, not state: carried in memory, set at node start-up from the
+    /// genesis validator set, not part of the state root or of a checkpoint.
+    /// The default is the historical `viper-research-1` digest, which is what
+    /// unit tests sign with.
+    fork_digest: pqc_types::ForkDigest,
     /// AIMD adaptive fee market state — SPEC-FEE-002. Updated once per block.
     pub fee_market: FeeMarketState,
     /// Storage fund (Sui-style upfront perpetual) — ADR-053 §T2.2.
@@ -557,6 +564,7 @@ impl StateStore {
             block_height: 0,
             alg_registry,
             chain_id: Vec::new(),
+            fork_digest: pqc_types::ForkDigest::viper_research_1(),
             fee_market,
             #[cfg(feature = "token_economics")]
             storage_fund,
@@ -1593,6 +1601,19 @@ impl StateStore {
         self.chain_id = chain_id;
     }
 
+    /// Signing-domain prefix of this chain (ADR-053 §T1.2).
+    pub fn fork_digest(&self) -> pqc_types::ForkDigest {
+        self.fork_digest
+    }
+
+    /// Set the chain's fork digest. A node calls this once, on the genesis
+    /// state it builds from its configuration; every state derived from that
+    /// one by cloning (execution, replay) inherits it, and a state rebuilt
+    /// from a checkpoint is given it again by the storage layer.
+    pub fn set_fork_digest(&mut self, fork_digest: pqc_types::ForkDigest) {
+        self.fork_digest = fork_digest;
+    }
+
     /// Compute the state root via a binary Merkle tree (ADR-053 §T3.1).
     ///
     /// # Algorithm (VIPER-STATE-ROOT-V3)
@@ -2004,6 +2025,10 @@ impl pqc_tx::state_view::StateView for StateStore {
 
     fn base_fee_dynamic(&self) -> u64 {
         self.fee_market.compute.base_fee
+    }
+
+    fn fork_digest(&self) -> pqc_types::ForkDigest {
+        self.fork_digest
     }
 }
 

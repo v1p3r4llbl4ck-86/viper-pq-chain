@@ -26,6 +26,82 @@ pub struct AttestationRevocation {
     pub revocation_reason_hash: Option<[u8; 32]>,
 }
 
+/// Digest algorithm of a long-lived fingerprint (ADR-074). The chain never
+/// sees the attested content: it records which algorithm the attester
+/// declares and checks the length that algorithm produces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum FingerprintAlg {
+    Sha3_384 = 1,
+    Sha384 = 2,
+    Sha3_512 = 3,
+    Sha512 = 4,
+}
+
+impl FingerprintAlg {
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::Sha3_384),
+            2 => Some(Self::Sha384),
+            3 => Some(Self::Sha3_512),
+            4 => Some(Self::Sha512),
+            _ => None,
+        }
+    }
+
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Digest length in bytes.
+    pub const fn digest_len(self) -> usize {
+        match self {
+            Self::Sha3_384 | Self::Sha384 => 48,
+            Self::Sha3_512 | Self::Sha512 => 64,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sha3_384 => "sha3-384",
+            Self::Sha384 => "sha-384",
+            Self::Sha3_512 => "sha3-512",
+            Self::Sha512 => "sha-512",
+        }
+    }
+}
+
+/// What a long-lived attestation (`attestation_create_lt`, ADR-074) records on
+/// top of an ordinary one: the long fingerprint and which two keys of the
+/// attester signed. The signatures themselves stay in the transaction, which
+/// the attestation id (the transaction hash) commits to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongTermEvidence {
+    pub fingerprint_alg: FingerprintAlg,
+    pub fingerprint: Vec<u8>,
+    /// Envelope signature: ML-DSA, Category 3 or higher.
+    pub sig_alg_id: pqc_crypto::AlgId,
+    pub sig_key_version: u32,
+    /// Co-signature: SLH-DSA.
+    pub cosig_alg_id: pqc_crypto::AlgId,
+    pub cosig_key_version: u32,
+}
+
+/// Domain separator of [`long_term_content_hash`].
+pub const LT_CONTENT_HASH_DOMAIN: &[u8] = b"VIPER-ATTEST-LT-FP-V1";
+
+/// The 32-byte `content_hash` of a long-lived attestation: a SHAKE-256 digest
+/// of the long fingerprint and its algorithm. It keeps every index and API
+/// that addresses attestations by `content_hash` working; the evidence is the
+/// long fingerprint in [`LongTermEvidence`], not this value.
+pub fn long_term_content_hash(alg: FingerprintAlg, fingerprint: &[u8]) -> [u8; 32] {
+    let mut data = Vec::with_capacity(LT_CONTENT_HASH_DOMAIN.len() + 1 + fingerprint.len());
+    data.extend_from_slice(LT_CONTENT_HASH_DOMAIN);
+    data.push(alg.as_u8());
+    data.extend_from_slice(fingerprint);
+    pqc_crypto::hash::shake256_32(&data)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attestation {
     pub attestation_id: AttestationId,
@@ -39,6 +115,8 @@ pub struct Attestation {
     pub expires_at_height: Option<u64>,
     pub status: AttestationStatus,
     pub revocation: Option<AttestationRevocation>,
+    /// `Some` for a long-lived attestation (ADR-074), `None` otherwise.
+    pub long_term: Option<LongTermEvidence>,
 }
 
 pub fn is_supported_attestation_type(attestation_type: u16) -> bool {

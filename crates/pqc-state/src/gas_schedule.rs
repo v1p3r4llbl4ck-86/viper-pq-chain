@@ -54,6 +54,12 @@ pub const GAS_VAULT_POLICY_UPDATE: u64 = 6;
 /// Gas cost for an `attestation_create` (≈8 µs: attestation record write, leaf hash).
 pub const GAS_ATTESTATION_CREATE: u64 = 8;
 
+/// Gas cost for `AttestationCreateLt` (ADR-074): the same record write as
+/// `AttestationCreate` plus a longer fingerprint and a larger leaf hash. The
+/// two signature verifications are not gas: they are priced by the
+/// signature-verification fee, once per signature.
+pub const GAS_ATTESTATION_CREATE_LT: u64 = 12;
+
 /// Gas cost for a `proof_anchor` (≈7 µs: anchor record write, leaf hash; no secondary indexes).
 pub const GAS_PROOF_ANCHOR: u64 = 7;
 
@@ -123,6 +129,7 @@ pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> 
         MsgType::VaultCreate => Ok(GAS_VAULT_CREATE),
         MsgType::VaultPolicyUpdate => Ok(GAS_VAULT_POLICY_UPDATE),
         MsgType::AttestationCreate => Ok(GAS_ATTESTATION_CREATE),
+        MsgType::AttestationCreateLt => Ok(GAS_ATTESTATION_CREATE_LT),
         MsgType::AttestationRevoke => Ok(GAS_ATTESTATION_REVOKE),
         MsgType::ProofAnchor => Ok(GAS_PROOF_ANCHOR),
         MsgType::KeyAdd => Ok(GAS_KEY_ADD),

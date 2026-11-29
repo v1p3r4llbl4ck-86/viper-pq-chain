@@ -16,6 +16,8 @@ pub enum MsgType {
     AttestationCreate = 0x0100,
     AttestationRevoke = 0x0101,
     ProofAnchor = 0x0102,
+    // Long-lived attestation profile: two signatures, 384-bit fingerprint (ADR-074)
+    AttestationCreateLt = 0x0103,
     // Key management family
     KeyAdd = 0x0200,
     KeyRotate = 0x0201,
@@ -56,6 +58,7 @@ impl MsgType {
             0x0100 => Some(Self::AttestationCreate),
             0x0101 => Some(Self::AttestationRevoke),
             0x0102 => Some(Self::ProofAnchor),
+            0x0103 => Some(Self::AttestationCreateLt),
             0x0200 => Some(Self::KeyAdd),
             0x0201 => Some(Self::KeyRotate),
             0x0202 => Some(Self::KeyRevoke),
@@ -79,9 +82,10 @@ impl MsgType {
         use crate::keyset::allowed_tx;
         match self {
             Self::VaultCreate | Self::VaultPolicyUpdate | Self::TokenTransfer => allowed_tx::VAULT,
-            Self::AttestationCreate | Self::AttestationRevoke | Self::ProofAnchor => {
-                allowed_tx::ATTESTATION
-            }
+            Self::AttestationCreate
+            | Self::AttestationRevoke
+            | Self::ProofAnchor
+            | Self::AttestationCreateLt => allowed_tx::ATTESTATION,
             Self::KeyAdd | Self::KeyRotate | Self::KeyRevoke | Self::ConsensusKeyRotate => {
                 allowed_tx::KEY_MGMT
             }

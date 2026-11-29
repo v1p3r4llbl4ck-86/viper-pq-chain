@@ -1,24 +1,24 @@
 openapi: "3.0.3"
 info:
   title: Viper Chain API
-  version: "0.3.0"
+  version: "0.4.0"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
-    L1. The current public network is `viper-testnet-5` (release v0.3.0,
+    L1. The current public network is `viper-testnet-6` (release v0.4.0,
     replacing the retired `viper-testnet-4`; a test network that may be
     reset, with test coins that have no monetary value). `chain_id_hex` is
-    the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d35`. Not every documented route is served on
+    the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d36`. Not every documented route is served on
     every node: see the server descriptions below. Use these
     endpoints to query chain state, submit transactions, look up
     attestations / proofs / governance receipts, manage verifiable
     credentials, and anchor proofs.
     The published SDK 0.3.0 (TS + Python) targets the retired `viper-pq-1`
-    API and has not been re-tested against `viper-testnet-5`.
+    API and has not been re-tested against `viper-testnet-6`.
 
 servers:
   - url: https://pqchain.agwswebconsulting.it
     description: >
-      Public API of viper-testnet-5, rate limited to 150 requests per 10 s per
+      Public API of viper-testnet-6, rate limited to 150 requests per 10 s per
       IP. Read routes are GET; the token-state routes (`/v1/accounts`,
       `/v1/fee-market`) and `POST /v1/txs` (submit a signed transaction) are
       served here. Routes under `/api/credentials`, `/api/proofs`,
@@ -96,7 +96,7 @@ paths:
                 $ref: "#/components/schemas/StatusResponse"
               example:
                 node_id: "validator-1"
-                chain_id: "viper-testnet-5"
+                chain_id: "viper-testnet-6"
                 height: 3462
                 tip_hash: "1c730e583768424c66b1312c70a062fadc41bf83670f94ca3f5604c236861a67"
                 state_root: "c69dce3dd8023da4a761e9cb1c5585910abbe906217e20ff070b0be62d2f80ea"
@@ -1121,7 +1121,7 @@ components:
       type: object
       description: >
         Returned by GET /v1/network. `chain_id` is the hex-encoded chain id
-        bytes (e.g. `viper-testnet-5` is `76697065722d746573746e65742d35`).
+        bytes (e.g. `viper-testnet-6` is `76697065722d746573746e65742d36`).
       properties:
         chain_id:
           type: string
@@ -1145,7 +1145,7 @@ components:
           type: string
         chain_id:
           type: string
-          description: Plain chain id string (e.g. `viper-testnet-5`)
+          description: Plain chain id string (e.g. `viper-testnet-6`)
         height:
           type: integer
           format: int64
@@ -1302,6 +1302,17 @@ components:
         keys:
           type: integer
           description: Number of keys on the account; 0 means a keyless account (it can receive but not sign)
+        key_list:
+          type: array
+          description: The registered keys, without key material (since v0.4.0)
+          items:
+            type: object
+            properties:
+              alg_id: { type: integer }
+              key_version: { type: integer }
+              valid_from_height: { type: integer }
+              status: { type: string, enum: [pending, active, revoked] }
+              allowed_tx_types: { type: integer }
 
     # ── Validators ─────────────────────────────────────────────────────────────
     Validator:

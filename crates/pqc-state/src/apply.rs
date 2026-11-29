@@ -147,6 +147,7 @@ fn apply_payload(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyEr
         MsgType::VaultPolicyUpdate => vault::apply_vault_policy_update(store, tx),
         MsgType::AttestationCreate => attestation::apply_attestation_create(store, tx),
         MsgType::AttestationRevoke => attestation::apply_attestation_revoke(store, tx),
+        MsgType::AttestationCreateLt => attestation::apply_attestation_create_lt(store, tx),
         MsgType::ProofAnchor => proof_anchor::apply_proof_anchor(store, tx),
         #[cfg(feature = "token_economics")]
         MsgType::TokenTransfer => transfer::apply_token_transfer(store, tx),

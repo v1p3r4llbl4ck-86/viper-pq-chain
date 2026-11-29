@@ -54,6 +54,8 @@ pub type SharedState = Arc<ApiNodeState>;
 #[derive(Serialize)]
 pub struct NetworkResponse {
     pub chain_id: String,
+    /// Signing-domain prefix of this chain, 8 hex characters (ADR-053 §T1.2).
+    pub fork_digest: String,
     pub height: u64,
     pub tip_hash: String,
     pub state_root: String,
@@ -121,6 +123,21 @@ pub struct AttestationResponse {
     pub anchor_height: u64,
     pub expires_at_height: Option<u64>,
     pub revocation: Option<AttestationRevocationResponse>,
+    /// Present on a long-lived attestation (`attestation_create_lt`, ADR-074):
+    /// the long fingerprint and the two keys that signed. `content_hash` is
+    /// then an index value derived from the fingerprint, not the evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_term: Option<LongTermEvidenceResponse>,
+}
+
+#[derive(Serialize)]
+pub struct LongTermEvidenceResponse {
+    pub fingerprint_alg: &'static str,
+    pub fingerprint: String,
+    pub sig_alg_id: u16,
+    pub sig_key_version: u32,
+    pub cosig_alg_id: u16,
+    pub cosig_key_version: u32,
 }
 
 #[derive(Serialize)]
@@ -203,6 +220,7 @@ async fn handle_network(State(s): State<SharedState>) -> Json<NetworkResponse> {
     };
     Json(NetworkResponse {
         chain_id: hex::encode(&s.chain_id),
+        fork_digest: s.state.fork_digest().to_hex(),
         height,
         tip_hash,
         state_root,
@@ -347,6 +365,17 @@ async fn handle_attestation(
                 revocation_reason_hash: revocation.revocation_reason_hash.map(hex::encode),
             }
         }),
+        long_term: attestation
+            .long_term
+            .as_ref()
+            .map(|lt| LongTermEvidenceResponse {
+                fingerprint_alg: lt.fingerprint_alg.name(),
+                fingerprint: hex::encode(&lt.fingerprint),
+                sig_alg_id: lt.sig_alg_id.as_u16(),
+                sig_key_version: lt.sig_key_version,
+                cosig_alg_id: lt.cosig_alg_id.as_u16(),
+                cosig_key_version: lt.cosig_key_version,
+            }),
     }))
 }
 

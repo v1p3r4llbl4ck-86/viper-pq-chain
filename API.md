@@ -14,7 +14,7 @@ serves two HTTP routers on port 26657:
   data directory. It overlaps with the runtime router but is not
   identical.
 
-On the public test network `viper-testnet-5` the API of the author's full node is
+On the public test network `viper-testnet-6` the API of the author's full node is
 served at `https://pqchain.agwswebconsulting.it/v1/` (read routes are GET; `POST /v1/txs`
 submits a signed transaction; rate limited to 150 requests per 10 s per IP). Test coins come
 from the faucet at `https://pqchain.agwswebconsulting.it/faucet` (`GET` for info, `POST` with
@@ -102,6 +102,7 @@ Returns the current node status including chain identity, block position, and AI
 {
   "node_id": "string",
   "chain_id": "hex-string",
+  "fork_digest": "8-hex-chars",
   "height": 1,
   "tip_hash": "64-hex-chars",
   "state_root": "64-hex-chars",
@@ -110,6 +111,8 @@ Returns the current node status including chain identity, block position, and AI
 ```
 
 `base_fee` is the current AIMD adaptive base fee in venom (SPEC-FEE-002). Zero until the first block is committed.
+
+`fork_digest` is the signing-domain prefix of this chain (SPEC-TX-001 §6): four bytes derived from the genesis validator set, different on every network. A client needs it to sign anything the node will accept; `pqcd wallet` reads it from here. Published since v0.4.0, also by `GET /v1/network`.
 
 ### GET /v1/fee-market
 
@@ -120,9 +123,20 @@ Returns the current AIMD adaptive fee market state (SPEC-FEE-002).
   "base_fee": 100,
   "block_gas_limit": 10000000,
   "burn_rate_bps": 0,
-  "target_utilization_bps": 5000
+  "target_utilization_bps": 5000,
+  "fee_params": {
+    "base_fee": 100,
+    "byte_fee": 1,
+    "sigverify_fee_v_a": 500,
+    "sigverify_fee_v_b": 1000,
+    "sigverify_fee_v_c": 58000,
+    "exec_fee_per_gas": 10,
+    "base_fee_dynamic": 0
+  }
 }
 ```
+
+`fee_params` (since v0.4.0, runtime router) is what a client needs to compute a fee before signing: the price per byte of the encoded transaction, per signature class (V-A reduced, V-B ML-DSA, V-C SLH-DSA) and per unit of gas. `required fee = effective base fee + byte_fee × bytes + sigverify(class) + exec_fee_per_gas × gas_limit`; `attestation_create_lt` adds one V-C for its co-signature.
 
 `base_fee` is in venom. `block_gas_limit` is the per-block gas ceiling. `burn_rate_bps` is the fraction of fees burned (0 in Phase 8; activated by governance). `target_utilization_bps` is the 50% AIMD target (fixed).
 
@@ -188,12 +202,17 @@ Returns account state by address (hex-encoded 32-byte address, 64 chars).
   "address": "64-hex-chars",
   "balance": 49900,
   "nonce": 2,
-  "keys": 1
+  "keys": 1,
+  "key_list": [
+    { "alg_id": 2, "key_version": 1, "valid_from_height": 0, "status": "active", "allowed_tx_types": 4294967295 }
+  ]
 }
 ```
 
 `keys` is the number of keys on the account; `0` means a keyless account (it can receive
-funds but cannot sign, see ADR-073). Returns `400` for malformed address, `404` if not found.
+funds but cannot sign, see ADR-073). `key_list` (since v0.4.0) describes each key — algorithm,
+version, activation height, status, permission mask — without the key material: a wallet reads
+it to pick the next free `key_version` and to find its SLH-DSA co-signing key (ADR-074). Returns `400` for malformed address, `404` if not found.
 
 ### GET /v1/attestations/{id}
 
@@ -215,6 +234,21 @@ Returns a finalized attestation record by attestation id (`tx_hash` of the origi
   "revocation": null
 }
 ```
+
+A long-lived attestation (`attestation_create_lt`, SPEC-OPS-001 §6.4) carries one more object; `content_hash` is then an index value derived from the fingerprint, and the evidence is `long_term.fingerprint`:
+
+```json
+  "long_term": {
+    "fingerprint_alg": "sha3-384",
+    "fingerprint": "96-hex-chars",
+    "sig_alg_id": 2,
+    "sig_key_version": 1,
+    "cosig_alg_id": 33,
+    "cosig_key_version": 2
+  }
+```
+
+The two signatures are in the transaction itself (`GET /v1/txs/{attestation_id}`), which the attestation id is the hash of.
 
 Returns `400` for malformed attestation id, `404` if not found.
 
@@ -444,7 +478,7 @@ The `data`/`meta` envelope below is the specified shape; the implemented routes 
 {
   "data": { },
   "meta": {
-    "network_id": "viper-testnet-5",
+    "network_id": "viper-testnet-6",
     "api_version": "v1",
     "height": 12345
   }
@@ -519,7 +553,7 @@ Returns network metadata and public health signal. Serves as the minimal status 
 
 ```json
 {
-  "network_id": "viper-testnet-5",
+  "network_id": "viper-testnet-6",
   "chain_id_hex": "76697065722d72657365617263682d31",
   "status": "live",
   "syncing": false,

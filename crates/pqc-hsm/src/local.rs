@@ -3,7 +3,8 @@
 //!
 //! Wraps a 32-byte commit seed and the cached public key derived from
 //! it via `pqc_crypto::ml_dsa_public_key_from_seed`. `sign_commit`
-//! delegates to `pqc_crypto::ml_dsa_sign_with_seed` — byte-identical
+//! delegates to `pqc_crypto::ml_dsa_sign_with_seed_hedged` (hedged ML-DSA,
+//! ADR-074: signatures over one message differ, all verify) — same key material
 //! output to the pre-trait `LocalCommitSigner` path in
 //! `pqcd::devnet::snapshot_block_signers`. The pre-trait code path
 //! lived in two places (the keystore module and an inline struct in
@@ -24,7 +25,7 @@
 use crate::config::SignerKind;
 use crate::error::SignerError;
 use crate::signer::CommitSigner;
-use pqc_crypto::{ml_dsa_public_key_from_seed, ml_dsa_sign_with_seed, AlgId};
+use pqc_crypto::{ml_dsa_public_key_from_seed, ml_dsa_sign_with_seed_hedged, AlgId};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// In-process ML-DSA commit signer keyed by a 32-byte seed.
@@ -130,7 +131,7 @@ impl CommitSigner for LocalKeystoreSigner {
     }
 
     fn sign_commit(&self, preimage: &[u8]) -> Result<Vec<u8>, SignerError> {
-        ml_dsa_sign_with_seed(self.alg_id, &self.commit_seed, preimage)
+        ml_dsa_sign_with_seed_hedged(self.alg_id, &self.commit_seed, preimage)
             .map_err(|e| SignerError::Other(anyhow::anyhow!("ML-DSA commit signing failed: {e:?}")))
     }
 

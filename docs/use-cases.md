@@ -3,7 +3,7 @@
 Concrete use cases for Viper PQ Chain as digital-trust infrastructure,
 ordered by distance from a working deployment. This is a description of
 what the chain is designed to certify; it is not a commercial offer.
-`viper-testnet-5` (the current test network) has test coins that have no value, and nothing is sold on it.
+`viper-testnet-6` (the current test network) has test coins that have no value, and nothing is sold on it.
 
 Originally written 2026-04-17; revised for the public release.
 

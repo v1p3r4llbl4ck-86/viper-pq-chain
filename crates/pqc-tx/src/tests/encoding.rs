@@ -130,6 +130,7 @@ fn all_msg_types_round_trip() {
         AttestationCreate,
         AttestationRevoke,
         ProofAnchor,
+        AttestationCreateLt,
         KeyAdd,
         KeyRotate,
         KeyRevoke,

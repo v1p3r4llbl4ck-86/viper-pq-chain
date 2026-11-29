@@ -38,7 +38,7 @@
 
 use anyhow::{anyhow, Result};
 use pqc_consensus::archival::ArchivalEpochSummary;
-use pqc_crypto::{ml_dsa_sign_with_seed, slh_dsa_shake_256s_sign, AlgId};
+use pqc_crypto::{ml_dsa_sign_with_seed_hedged, slh_dsa_shake_256s_sign, AlgId};
 use pqc_state::apply::archival::archival_sig_preimage;
 use pqc_state::StateStore;
 use pqc_tx::codec::encode_tx;
@@ -120,11 +120,11 @@ pub fn collect_submission_candidates(
 /// the ~3 ms SLH sign does not stall block production on single-CPU nodes.
 pub fn build_signed_submit_tx(
     chain_id: &[u8],
+    fork_digest: &pqc_types::ForkDigest,
     candidate: &SubmissionCandidate,
     summary: &ArchivalEpochSummary,
 ) -> Result<Vec<u8>> {
-    let fork_digest = pqc_types::ForkDigest::viper_research_1();
-    let preimage = archival_sig_preimage(&fork_digest, summary.epoch_number, &summary.epoch_root);
+    let preimage = archival_sig_preimage(fork_digest, summary.epoch_number, &summary.epoch_root);
     let sig = slh_dsa_shake_256s_sign(&candidate.archival_sk, &preimage)
         .map_err(|e| anyhow!("SLH-DSA-SHAKE-256s sign failed: {e}"))?;
     if sig.len() != SLH_DSA_SHAKE_256S_SIG_LEN {
@@ -162,15 +162,14 @@ pub fn build_signed_submit_tx(
     // The mempool admission pipeline rebuilds this preimage from the decoded
     // tx fields; signing the same structure via `build_preimage` matches
     // byte-for-byte.
-    let tx_fork_digest = pqc_types::ForkDigest::viper_research_1();
-    let preimage = pqc_tx::preimage::build_preimage(&tx_fork_digest, &unsigned_tx)
+    let preimage = pqc_tx::preimage::build_preimage(fork_digest, &unsigned_tx)
         .map_err(|e| anyhow!("build ArchivalRecordSubmit preimage: {e}"))?;
-    let sig = ml_dsa_sign_with_seed(
+    let sig = ml_dsa_sign_with_seed_hedged(
         candidate.consensus_alg_id,
         &candidate.consensus_seed,
         &preimage,
     )
-    .map_err(|e| anyhow!("ml_dsa_sign_with_seed: {e}"))?;
+    .map_err(|e| anyhow!("ml_dsa_sign_with_seed_hedged: {e}"))?;
 
     let mut signed_tx = unsigned_tx;
     signed_tx.signature = sig;
@@ -190,6 +189,7 @@ pub fn build_signed_submit_tx(
 /// this tx without new verifier-dispatch code).
 pub fn build_signed_register_archival_key_tx(
     chain_id: &[u8],
+    fork_digest: &pqc_types::ForkDigest,
     operator: Address,
     consensus_alg_id: AlgId,
     consensus_seed: &[u8; 32],
@@ -214,11 +214,10 @@ pub fn build_signed_register_archival_key_tx(
         sig_key_version: 1,
         signature: Vec::new(),
     };
-    let tx_fork_digest = pqc_types::ForkDigest::viper_research_1();
-    let preimage = pqc_tx::preimage::build_preimage(&tx_fork_digest, &unsigned_tx)
+    let preimage = pqc_tx::preimage::build_preimage(fork_digest, &unsigned_tx)
         .map_err(|e| anyhow!("build ValidatorRegisterArchivalKey preimage: {e}"))?;
-    let sig = ml_dsa_sign_with_seed(consensus_alg_id, consensus_seed, &preimage)
-        .map_err(|e| anyhow!("ml_dsa_sign_with_seed: {e}"))?;
+    let sig = ml_dsa_sign_with_seed_hedged(consensus_alg_id, consensus_seed, &preimage)
+        .map_err(|e| anyhow!("ml_dsa_sign_with_seed_hedged: {e}"))?;
     let mut signed_tx = unsigned_tx;
     signed_tx.signature = sig;
     encode_tx(&signed_tx).map_err(|e| anyhow!("encode signed ValidatorRegisterArchivalKey: {e}"))
@@ -229,12 +228,13 @@ pub fn build_signed_register_archival_key_tx(
 /// candidates finish well inside a block-time budget.
 pub fn build_submissions(
     chain_id: &[u8],
+    fork_digest: &pqc_types::ForkDigest,
     candidates: &[SubmissionCandidate],
     summary: &ArchivalEpochSummary,
 ) -> Vec<Vec<u8>> {
     let mut out = Vec::with_capacity(candidates.len());
     for (i, cand) in candidates.iter().enumerate() {
-        match build_signed_submit_tx(chain_id, cand, summary) {
+        match build_signed_submit_tx(chain_id, fork_digest, cand, summary) {
             Ok(bytes) => out.push(bytes),
             Err(e) => tracing::warn!(
                 operator = %hex::encode(cand.operator.0),
@@ -283,8 +283,13 @@ mod tests {
             epoch_root,
         };
 
-        let bytes = build_signed_submit_tx(b"viper-test-1", &cand, &summary)
-            .expect("build signed submit tx must succeed");
+        let bytes = build_signed_submit_tx(
+            b"viper-test-1",
+            &pqc_types::ForkDigest::viper_research_1(),
+            &cand,
+            &summary,
+        )
+        .expect("build signed submit tx must succeed");
 
         // Round-trip via the production codec — decodes to our expected fields.
         let decoded = pqc_tx::codec::decode_tx(&bytes).expect("decode tx");

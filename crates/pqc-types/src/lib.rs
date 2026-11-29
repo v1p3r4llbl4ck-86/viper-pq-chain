@@ -7,6 +7,7 @@
 pub mod account;
 pub mod archival;
 pub mod attestation;
+pub mod attestation_lt;
 pub mod block;
 pub mod churn;
 pub mod consensus_msg;
@@ -31,7 +32,7 @@ pub use archival::{
 };
 pub use attestation::{
     attestation_type_name, is_supported_attestation_type, Attestation, AttestationId,
-    AttestationRevocation, AttestationStatus,
+    AttestationRevocation, AttestationStatus, FingerprintAlg, LongTermEvidence,
 };
 pub use churn::{stake_weighted_activation_limit, stake_weighted_exit_limit, ChurnConfig};
 pub use consensus_msg::{

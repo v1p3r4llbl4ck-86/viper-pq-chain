@@ -116,6 +116,16 @@ impl LocalProposer {
         let height = proposal.execution.new_height;
         let included = proposal.execution.included.len();
         let skipped = proposal.execution.skipped.len();
+        // A skipped transaction leaves the pool for good: say why, or the
+        // sender only ever sees a hash that never lands.
+        for dropped in &proposal.execution.skipped {
+            tracing::warn!(
+                height,
+                tx_hash = %hex::encode(dropped.tx_hash.0),
+                reason = ?dropped.reason,
+                "transaction dropped at inclusion",
+            );
+        }
         let bytes_used = proposal.execution.bytes_used;
         let tip_hash = hex::encode(proposal.block_hash.0);
 
@@ -167,6 +177,16 @@ impl LocalProposer {
         let height = proposal.execution.new_height;
         let included = proposal.execution.included.len();
         let skipped = proposal.execution.skipped.len();
+        // A skipped transaction leaves the pool for good: say why, or the
+        // sender only ever sees a hash that never lands.
+        for dropped in &proposal.execution.skipped {
+            tracing::warn!(
+                height,
+                tx_hash = %hex::encode(dropped.tx_hash.0),
+                reason = ?dropped.reason,
+                "transaction dropped at inclusion",
+            );
+        }
         let bytes_used = proposal.execution.bytes_used;
         let tip_hash = hex::encode(proposal.block_hash.0);
 

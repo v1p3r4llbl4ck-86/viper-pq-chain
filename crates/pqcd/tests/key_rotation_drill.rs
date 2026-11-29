@@ -67,6 +67,12 @@ const ANCHOR_PREV_HASH: [u8; 32] = [0x11; 32];
 const PRODUCER_ADDRESS: [u8; 32] = [0x99; 32];
 const GAS_KEY_ROTATE: u64 = 15;
 
+/// Signing-domain prefix of the chain these tests run: derived from the
+/// genesis validators, exactly as the node derives it at start-up.
+fn test_fork_digest() -> pqc_types::ForkDigest {
+    pqcd::node::fork_digest_for_validators(&test_validators()).expect("fork digest")
+}
+
 fn sender_pk() -> Vec<u8> {
     ml_dsa_public_key_from_seed(AlgId::MlDsa65, &SENDER_SEED)
         .expect("sender pk derivation must succeed")
@@ -79,8 +85,7 @@ fn sender_address() -> Address {
 }
 
 fn sign_tx(tx: &Transaction) -> Vec<u8> {
-    let preimage = build_preimage(&pqc_types::ForkDigest::viper_research_1(), tx)
-        .expect("preimage must build");
+    let preimage = build_preimage(&test_fork_digest(), tx).expect("preimage must build");
     ml_dsa_sign_with_seed(AlgId::MlDsa65, &SENDER_SEED, &preimage).expect("signing must succeed")
 }
 
@@ -356,8 +361,7 @@ fn key_add_canary_tx_slh_dsa(
         sig_key_version: 2,
         signature: vec![],
     };
-    let preimage = build_preimage(&pqc_types::ForkDigest::viper_research_1(), &tx)
-        .expect("preimage must build");
+    let preimage = build_preimage(&test_fork_digest(), &tx).expect("preimage must build");
     tx.signature =
         slh_dsa_sha2_128s_sign(slh_sk_bytes, &preimage).expect("SLH-DSA signing must succeed");
     encode_tx(&tx).expect("encode must succeed")

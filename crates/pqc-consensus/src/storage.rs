@@ -730,6 +730,7 @@ impl DiskChainStore {
         &self,
         bytes: &[u8],
         chain_id: &[u8],
+        fork_digest: pqc_types::ForkDigest,
     ) -> Result<TrustedCheckpointMetadata, StorageError> {
         let record = decode_cbor_slice::<TrustedCheckpointRecord>(bytes, "<snapshot>")?;
         check_state_format_version(record.version)?;
@@ -738,7 +739,7 @@ impl DiskChainStore {
             tip_hash: BlockHash(record.metadata.tip_hash),
             state_root: BlockHash(record.metadata.state_root),
         };
-        let state = record_into_state(record.state, chain_id)?;
+        let state = record_into_state(record.state, chain_id, fork_digest)?;
         if state.block_height() != metadata.height {
             return Err(StorageError::InvalidSnapshot(
                 "snapshot state height does not match metadata",
@@ -783,6 +784,7 @@ impl DiskChainStore {
         snapshot_bytes: &[u8],
         tail_block_bytes: &[Vec<u8>],
         chain_id: &[u8],
+        fork_digest: pqc_types::ForkDigest,
     ) -> Result<TrustedCheckpointMetadata, StorageError> {
         if self.chain.height() != 0 {
             return Err(StorageError::InvalidSnapshot(
@@ -798,7 +800,7 @@ impl DiskChainStore {
             tip_hash: BlockHash(record.metadata.tip_hash),
             state_root: BlockHash(record.metadata.state_root),
         };
-        let state = record_into_state(record.state, chain_id)?;
+        let state = record_into_state(record.state, chain_id, fork_digest)?;
         if state.block_height() != metadata.height {
             return Err(StorageError::InvalidSnapshot(
                 "snapshot state height does not match metadata",
@@ -856,7 +858,7 @@ impl DiskChainStore {
         validator_pool: Vec<pqc_types::account::Address>,
     ) -> Result<CheckpointRecoveryResult, StorageError> {
         if let Some((metadata, checkpoint_state)) =
-            self.load_valid_checkpoint(genesis_state.chain_id())?
+            self.load_valid_checkpoint(genesis_state.chain_id(), genesis_state.fork_digest())?
         {
             let tail: Vec<StoredBlock> = self
                 .chain
@@ -986,6 +988,7 @@ impl DiskChainStore {
     fn load_valid_checkpoint(
         &self,
         chain_id: &[u8],
+        fork_digest: pqc_types::ForkDigest,
     ) -> Result<Option<(TrustedCheckpointMetadata, StateStore)>, StorageError> {
         let checkpoint_path = self.checkpoint_path();
         if !checkpoint_path.exists() {
@@ -1018,7 +1021,7 @@ impl DiskChainStore {
             tip_hash: BlockHash(record.metadata.tip_hash),
             state_root: BlockHash(record.metadata.state_root),
         };
-        let state = match record_into_state(record.state, chain_id) {
+        let state = match record_into_state(record.state, chain_id, fork_digest) {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(checkpoint_height = metadata.height, error = %e, "checkpoint state deserialization failed — falling back to full replay");
@@ -1319,6 +1322,20 @@ pub(crate) struct AttestationRecord {
     expires_at_height: Option<u64>,
     status: u8,
     revocation: Option<AttestationRevocationRecord>,
+    /// Long-lived evidence (ADR-074). Checkpoints written before the field
+    /// existed deserialize with `None`, which is what their records are.
+    #[serde(default)]
+    long_term: Option<LongTermEvidenceRecord>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct LongTermEvidenceRecord {
+    fingerprint_alg: u8,
+    fingerprint: Vec<u8>,
+    sig_alg_id: u16,
+    sig_key_version: u32,
+    cosig_alg_id: u16,
+    cosig_key_version: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1545,6 +1562,17 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                 anchor_height: attestation.anchor_height,
                 expires_at_height: attestation.expires_at_height,
                 status: encode_attestation_status(attestation.status),
+                long_term: attestation
+                    .long_term
+                    .as_ref()
+                    .map(|lt| LongTermEvidenceRecord {
+                        fingerprint_alg: lt.fingerprint_alg.as_u8(),
+                        fingerprint: lt.fingerprint.clone(),
+                        sig_alg_id: lt.sig_alg_id.as_u16(),
+                        sig_key_version: lt.sig_key_version,
+                        cosig_alg_id: lt.cosig_alg_id.as_u16(),
+                        cosig_key_version: lt.cosig_key_version,
+                    }),
                 revocation: attestation.revocation.as_ref().map(|revocation| {
                     AttestationRevocationRecord {
                         revoked_at_height: revocation.revoked_at_height,
@@ -1762,6 +1790,7 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
 pub(crate) fn record_into_state(
     record: StateSnapshotRecord,
     chain_id: &[u8],
+    fork_digest: pqc_types::ForkDigest,
 ) -> Result<StateStore, StorageError> {
     let alg_registry = validate_registry_snapshot(&record.alg_registry)?;
 
@@ -1825,6 +1854,32 @@ pub(crate) fn record_into_state(
                         revoker: Address(revocation.revoker),
                         revocation_reason_hash: revocation.revocation_reason_hash,
                     }),
+                long_term: attestation
+                    .long_term
+                    .map(|lt| {
+                        let fingerprint_alg = pqc_types::FingerprintAlg::from_u8(
+                            lt.fingerprint_alg,
+                        )
+                        .ok_or(StorageError::InvalidPersistedValue(
+                            "unknown checkpoint fingerprint algorithm",
+                        ))?;
+                        if lt.fingerprint.len() != fingerprint_alg.digest_len() {
+                            return Err(StorageError::InvalidPersistedValue(
+                                "checkpoint fingerprint length does not match its algorithm",
+                            ));
+                        }
+                        Ok(pqc_types::LongTermEvidence {
+                            fingerprint_alg,
+                            fingerprint: lt.fingerprint,
+                            sig_alg_id: AlgId::from_u16(lt.sig_alg_id)
+                                .ok_or(StorageError::InvalidPersistedAlgId(lt.sig_alg_id))?,
+                            sig_key_version: lt.sig_key_version,
+                            cosig_alg_id: AlgId::from_u16(lt.cosig_alg_id)
+                                .ok_or(StorageError::InvalidPersistedAlgId(lt.cosig_alg_id))?,
+                            cosig_key_version: lt.cosig_key_version,
+                        })
+                    })
+                    .transpose()?,
             })
         })
         .collect::<Result<Vec<_>, StorageError>>()?;
@@ -1991,6 +2046,10 @@ pub(crate) fn record_into_state(
             expected_version: rec.expected_version,
         });
     }
+
+    // Identity, not state: a checkpoint does not carry it (see
+    // `StateStore::set_fork_digest`).
+    state.set_fork_digest(fork_digest);
 
     Ok(state)
 }

@@ -199,7 +199,8 @@ impl CommitQuorumPolicy {
             })
             .collect();
 
-        CommitQuorumPolicy::new(validators, quorum_threshold).map(Some)
+        CommitQuorumPolicy::new(validators, quorum_threshold)
+            .map(|policy| Some(policy.with_fork_digest(store.fork_digest())))
     }
 }
 

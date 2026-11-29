@@ -40,6 +40,13 @@ use pqcd::{
 };
 use tokio::time::{self, Duration, Instant};
 
+/// Signing-domain prefix of the chain these tests run: derived from the
+/// genesis validators, exactly as the node derives it at start-up.
+fn test_fork_digest() -> pqc_types::ForkDigest {
+    pqcd::node::fork_digest_for_validators(&validator_configs(&test_validators(), false))
+        .expect("fork digest")
+}
+
 /// TASK-239: every deadline in this file is multiplied by
 /// `PQCD_TEST_TIME_SCALE` (default 1.0) so a loaded or slow machine can
 /// stretch them without touching the tests (`PQCD_TEST_TIME_SCALE=3`).
@@ -90,8 +97,7 @@ fn sender_address() -> Address {
 /// The signature field is excluded from the preimage (SPEC-TX-001 §9), so
 /// `tx.signature` may hold any placeholder value before calling this.
 fn sign_tx(tx: &Transaction) -> Vec<u8> {
-    let preimage = build_preimage(&pqc_types::ForkDigest::viper_research_1(), tx)
-        .expect("preimage must build");
+    let preimage = build_preimage(&test_fork_digest(), tx).expect("preimage must build");
     ml_dsa_sign_with_seed(AlgId::MlDsa65, &SENDER_SEED, &preimage).expect("signing must succeed")
 }
 
@@ -1861,9 +1867,8 @@ async fn rapid_fire_multi_operator_validator_registrations_converge() -> Result<
             signature: vec![],
         };
         // Sign with the operator's OWN seed (not SENDER_SEED).
-        let preimage =
-            pqc_tx::preimage::build_preimage(&pqc_types::ForkDigest::viper_research_1(), &tx)
-                .expect("preimage must build");
+        let preimage = pqc_tx::preimage::build_preimage(&test_fork_digest(), &tx)
+            .expect("preimage must build");
         tx.signature = ml_dsa_sign_with_seed(AlgId::MlDsa65, &op_seed, &preimage)
             .expect("operator signing must succeed");
         let raw = encode_tx(&tx).expect("encode must succeed");

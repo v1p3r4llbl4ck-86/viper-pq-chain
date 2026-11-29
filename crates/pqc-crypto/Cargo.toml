@@ -21,7 +21,7 @@ stub-verifier = []
 serde = []
 # Real ML-DSA backend (FIPS 204). Enables MlDsaVerifier.
 # Off by default so downstream crates can build without the extra dep tree in test/CI.
-ml-dsa-backend = ["dep:ml-dsa"]
+ml-dsa-backend = ["dep:ml-dsa", "dep:getrandom"]
 # Real SLH-DSA backend (FIPS 205). Enables slh_dsa_sha2_128s_* helpers.
 slh-dsa-backend = ["dep:slh-dsa", "dep:rand-core-06"]
 # Full post-quantum verifier: ML-DSA + SLH-DSA dispatch. Enables PqVerifier.
@@ -35,6 +35,12 @@ workspace = true
 optional = true
 
 [dependencies.slh-dsa]
+workspace = true
+optional = true
+
+# OS randomness for hedged ML-DSA signing (FIPS 204 `rnd`), see
+# `sign::ml_dsa_sign_with_seed_hedged`. Same `rand_core` 0.10 line as ml-dsa.
+[dependencies.getrandom]
 workspace = true
 optional = true
 
@@ -54,8 +60,6 @@ optional = true
 # KAT test vectors loaded from JSON fixtures
 serde.workspace = true
 serde_json = "1"
-# Real RNG for ml-dsa-backend round-trip tests (must match ml-dsa's rand_core v0.10)
-getrandom.workspace = true
 criterion.workspace = true
 
 [[bench]]
@@ -69,4 +73,8 @@ required-features = ["ml-dsa-backend"]
 # so they only run with `--ignored`.
 [[test]]
 name = "acvp_conformance"
+required-features = ["pq-verifier"]
+
+[[test]]
+name = "slh_seed_keygen"
 required-features = ["pq-verifier"]

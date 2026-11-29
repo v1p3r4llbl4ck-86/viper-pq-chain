@@ -13,7 +13,7 @@
 > 
 > A v0.3 deeper revision will fold these two mechanisms into the body and re-derive the worked examples; until then read this spec alongside SPEC-FEE-002 v0.2.
 
-> **`token_economics` — on in `viper-testnet-5`, with test coins.** The fee algebra (§4–§11) is the admission and anti-DoS accounting of the node on every build. The token-dependent parts — §12 fee distribution (proposer share, validator pool, burn) and the storage fund contribution described in the banner above — are implemented behind the `token_economics` Cargo feature, which the public test network has had on since release v0.3.0 (ADR-073), so they run there and fees are paid in test coins (no value, not for sale, free from the faucet, wiped at every reset); `venom` is the smallest unit. A build without the feature (`--no-default-features`, private or research deployments) leaves them out. Nothing in this document is an offer, a sale or a promise of any token or other asset.
+> **`token_economics` — on in `viper-testnet-6`, with test coins.** The fee algebra (§4–§11) is the admission and anti-DoS accounting of the node on every build. The token-dependent parts — §12 fee distribution (proposer share, validator pool, burn) and the storage fund contribution described in the banner above — are implemented behind the `token_economics` Cargo feature, which the public test network has had on since release v0.4.0 (ADR-073), so they run there and fees are paid in test coins (no value, not for sale, free from the faucet, wiped at every reset); `venom` is the smallest unit. A build without the feature (`--no-default-features`, private or research deployments) leaves them out. Nothing in this document is an offer, a sale or a promise of any token or other asset.
 
 ---
 

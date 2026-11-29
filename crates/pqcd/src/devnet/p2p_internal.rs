@@ -522,6 +522,7 @@ pub(super) async fn cold_start_from_snapshot(
     disk: &mut RocksDbChainStore,
     snapshot_source_addr: &str,
     chain_id: &[u8],
+    fork_digest: pqc_types::ForkDigest,
 ) -> Result<()> {
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
@@ -580,8 +581,13 @@ pub(super) async fn cold_start_from_snapshot(
         "cold-start: applying snapshot and tail blocks",
     );
 
-    disk.bootstrap_from_external_snapshot(&snapshot_bytes, &tail_block_bytes, chain_id)
-        .context("cold-start: bootstrap_from_external_snapshot failed")?;
+    disk.bootstrap_from_external_snapshot(
+        &snapshot_bytes,
+        &tail_block_bytes,
+        chain_id,
+        fork_digest,
+    )
+    .context("cold-start: bootstrap_from_external_snapshot failed")?;
 
     tracing::info!(
         final_height = disk.height(),
@@ -619,6 +625,7 @@ pub(super) async fn cold_start_from_libp2p_snapshot(
     inbound_rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::p2p::InboundP2pEvent>,
     libp2p_cfg: &crate::node::Libp2pConfig,
     chain_id: &[u8],
+    fork_digest: pqc_types::ForkDigest,
 ) -> Result<()> {
     let bootstrap_first = libp2p_cfg
         .bootstrap_peers
@@ -736,8 +743,13 @@ pub(super) async fn cold_start_from_libp2p_snapshot(
                         attempt,
                         "libp2p cold-start: snapshot received — bootstrapping"
                     );
-                    disk.bootstrap_from_external_snapshot(&response.snapshot_bytes, &[], chain_id)
-                        .context("libp2p cold-start: bootstrap_from_external_snapshot failed")?;
+                    disk.bootstrap_from_external_snapshot(
+                        &response.snapshot_bytes,
+                        &[],
+                        chain_id,
+                        fork_digest,
+                    )
+                    .context("libp2p cold-start: bootstrap_from_external_snapshot failed")?;
                     tracing::info!(
                         final_height = disk.height(),
                         "libp2p cold-start: bootstrap complete; tail catch-up will follow via block-fetch"

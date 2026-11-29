@@ -54,6 +54,8 @@ pub fn cmd_validate_tx(hex_input: &str) -> Result<()> {
     };
 
     let verifier = pqc_crypto::sign::StubVerifier;
+    // Structural validation with a stub verifier: no signature is checked, so
+    // which chain's digest is used here makes no difference.
     let fork_digest = pqc_types::ForkDigest::viper_research_1();
 
     let ctx = ValidationContext {

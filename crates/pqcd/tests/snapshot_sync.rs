@@ -76,6 +76,12 @@ fn reserve_local_addr() -> String {
     format!("127.0.0.1:{}", addr.port())
 }
 
+/// The node configurations in this file have no genesis validators, and a
+/// chain without them uses the historical digest (`node::chain_fork_digest`).
+fn no_validators_fork() -> pqc_types::ForkDigest {
+    pqc_types::ForkDigest::viper_research_1()
+}
+
 fn write_config(path: &Path, config: &NodeConfig) {
     fs::write(path, serde_json::to_vec_pretty(config).unwrap()).unwrap();
 }
@@ -295,7 +301,7 @@ fn snapshot_export_import_roundtrip() {
                 .expect("import disk open must succeed");
         let chain_id: Vec<u8> = Vec::new(); // empty chain_id matches test
         import_disk
-            .import_external_snapshot(&snapshot_bytes, &chain_id)
+            .import_external_snapshot(&snapshot_bytes, &chain_id, no_validators_fork())
             .expect("import must succeed")
     };
 
@@ -400,7 +406,12 @@ fn snapshot_full_replay_equivalence() {
                 .expect("import disk open must succeed");
         let chain_id: Vec<u8> = Vec::new();
         import_disk
-            .bootstrap_from_external_snapshot(&snapshot_bytes, &tail_bytes, &chain_id)
+            .bootstrap_from_external_snapshot(
+                &snapshot_bytes,
+                &tail_bytes,
+                &chain_id,
+                no_validators_fork(),
+            )
             .expect("bootstrap_from_external_snapshot must succeed");
     }
 
@@ -461,7 +472,7 @@ fn snapshot_corrupted_bytes_rejected() {
                 .expect("import disk open must succeed");
         assert!(
             import_disk
-                .import_external_snapshot(&truncated, &chain_id)
+                .import_external_snapshot(&truncated, &chain_id, no_validators_fork())
                 .is_err(),
             "truncated snapshot must be rejected"
         );
@@ -478,7 +489,7 @@ fn snapshot_corrupted_bytes_rejected() {
                 .expect("import disk open must succeed");
         assert!(
             import_disk2
-                .import_external_snapshot(&flipped, &chain_id)
+                .import_external_snapshot(&flipped, &chain_id, no_validators_fork())
                 .is_err(),
             "byte-flipped snapshot must be rejected"
         );
@@ -491,7 +502,7 @@ fn snapshot_corrupted_bytes_rejected() {
                 .expect("import disk open must succeed");
         assert!(
             import_disk3
-                .import_external_snapshot(b"not-a-cbor-snapshot", &chain_id)
+                .import_external_snapshot(b"not-a-cbor-snapshot", &chain_id, no_validators_fork())
                 .is_err(),
             "garbage bytes must be rejected"
         );
@@ -537,7 +548,7 @@ fn bootstrap_corrupted_snapshot_rejected() {
             RocksDbChainStore::open(target_dir.join("rocksdb"), BlockHash(ANCHOR_PREV_HASH))
                 .expect("target disk open must succeed");
         assert!(
-            disk.bootstrap_from_external_snapshot(&bad_bytes, &[], &chain_id)
+            disk.bootstrap_from_external_snapshot(&bad_bytes, &[], &chain_id, no_validators_fork())
                 .is_err(),
             "bootstrap_from_external_snapshot must reject corrupt snapshot"
         );
