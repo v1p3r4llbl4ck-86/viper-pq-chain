@@ -14,7 +14,9 @@ KNOWN-ISSUES.md.
 
 - Docs: full consistency pass against viper-testnet-4 (GENESIS, RUNBOOK, openapi, SDK READMEs, docker/deploy READMEs, chart notes); `/v1/peers` documented; retired standalone status page `site/` removed; internal task ids dropped from newcomer docs.
 
-### After 0.4.0 (not yet released)
+### 0.4.1 — SDKs that work, wallet and API fixes; compatible with 0.4.0 on `viper-testnet-6` (2026-11-30)
+
+A patch release: same wire format, same state, same genesis. A v0.4.0 node keeps working next to v0.4.1 nodes; updating is replacing the binary or the image tag.
 
 - **SDKs 0.4.0**: the TypeScript and Python clients are realigned with the v0.4.0 API and tested against `viper-testnet-6`. 0.3.0 could not talk to the network at all (the Python client was refused with HTTP 403 by the CDN in front of the public API; both parsed responses of a retired network). Details in `sdk/CHANGELOG.md`.
 - **Node**: `GET /v1/blocks/latest` is served by `pqcd devnet-serve`; it was documented but answered 400 on a running node.

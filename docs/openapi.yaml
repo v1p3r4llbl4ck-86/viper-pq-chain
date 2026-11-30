@@ -1,7 +1,7 @@
 openapi: "3.0.3"
 info:
   title: Viper Chain API
-  version: "0.4.0"
+  version: "0.4.1"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
     L1. The current public network is `viper-testnet-6` (release v0.4.0,
@@ -110,7 +110,7 @@ paths:
       tags: [Chain]
       summary: Get the latest committed block
       description: >
-        Returns the block at the tip of the chain. Nodes up to v0.4.0 serve
+        Returns the block at the tip of the chain. Nodes before v0.4.1 serve
         it only under `pqcd api-serve`; against those, read `height` from
         `/v1/status` and ask for `/v1/blocks/{height}`.
       operationId: getLatestBlock

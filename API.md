@@ -93,8 +93,7 @@ no route in either router): `GET /v1/txs` (list), `GET /v1/attestations`
 (list), `GET /v1/anchors/{anchor_id}`, `GET /v1/governance/parameters`.
 `GET /v1/network` exists only on the read-only router (`pqcd api-serve`).
 `GET /v1/blocks/latest` is served by a running node (`pqcd devnet-serve`)
-after v0.4.0; on v0.4.0 and earlier it also exists only on the read-only
-router. These are tracked in `KNOWN-ISSUES.md` D-07.
+since v0.4.1; before that it exists only on the read-only router. These are tracked in `KNOWN-ISSUES.md` D-07.
 
 ### GET /v1/status
 
