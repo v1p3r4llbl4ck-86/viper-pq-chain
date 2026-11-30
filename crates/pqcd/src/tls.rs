@@ -19,8 +19,8 @@ use tracing::warn;
 /// Idempotent: if a provider is already installed (e.g. a transitive dep
 /// installed `ring` first), logs a warn and returns Ok. Returning Err
 /// would crash the daemon on a benign race; the libp2p code path does
-/// not depend on the default at all (it uses an explicit provider), so
-/// reqwest is the only consumer we'd be silently downgrading. The warn
+/// not depend on the default at all (libp2p 0.57 builds its own aws-lc-rs
+/// provider), so reqwest is the only consumer we'd be silently downgrading. The warn
 /// makes that visible without blocking startup.
 #[cfg(feature = "hybrid-kem-tls")]
 pub fn init_pq_provider() -> Result<()> {
@@ -35,8 +35,8 @@ pub fn init_pq_provider() -> Result<()> {
                 "rustls CryptoProvider was already installed by another \
                  component before pqcd::tls::init_pq_provider() ran. \
                  reqwest will use the pre-existing provider; libp2p \
-                 TLS/QUIC paths are unaffected (they wire the PQ \
-                 provider explicitly)."
+                 TLS/QUIC paths are unaffected (libp2p builds \
+                 its own provider)."
             );
             Ok(())
         }

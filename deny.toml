@@ -45,37 +45,15 @@ ignore = [
     # RUSTSEC-2024-0436 — `paste` 1.0.15 unmaintained.
     #   Transitive dep through libp2p (libp2p-tcp / libp2p-quic / libp2p-mdns
     #   → if-watch → netlink-packet-core → paste). No safe upgrade available
-    #   upstream as of 2026-04-26; libp2p 0.55 still pins this. Re-evaluate
+    #   upstream; still in the graph on libp2p 0.57.1 (checked 2026-11-30). Re-evaluate
     #   when libp2p cuts a release that drops paste or replaces netlink-rs.
     "RUSTSEC-2024-0436",
-    # 2026-11-16 — hickory-proto 0.25.2 / hickory-resolver 0.25.2, pulled by
-    #   libp2p-dns 0.44 (libp2p 0.56); the fixes are in 0.26, which needs the
-    #   libp2p 0.57 line (and a re-port of vendor/libp2p-{tls,quic}-pq). Review
-    #   at the libp2p 0.57 bump (KNOWN-ISSUES R-17).
-    #   Not compiled into pqcd: DNSSEC validation (no `dnssec-*` feature) —
-    #   0504, 0505, 0511, 0512, 0514, 0530, 0531, 0532; text / zone-file
-    #   parsing (resolver only decodes wire format) — 0487, 0489, 0490.
-    #   Reachable, accepted on the test network: 0491 (memory amplification
-    #   from a hostile DNS server answering the bootstrap `/dns4` lookups).
-    "RUSTSEC-2026-0487", "RUSTSEC-2026-0489", "RUSTSEC-2026-0490", "RUSTSEC-2026-0491",
-    "RUSTSEC-2026-0504", "RUSTSEC-2026-0505", "RUSTSEC-2026-0511", "RUSTSEC-2026-0512",
-    "RUSTSEC-2026-0514", "RUSTSEC-2026-0530", "RUSTSEC-2026-0531", "RUSTSEC-2026-0532",
-    # 2026-11-28 — three more DNSSEC-validation advisories on the same
-    #   hickory-proto 0.25.2, no fixed release yet: not compiled into pqcd (no
-    #   `dnssec-*` feature). Same review point (libp2p 0.57 bump, R-17).
-    "RUSTSEC-2026-0549", "RUSTSEC-2026-0550", "RUSTSEC-2026-0551",
-    # 2026-11-16 — libp2p-gossipsub 0.49.5: unbounded backoff state from PRUNE
-    #   for unknown topics (remote peer, memory). Fixed in 0.50.1 (libp2p 0.57).
-    #   Accepted on the test network, KNOWN-ISSUES R-17; review at the bump.
-    "RUSTSEC-2026-0534",
-    # 2026-11-29 — curve25519-dalek 4.1.3 (ed25519-dalek 2.2 → libp2p-identity):
-    #   wrong scalar multiplication on the AVX-512 backend. On the 4.0–4.1.3
-    #   line that backend exists only when the crate is built with a NIGHTLY
-    #   compiler; every build here is on the pinned stable toolchain
-    #   (rust-toolchain.toml), so the code is not compiled in. The fix is 5.1.0,
-    #   a major bump libp2p-identity 0.2 cannot take. Review at the libp2p 0.57
-    #   bump (KNOWN-ISSUES R-17) and never build releases on nightly.
-    "RUSTSEC-2026-0620",
+    # REMOVED 2026-11-30 with the libp2p 0.57.1 bump (hickory-* 0.26.4,
+    #   libp2p-gossipsub 0.50.1, curve25519-dalek 5.1.0 on the libp2p path):
+    #   the 16 hickory advisories (RUSTSEC-2026-0118, -0119, -0487 … -0551),
+    #   RUSTSEC-2026-0534 (gossipsub PRUNE backoff state) and RUSTSEC-2026-0620
+    #   (curve25519-dalek AVX-512 backend). `cargo deny check advisories`
+    #   reported every one of them as not encountered.
     # 2026-11-16 — pin-utils unmaintained (transitive through the futures
     #   ecosystem), no replacement upstream yet.
     "RUSTSEC-2026-0441",
@@ -84,22 +62,6 @@ ignore = [
     # (2026-05-05, 2026-05-06, 2026-05-08). The dep tree no longer pulls a
     # vulnerable `lru` version (libp2p 0.55 transitive resolved away from it,
     # likely via a sibling dep bump). Re-add if a future advisory matches.
-    # RUSTSEC-2026-0118 — `hickory-proto` 0.25.2 NSEC3 unbounded loop.
-    #   Transitive through libp2p-dns 0.44 (hickory-resolver ^0.25.2) and
-    #   libp2p-mdns 0.48 (hickory-proto ^0.25.2); libp2p 0.56.0 — the latest
-    #   release — pins that line and the advisory has no fix on 0.25. Not
-    #   exposed in practice: pqcd runs no DNS responder and never enables
-    #   DNSSEC validation; the resolver only maps the /dns*/ multiaddrs of
-    #   configured peers. KNOWN-ISSUES.md R-15. Re-evaluate on every libp2p
-    #   release: drop when libp2p depends on hickory-* 0.26.
-    "RUSTSEC-2026-0118",
-    # RUSTSEC-2026-0119 — `hickory-proto` 0.25.2 O(n²) name compression
-    #   CPU exhaustion while encoding. Same transitive path as above; the fix
-    #   is hickory-proto 0.26.1, which libp2p 0.56.0 cannot take. Same
-    #   exposure analysis: the encoder only sees names bounded by the 255-byte
-    #   wire limit, so the quadratic path is capped at a few dozen labels.
-    #   KNOWN-ISSUES.md R-15.
-    "RUSTSEC-2026-0119",
     # RUSTSEC-2026-0098 / -0099 / -0104 (`rustls-webpki` 0.101.7) — REMOVED
     #   2026-08-24: the closure plan landed. `pqcd`'s `s3-upload` feature now
     #   enables the AWS SDK's `default-https-client` (hyper 1.x / rustls 0.23)

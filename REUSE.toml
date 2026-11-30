@@ -24,12 +24,6 @@ SPDX-FileCopyrightText = "2026 Alberto Galassi"
 SPDX-License-Identifier = "BUSL-1.1"
 
 [[annotations]]
-path = ["vendor/libp2p-tls-pq/**", "vendor/libp2p-quic-pq/**"]
-precedence = "closest"
-SPDX-FileCopyrightText = ["Parity Technologies (UK) Ltd.", "Protocol Labs", "2026 Alberto Galassi (post-quantum patch)"]
-SPDX-License-Identifier = "MIT"
-
-[[annotations]]
 path = ["vendor/slh-dsa/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = ["The RustCrypto Project Developers", "2026 Alberto Galassi (local changes)"]

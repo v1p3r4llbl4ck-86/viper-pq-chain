@@ -16,7 +16,6 @@ done
 [ -s NOTICE ] || say "missing NOTICE"
 [ -s REUSE.toml ] || say "missing REUSE.toml"
 grep -q '^Licensor:  *Alberto Galassi' LICENSES/BUSL-1.1.txt || say "BUSL-1.1 parameters block missing"
-for d in vendor/libp2p-tls-pq vendor/libp2p-quic-pq; do [ -s "$d/LICENSE" ] || say "missing $d/LICENSE"; done
 [ -s vendor/slh-dsa/LICENSE-MIT ] && [ -s vendor/slh-dsa/LICENSE-APACHE ] || say "missing vendor/slh-dsa licences"
 
 expected_for() {

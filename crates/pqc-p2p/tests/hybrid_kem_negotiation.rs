@@ -1,50 +1,28 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! Integration test for the X25519MLKEM768 hybrid-PQ kx group on the
-//! libp2p TLS handshake (Fase 4 hybrid-TLS work, 2026-05-11).
+//! X25519MLKEM768 on the libp2p TLS handshake.
 //!
-//! What this test proves
-//! ---------------------
-//! That the `hybrid-kem-tls` Cargo feature, plus the vendor patches under
-//! `vendor/libp2p-{tls,quic}-pq/`, plus the `rustls-post-quantum 0.2.4`
-//! optional dependency, plus the `with_provider`-style constructors,
-//! actually result in a `rustls::ClientConfig` / `rustls::ServerConfig`
-//! whose `kx_groups` list contains `X25519MLKEM768` (the IANA-assigned
-//! hybrid post-quantum group, codepoint `0x11EC`,
-//! draft-ietf-tls-ecdhe-mlkem-04). Without the patch + feature, the
-//! default `ring`-based provider used by upstream libp2p-tls 0.6.2 has no
-//! such group; the contrast test below pins that as well.
+//! Until libp2p 0.56 the hybrid group needed two vendored patches
+//! (`vendor/libp2p-{tls,quic}-pq/`) that injected the `rustls-post-quantum`
+//! provider. libp2p 0.57 (libp2p-tls 0.7, libp2p-quic 0.14) builds its
+//! configs on aws-lc-rs and offers the hybrid group by itself, so the
+//! patches are gone and these tests pin the property on the upstream API:
+//! if an upgrade ever drops the group, or stops preferring it, they fail.
 //!
-//! What this test does NOT prove
-//! -----------------------------
-//! End-to-end negotiation between two real Swarms is left to a future
-//! commit. Capturing the *negotiated* kx group from a live handshake
-//! requires hooks that `libp2p-tls` does not currently expose to its
-//! consumers (the rustls `KeyExchange` event lives below the
-//! `futures_rustls::TlsStream` boundary). Because the libp2p TLS stack
-//! is a thin pass-through to rustls — it neither modifies the kx-group
-//! list nor injects extra negotiation logic — verifying that our
-//! ClientConfig / ServerConfig OFFER the PQ group is operationally
-//! sufficient: rustls picks the strongest mutually-supported group from
-//! the offered list, and TLS-1.3 group selection is purely a function of
-//! `kx_groups` ordering plus the peer's offered set. If both sides offer
-//! `X25519MLKEM768` it WILL be the negotiated group.
-//!
-//! For the actual on-the-wire smoke test, see the operator-side runbook
-//! at the private design notes: a
-//! production binary built with `--features pqc-p2p/hybrid-kem-tls`
-//! against a peer of the same posture, observed via tcpdump + Wireshark
-//! filtering the TLS ClientHello supported_groups extension on the
-//! validator-private port (26656).
+//! A full two-peer handshake that reads the negotiated group back would
+//! need hooks libp2p-tls does not expose (the session lives behind the
+//! `futures_rustls::TlsStream` boundary). Both ends of a libp2p connection
+//! run this same code, and TLS 1.3 picks the first group of the client's
+//! list that the server supports, so "first on both sides" is the property
+//! that decides the outcome.
 
-#![cfg(all(feature = "libp2p-backend", feature = "hybrid-kem-tls"))]
+#![cfg(feature = "libp2p-backend")]
 
 use libp2p::{
     identity::Keypair,
-    tls::{make_client_config, make_client_config_with_provider, make_server_config_with_provider},
+    tls::{make_client_config, make_server_config},
 };
 use rustls::NamedGroup;
 
-/// Helper: extract the `NamedGroup` list from a rustls `ClientConfig`.
 fn client_kx_groups(cfg: &rustls::ClientConfig) -> Vec<NamedGroup> {
     cfg.crypto_provider()
         .kx_groups
@@ -53,7 +31,6 @@ fn client_kx_groups(cfg: &rustls::ClientConfig) -> Vec<NamedGroup> {
         .collect()
 }
 
-/// Helper: extract the `NamedGroup` list from a rustls `ServerConfig`.
 fn server_kx_groups(cfg: &rustls::ServerConfig) -> Vec<NamedGroup> {
     cfg.crypto_provider()
         .kx_groups
@@ -62,82 +39,43 @@ fn server_kx_groups(cfg: &rustls::ServerConfig) -> Vec<NamedGroup> {
         .collect()
 }
 
-/// The PQ-Chain vendor patch on `libp2p-tls` exposes
-/// `make_client_config_with_provider`. When given the
-/// `rustls_post_quantum::provider()` `CryptoProvider`, the resulting
-/// `rustls::ClientConfig` MUST advertise `X25519MLKEM768` in its
-/// supported kx groups.
 #[test]
-fn pq_provider_yields_x25519_mlkem768_on_client_config() {
+fn client_config_prefers_x25519_mlkem768() {
     let keypair = Keypair::generate_ed25519();
-    let provider = rustls_post_quantum::provider().clone();
-
-    let cfg = make_client_config_with_provider(&keypair, None, Some(provider))
-        .expect("client config build with PQ provider must succeed");
+    let cfg = make_client_config(&keypair, None).expect("client config");
 
     let groups = client_kx_groups(&cfg);
-    assert!(
-        groups.contains(&NamedGroup::X25519MLKEM768),
-        "expected X25519MLKEM768 in client kx_groups, got {groups:?}",
+    assert_eq!(
+        groups.first(),
+        Some(&NamedGroup::X25519MLKEM768),
+        "X25519MLKEM768 must be the first client kx group, got {groups:?}",
     );
 }
 
-/// Same property on the server side. libp2p TLS is symmetric — every
-/// peer is both a TLS server and TLS client — so we have to verify
-/// both halves separately.
+/// libp2p TLS is symmetric — every peer is both server and client — so the
+/// server half is checked separately.
 #[test]
-fn pq_provider_yields_x25519_mlkem768_on_server_config() {
+fn server_config_prefers_x25519_mlkem768() {
     let keypair = Keypair::generate_ed25519();
-    let provider = rustls_post_quantum::provider().clone();
-
-    let cfg = make_server_config_with_provider(&keypair, Some(provider))
-        .expect("server config build with PQ provider must succeed");
+    let cfg = make_server_config(&keypair).expect("server config");
 
     let groups = server_kx_groups(&cfg);
-    assert!(
-        groups.contains(&NamedGroup::X25519MLKEM768),
-        "expected X25519MLKEM768 in server kx_groups, got {groups:?}",
+    assert_eq!(
+        groups.first(),
+        Some(&NamedGroup::X25519MLKEM768),
+        "X25519MLKEM768 must be the first server kx group, got {groups:?}",
     );
 }
 
-/// Sanity-check that the patch is doing real work: without the explicit
-/// provider injection (i.e. via the upstream-shape `make_client_config`
-/// API), the resulting rustls config does NOT advertise X25519MLKEM768.
-/// If this assertion ever fires it means either:
-///   (a) ring grew native X25519MLKEM768 support — at which point this
-///       whole vendor patch can be dropped and the test should be
-///       inverted; OR
-///   (b) someone changed the default helper to silently include the PQ
-///       provider — which would surprise consumers of the unmodified
-///       upstream API and should be reverted.
+/// The hybrid group is added next to the classical one, not instead of it:
+/// a node on libp2p 0.57 must still complete a handshake with a peer that
+/// only offers X25519 (a 0.56 node built without `hybrid-kem-tls`).
 #[test]
-fn classical_default_config_has_no_x25519_mlkem768() {
+fn classical_x25519_stays_as_fallback() {
     let keypair = Keypair::generate_ed25519();
-    let cfg = make_client_config(&keypair, None).expect("default client config build must succeed");
 
-    let groups = client_kx_groups(&cfg);
-    assert!(
-        !groups.contains(&NamedGroup::X25519MLKEM768),
-        "default ring-based client config must NOT include X25519MLKEM768; got {groups:?}",
-    );
-}
-
-/// The PQ provider does not REPLACE the classical kx groups — it ADDS
-/// X25519MLKEM768 alongside them. This matters for backward
-/// compatibility: a node built with `hybrid-kem-tls` ON must still be
-/// able to handshake with a peer built without it. Pin that the
-/// classical X25519 group survives.
-#[test]
-fn pq_provider_keeps_classical_x25519_for_back_compat() {
-    let keypair = Keypair::generate_ed25519();
-    let provider = rustls_post_quantum::provider().clone();
-
-    let cfg = make_client_config_with_provider(&keypair, None, Some(provider))
-        .expect("client config build with PQ provider must succeed");
-
-    let groups = client_kx_groups(&cfg);
-    assert!(
-        groups.contains(&NamedGroup::X25519),
-        "PQ provider must KEEP classical X25519 for back-compat; got {groups:?}",
-    );
+    let client = client_kx_groups(&make_client_config(&keypair, None).expect("client config"));
+    let server = server_kx_groups(&make_server_config(&keypair).expect("server config"));
+    assert!(client.contains(&NamedGroup::X25519), "client: {client:?}");
+    assert!(server.contains(&NamedGroup::X25519), "server: {server:?}");
 }

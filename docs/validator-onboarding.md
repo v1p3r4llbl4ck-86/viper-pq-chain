@@ -36,7 +36,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.4.1
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.4.2
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -101,7 +101,11 @@ never written; do not use them in new configs.
   listener to a network reachable only by its sentries.
 - **Hardware**: 4 vCPU, 8 GB RAM, 100 GB SSD for a `full`/`rpc`/`sentry`
   node; `archive` nodes grow without bound; validators on a dedicated
-  machine with a disciplined clock (NTP or chrony).
+  machine with a disciplined clock. Prefer authenticated time: `chrony`
+  4.0 or later with NTS (RFC 8915) — `server <host> iburst nts` for at
+  least three NTS servers, `authselectmode require`, `minsources 2`,
+  outbound TCP 4460 open for the key exchange. `chronyc -N authdata`
+  shows whether the sources are authenticated.
 - The node stores its state in `<data_dir>/rocksdb`; the `chain_id_hex`
   is written into the store on first open and enforced on every later
   open, so a data directory can never be reused for another chain.

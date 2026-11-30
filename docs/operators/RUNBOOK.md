@@ -405,7 +405,7 @@ check. The shipped inventories are examples only.
 
 ### 10.2 Kubernetes (Helm chart)
 
-`charts/viper-pq-chain` (0.8.1) templates one StatefulSet per enabled role. A
+`charts/viper-pq-chain` (0.8.2) templates one StatefulSet per enabled role. A
 new chain is created with `pqcd ceremony`, which generates genesis, validator
 secrets and one `node.json` per role into a values file:
 

@@ -47,13 +47,10 @@ pub struct P2pConfig {
     pub max_peers_per_asn: usize,
     /// Chain ID (used for topic derivation).
     pub chain_id: String,
-    /// Negotiate the X25519MLKEM768 hybrid post-quantum group on every TLS
-    /// handshake (both the TCP/TLS fallback and the QUIC primary). Requires
-    /// the binary to have been built with the `hybrid-kem-tls` Cargo feature
-    /// enabled — when the feature is off, this flag is silently ignored.
-    /// Default `true`: a binary that has the feature compiled in defaults to
-    /// the strongest available KEX. See
-    /// the private design notes.
+    /// Kept so that existing node configs keep loading. Until libp2p 0.56
+    /// it switched the X25519MLKEM768 hybrid group on; since 0.57 libp2p
+    /// offers the group on every TCP/TLS and QUIC handshake by itself and
+    /// this flag changes nothing.
     pub hybrid_kem_enabled: bool,
 }
 

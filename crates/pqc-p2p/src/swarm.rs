@@ -384,102 +384,40 @@ pub fn spawn(config: P2pConfig, keypair: Keypair) -> Result<(SwarmHandle, SwarmE
     // In libp2p 0.55+, with_behaviour() takes a closure returning B directly.
     let behaviour = build_viper_behaviour(&keypair, &config)?;
 
-    // Hybrid PQ KEM (X25519MLKEM768) is opt-in at both BUILD time
-    // (`hybrid-kem-tls` Cargo feature → pulls rustls-post-quantum) and
-    // RUNTIME (P2pConfig::hybrid_kem_enabled). Same binary serves both
-    // postures so a chain that wants classical X25519 and one that wants
-    // hybrid PQ run on the same artefact. See
-    // the private design notes.
-    #[cfg(feature = "hybrid-kem-tls")]
-    let use_hybrid_kem = config.hybrid_kem_enabled;
-    #[cfg(not(feature = "hybrid-kem-tls"))]
-    let use_hybrid_kem = false;
-
-    if use_hybrid_kem {
+    // libp2p 0.57 (libp2p-tls 0.7, libp2p-quic 0.14) builds its TLS configs
+    // on the aws-lc-rs provider and offers X25519MLKEM768 first, with
+    // classical X25519 as the fallback, on every handshake. Until 0.56 that
+    // took a vendored patch and a runtime switch; `hybrid_kem_enabled` is
+    // still read from the config so old files keep loading, but the hybrid
+    // group is offered either way.
+    if !config.hybrid_kem_enabled {
         tracing::info!(
-            "libp2p TLS handshake using X25519MLKEM768 hybrid PQ group \
-             (rustls-post-quantum provider, vendored libp2p-tls patch)"
-        );
-    } else {
-        tracing::info!(
-            "libp2p TLS handshake using classical X25519 \
-             (hybrid_kem_enabled={}, hybrid-kem-tls feature compiled in: {})",
-            config.hybrid_kem_enabled,
-            cfg!(feature = "hybrid-kem-tls"),
+            "hybrid_kem_enabled=false is ignored: libp2p 0.57 always offers \
+             X25519MLKEM768 (classical X25519 stays as the fallback group)"
         );
     }
-
-    // The TCP/TLS path's `with_tcp(_, tls_constructor, _)` second argument
-    // is `FnOnce(&Keypair) -> Result<libp2p::tls::Config, _>`. For the QUIC
-    // path, libp2p::SwarmBuilder::with_quic_config takes a closure that
-    // RECEIVES the default Config (built with the SwarmBuilder's keypair)
-    // and returns a transformed Config. The Config's keypair field is
-    // private in upstream libp2p-quic (and we kept that privacy in the
-    // vendored patch), so we capture our own clone of the keypair here
-    // BEFORE passing it into SwarmBuilder.
-    #[cfg(feature = "hybrid-kem-tls")]
-    let keypair_for_quic = keypair.clone();
+    tracing::info!("libp2p TLS handshake offers the X25519MLKEM768 hybrid PQ group first");
 
     let builder = libp2p::SwarmBuilder::with_existing_identity(keypair).with_tokio();
 
-    let mut swarm = if use_hybrid_kem {
-        #[cfg(feature = "hybrid-kem-tls")]
-        {
-            // rustls_post_quantum::provider() returns &'static CryptoProvider;
-            // Clone gives us an owned value to hand to the libp2p-tls /
-            // libp2p-quic vendor patch's `*_with_provider` constructors.
-            builder
-                .with_tcp(
-                    validator_tcp_config(),
-                    |kp: &Keypair| {
-                        libp2p::tls::Config::new_with_provider(
-                            kp,
-                            rustls_post_quantum::provider().clone(),
-                        )
-                    },
-                    libp2p::yamux::Config::default,
-                )
-                .map_err(|e| P2pError::Transport(format!("tcp transport (PQ): {e}")))?
-                .with_quic_config(|_default_cfg| {
-                    libp2p::quic::Config::new_with_provider(
-                        &keypair_for_quic,
-                        rustls_post_quantum::provider().clone(),
-                    )
-                })
-                // /dns4 + /dns multiaddr resolution. Required to dial k8s
-                // headless-service peer addresses — `pqcd ceremony` emits
-                // bootstrap_peers as /dns4/<svc>/tcp/26656/p2p/<id>; without
-                // the DNS layer the TCP transport rejects them upfront with
-                // MultiaddrNotSupported and no peer connection ever forms.
-                .with_dns()
-                .map_err(|e| P2pError::Transport(format!("dns transport (PQ): {e}")))?
-                .with_behaviour(|_key| behaviour)
-                .map_err(|e| P2pError::Config(format!("behaviour init: {e}")))?
-                .build()
-        }
-        #[cfg(not(feature = "hybrid-kem-tls"))]
-        {
-            // Unreachable: use_hybrid_kem can only be true when the feature
-            // is compiled in. This branch exists so the type checker accepts
-            // the if/else when the feature is off.
-            unreachable!("use_hybrid_kem requires the hybrid-kem-tls feature")
-        }
-    } else {
-        builder
-            .with_tcp(
-                validator_tcp_config(),
-                libp2p::tls::Config::new,
-                libp2p::yamux::Config::default,
-            )
-            .map_err(|e| P2pError::Transport(format!("tcp transport: {e}")))?
-            .with_quic()
-            // /dns4 + /dns multiaddr resolution (see PQ branch above).
-            .with_dns()
-            .map_err(|e| P2pError::Transport(format!("dns transport: {e}")))?
-            .with_behaviour(|_key| behaviour)
-            .map_err(|e| P2pError::Config(format!("behaviour init: {e}")))?
-            .build()
-    };
+    let mut swarm = builder
+        .with_tcp(
+            validator_tcp_config(),
+            libp2p::tls::Config::new,
+            libp2p::yamux::Config::default,
+        )
+        .map_err(|e| P2pError::Transport(format!("tcp transport: {e}")))?
+        .with_quic()
+        // /dns4 + /dns multiaddr resolution. Required to dial k8s
+        // headless-service peer addresses — `pqcd ceremony` emits
+        // bootstrap_peers as /dns4/<svc>/tcp/26656/p2p/<id>; without
+        // the DNS layer the TCP transport rejects them upfront with
+        // MultiaddrNotSupported and no peer connection ever forms.
+        .with_dns()
+        .map_err(|e| P2pError::Transport(format!("dns transport: {e}")))?
+        .with_behaviour(|_key| behaviour)
+        .map_err(|e| P2pError::Config(format!("behaviour init: {e}")))?
+        .build();
 
     for topic in &gossip_topics {
         swarm

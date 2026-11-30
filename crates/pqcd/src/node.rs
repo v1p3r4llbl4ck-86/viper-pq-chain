@@ -1088,7 +1088,77 @@ pub(crate) fn load_node_config(config_path: &Path) -> Result<NodeConfig> {
         }
     }
 
+    // The consensus seed comes from a file of its own (in the chart: a
+    // Secret mounted at `chainNode.validator.consensusKey`), so node.json
+    // does not have to carry it.
+    if let Ok(seed_file) = std::env::var("VIPER_CONSENSUS_SEED_FILE") {
+        let trimmed = seed_file.trim();
+        if !trimmed.is_empty() {
+            apply_consensus_seed_file(&mut config, Path::new(trimmed))?;
+        }
+    }
+
     Ok(config)
+}
+
+/// Reads a 32-byte consensus seed (hex, surrounding whitespace ignored) from
+/// `seed_file` and gives it to the `devnet.validators[]` entry whose
+/// `public_key_hex` it derives. The seed never has to be written in
+/// node.json: the entry there can leave `commit_seed_hex` out.
+///
+/// Fails when the file is unreadable or malformed, when the seed matches no
+/// validator of the config, or when the matching entry already carries a
+/// different `commit_seed_hex` — a validator must not start signing with a
+/// key the operator did not mean.
+pub(crate) fn apply_consensus_seed_file(config: &mut NodeConfig, seed_file: &Path) -> Result<()> {
+    let raw = fs::read_to_string(seed_file)
+        .with_context(|| format!("failed to read consensus seed file {}", seed_file.display()))?;
+    let seed_hex = raw.trim().to_ascii_lowercase();
+    let seed_bytes = hex::decode(&seed_hex).map_err(|_| {
+        anyhow!(
+            "consensus seed file {} is not valid hex",
+            seed_file.display()
+        )
+    })?;
+    let seed: [u8; 32] = seed_bytes.as_slice().try_into().map_err(|_| {
+        anyhow!(
+            "consensus seed file {} decodes to {} bytes; expected 32",
+            seed_file.display(),
+            seed_bytes.len()
+        )
+    })?;
+
+    for validator in &mut config.devnet.validators {
+        let Some(alg_id) = AlgId::from_u16(validator.sig_alg_id) else {
+            continue;
+        };
+        let Ok(public_key) = pqc_crypto::ml_dsa_public_key_from_seed(alg_id, &seed) else {
+            continue;
+        };
+        if !hex::encode(public_key).eq_ignore_ascii_case(validator.public_key_hex.trim()) {
+            continue;
+        }
+        if let Some(existing) = validator.commit_seed_hex.as_deref() {
+            if !existing.trim().eq_ignore_ascii_case(&seed_hex) {
+                bail!(
+                    "consensus seed file {} and node.json disagree on the seed of validator {}",
+                    seed_file.display(),
+                    validator.node_id
+                );
+            }
+        }
+        validator.commit_seed_hex = Some(seed_hex);
+        tracing::info!(
+            validator = %validator.node_id,
+            "consensus seed taken from VIPER_CONSENSUS_SEED_FILE"
+        );
+        return Ok(());
+    }
+
+    bail!(
+        "consensus seed file {} does not derive the public key of any validator in node.json",
+        seed_file.display()
+    )
 }
 
 /// ADR-069 §2: the API posture a role is meant to have. Reports (never

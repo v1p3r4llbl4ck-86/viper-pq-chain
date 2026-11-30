@@ -8,6 +8,16 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.4.2 — libp2p 0.57.1, consensus seed from a file; compatible with 0.4.1 on `viper-testnet-6` (2026-11-30)
+
+A patch release: same wire format, same state, same genesis. Checked before the release: a 0.4.2 node joined the live network through the public seed (still on libp2p 0.56), synced from genesis and relayed a transfer that the validator included.
+
+- **libp2p 0.56.0 → 0.57.1.** Closes `KNOWN-ISSUES.md` R-15, R-16 and R-17: `hickory-*` 0.26.4, `libp2p-gossipsub` 0.50.1, `yamux` 0.14.1 only, `curve25519-dalek` 5.1.0 on the libp2p path. Nineteen accepted advisories leave `deny.toml`.
+- **The two vendored libp2p patches are gone** (V-02). libp2p-tls 0.7 / libp2p-quic 0.14 offer X25519MLKEM768 first by themselves. `hybrid_kem_enabled` in a node config is still accepted and no longer changes anything: the hybrid group is always offered, classical X25519 stays as the fallback.
+- **`VIPER_CONSENSUS_SEED_FILE`.** A validator can take its consensus seed from a file of its own (32 bytes, hex) instead of `devnet.validators[].commit_seed_hex` in `node.json`. The Helm chart already set the variable and mounted the Secret; the node did not read it. The seed must derive the public key of a validator of the config, otherwise the node refuses to start.
+- `pqcd`: the "unknown command" message lists `fork-digest`.
+- Docs: public documents aligned with 0.4.1 (release numbers, test counts, R-07 closed, review dates). R-06: the test network host synchronises over NTS.
+
 ### Docs
 
 - Security: `libz-sys` 1.1.28 → 1.1.33 (RUSTSEC-2026-0418, build script leaked environment variables into the build directory; build time only) and `event-listener` 5.4.1 → 5.4.2 (RUSTSEC-2026-0221, unsound).

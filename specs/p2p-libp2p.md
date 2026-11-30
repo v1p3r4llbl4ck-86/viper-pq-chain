@@ -180,7 +180,7 @@ mDNS is compiled in but MUST be disabled unless `P2pConfig::enable_mdns == true`
 
 Factory returning `(Transport, PeerId)`. Prefers QUIC (`libp2p-quic` with `tokio`), falls back to TCP+TLS via `libp2p-tcp` + `libp2p-tls`. A Noise-XX authenticated path is compiled in for the VFN network where TLS is not negotiable (e.g. a lightweight client that only supports Noise).
 
-M1 baseline: TLS uses the **classical X25519** TLS 1.3 named group. The X25519MLKEM768 hybrid PQ group (codepoint 0x11EC) is **gated behind the `hybrid-kem-tls` feature flag and `P2pConfig::hybrid_kem_enabled`**, off by default in M1. This matches the ADR-041 2026-04-22 addendum — hybrid KEM activation is deferred to M1b pending rustls-post-quantum stabilisation and libp2p 0.56 uptake.
+TLS offers the X25519MLKEM768 hybrid PQ group (codepoint 0x11EC) first, with classical X25519 as the fallback, on both the QUIC and the TCP/TLS path. Since libp2p 0.57 this is the behaviour of `libp2p-tls` / `libp2p-quic` themselves (aws-lc-rs provider); `P2pConfig::hybrid_kem_enabled` is still parsed and no longer changes anything. Until libp2p 0.56 the group needed two vendored patches and was switched by that flag and the `hybrid-kem-tls` feature.
 
 ### 4.7 `swarm::SwarmHandle` — Public API
 

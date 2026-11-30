@@ -759,8 +759,8 @@ async fn block_fetch_request_rejects_oversized_range() {
 }
 
 /// ADR-041 primary transport: two swarms with TCP switched off must still
-/// connect and gossip over QUIC alone. With the `hybrid-kem-tls` feature the
-/// QUIC handshake also negotiates X25519MLKEM768 (the ~1.2 KB larger
+/// connect and gossip over QUIC alone. The QUIC handshake negotiates
+/// X25519MLKEM768 (the ~1.2 KB larger
 /// ClientHello is part of what this test exercises over real UDP).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_swarms_connect_and_gossip_over_quic_only() {

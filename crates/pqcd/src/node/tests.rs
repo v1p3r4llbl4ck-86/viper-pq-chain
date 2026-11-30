@@ -25,8 +25,8 @@ use pqc_types::{
 };
 
 use super::{
-    bootstrap_from_config_path, render_status, DevnetConfig, GenesisAccountConfig,
-    GenesisKeyConfig, GenesisKeyStatus, NodeConfig,
+    apply_consensus_seed_file, bootstrap_from_config_path, render_status, DevnetConfig,
+    GenesisAccountConfig, GenesisKeyConfig, GenesisKeyStatus, NodeConfig,
 };
 
 struct TestDir(PathBuf);
@@ -717,4 +717,91 @@ fn identity_salt_env_overrides_node_json() {
         Some(" 33".repeat(32).trim())
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A config with one validator whose public key derives from `seed`, and
+/// `commit_seed_hex` as given.
+fn config_with_validator(seed: &[u8; 32], commit_seed_hex: Option<String>) -> NodeConfig {
+    let public_key = pqc_crypto::ml_dsa_public_key_from_seed(AlgId::MlDsa65, seed).unwrap();
+    let mut cfg = lint_config(NodeRole::Validator, false, None);
+    let mut entry = serde_json::json!({
+        "node_id": "validator-1",
+        "address_hex": "00".repeat(32),
+        "sig_alg_id": AlgId::MlDsa65.as_u16(),
+        "public_key_hex": hex::encode(public_key),
+    });
+    if let Some(seed_hex) = commit_seed_hex {
+        entry["commit_seed_hex"] = serde_json::Value::String(seed_hex);
+    }
+    cfg.devnet.validators = vec![serde_json::from_value(entry).unwrap()];
+    cfg
+}
+
+fn seed_file(name: &str, contents: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "pqcd-seed-file-{name}-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("consensus_seed");
+    fs::write(&path, contents).unwrap();
+    path
+}
+
+#[test]
+fn the_consensus_seed_file_fills_the_validator_that_owns_it() {
+    let seed = [7u8; 32];
+    let mut cfg = config_with_validator(&seed, None);
+    let path = seed_file("fills", &format!("{}\n", hex::encode(seed)));
+
+    apply_consensus_seed_file(&mut cfg, &path).unwrap();
+
+    assert_eq!(
+        cfg.devnet.validators[0].commit_seed_hex.as_deref(),
+        Some(hex::encode(seed).as_str())
+    );
+}
+
+#[test]
+fn the_consensus_seed_file_is_refused_when_it_matches_no_validator() {
+    let mut cfg = config_with_validator(&[7u8; 32], None);
+    let path = seed_file("foreign", &hex::encode([8u8; 32]));
+
+    let err = apply_consensus_seed_file(&mut cfg, &path).unwrap_err();
+
+    assert!(err.to_string().contains("does not derive"), "{err}");
+    assert_eq!(cfg.devnet.validators[0].commit_seed_hex, None);
+}
+
+#[test]
+fn the_consensus_seed_file_is_refused_when_malformed() {
+    let mut cfg = config_with_validator(&[7u8; 32], None);
+
+    let short = seed_file("short", "abcd");
+    let err = apply_consensus_seed_file(&mut cfg, &short).unwrap_err();
+    assert!(err.to_string().contains("expected 32"), "{err}");
+
+    let not_hex = seed_file("nothex", "not a seed");
+    let err = apply_consensus_seed_file(&mut cfg, &not_hex).unwrap_err();
+    assert!(err.to_string().contains("not valid hex"), "{err}");
+}
+
+/// node.json may still carry the same seed (configs written before the file
+/// existed); the same public key under a different seed cannot happen, so
+/// agreement is the only case to accept.
+#[test]
+fn the_consensus_seed_file_agrees_with_a_seed_already_in_the_config() {
+    let seed = [7u8; 32];
+    let mut cfg = config_with_validator(&seed, Some(hex::encode(seed).to_uppercase()));
+    let path = seed_file("agrees", &hex::encode(seed));
+
+    apply_consensus_seed_file(&mut cfg, &path).unwrap();
+
+    assert_eq!(
+        cfg.devnet.validators[0].commit_seed_hex.as_deref(),
+        Some(hex::encode(seed).as_str())
+    );
 }

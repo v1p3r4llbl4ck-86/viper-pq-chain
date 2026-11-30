@@ -18,7 +18,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 authors = ["Alberto Galassi <agalassi@agwswebconsulting.it>"]
 license = "Apache-2.0"
@@ -71,7 +71,8 @@ rocksdb = { version = "0.22", default-features = false, features = ["multi-threa
 cryptoki = "0.12"
 
 [patch.crates-io]
-# Vendor patch for slh-dsa 0.1.0: removes RandomizedSigner impl that is incompatible
+# Vendor patch for slh-dsa 0.1.0 (KNOWN-ISSUES V-01; back to upstream when slh-dsa
+# 0.2.0 is published): removes RandomizedSigner impl that is incompatible
 # with signature 2.3.0-pre.7+ (trait signature changed between pre.4 and pre.7).
 # Uses stable signature ^2.2 (Signer, Verifier, KeypairRef, Error all present; rand_core
 # feature dropped as code uses rand_core directly, not via signature re-export).
@@ -79,22 +80,8 @@ cryptoki = "0.12"
 # ml-dsa 0.1.0-rc.8 uses signature 3.0.0-rc.10 (separate major version; no conflict).
 slh-dsa = { path = "vendor/slh-dsa" }
 
-# Vendor patch for libp2p-tls 0.6.2 — adds an injection seam for
-# `rustls::crypto::CryptoProvider` (additive: existing API unchanged).
-# Without this seam consumers cannot plug in `rustls-post-quantum` to enable
-# X25519MLKEM768 hybrid TLS on the libp2p handshake. Tracking upstream:
-# libp2p/rust-libp2p#6236 (zero movement since 2025-12-28). Drops the day
-# the upstream PR lands. Patch surface ~50 LOC in src/lib.rs + src/upgrade.rs.
-# See vendor/libp2p-tls-pq/Cargo.toml for the full patch-notes block and
-# the private design notes for the decision.
-libp2p-tls = { path = "vendor/libp2p-tls-pq" }
-
-# Vendor patch for libp2p-quic 0.13.0 — adds `Config::new_with_provider()`
-# that threads a custom `rustls::crypto::CryptoProvider` into both the
-# client- and server-side libp2p-tls configs underneath QUIC. Pairs with
-# the libp2p-tls patch above (libp2p-quic uses libp2p-tls for the underlying
-# TLS handshake). Same drop-trigger: libp2p/rust-libp2p#6236.
-libp2p-quic = { path = "vendor/libp2p-quic-pq" }
+# The libp2p-tls / libp2p-quic patches that lived here are gone: libp2p 0.57
+# offers X25519MLKEM768 by itself (KNOWN-ISSUES V-02).
 
 # Hash-based signatures are thousands of SHAKE calls per signature: without
 # optimisation one SLH-DSA-SHAKE-192s signature takes minutes in a debug build,

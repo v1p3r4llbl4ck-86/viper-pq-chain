@@ -127,14 +127,11 @@ attack-modes = []
 # alternative.
 s3-upload = ["dep:aws-config", "dep:aws-sdk-s3"]
 
-# Compile-time activation of X25519MLKEM768 hybrid post-quantum TLS on the
-# wire. Cascades to `pqc-p2p/hybrid-kem-tls` (which already wires the
-# vendored libp2p-tls / libp2p-quic _with_provider() constructors at
-# crates/pqc-p2p/src/swarm.rs:411-432). The runtime `install_default()`
-# call in main.rs (added in Task 4) makes the same provider visible to
-# reqwest's internal rustls, so outbound HTTPS (TSA, cold-storage upload,
-# wallet RPC, notary outbound) also negotiates the PQ hybrid group. See
-# CHANGELOG.md, 2026-05-15 PQ coverage remediation.
+# Installs the `rustls-post-quantum` provider as the process default at
+# start-up, so that reqwest's rustls (outbound HTTPS: TSA, cold-storage
+# upload, wallet RPC) negotiates X25519MLKEM768 too. The libp2p handshake
+# offers the hybrid group by itself since libp2p 0.57, with or without
+# this feature.
 hybrid-kem-tls = [
     "pqc-p2p/hybrid-kem-tls",
     "dep:rustls",
