@@ -75,7 +75,7 @@ with release v0.4.0, which is not compatible with it: see CHANGELOG 0.4.0) — a
 | `specs/` | the normative protocol contract | CC BY 4.0 |
 | `charts/viper-pq-chain`, `deploy/ansible`, `docker/` | Kubernetes chart (one StatefulSet per role), systemd path, images | BUSL-1.1 |
 | `configs/` | reference `node.json` per role and the local devnet set | BUSL-1.1 |
-| `sdk/typescript`, `sdk/python` | client SDKs (0.3.0 is published on npm / PyPI, 2026-04-25, and targets the retired `viper-pq-1` API; not yet re-tested against `viper-testnet-6`) | Apache-2.0 |
+| `sdk/typescript`, `sdk/python` | client SDKs: read client, fee estimate, no signing. 0.4.0 follows the v0.4.0 API and is tested against `viper-testnet-6`; npm / PyPI still carry 0.3.0, which does not work against it — install from this repository | Apache-2.0 |
 | `tests/acvp`, `fuzz/` | ACVP conformance vectors; cargo-fuzz targets | Apache-2.0 / BUSL-1.1 |
 | `vendor/` | patched `libp2p-tls`, `libp2p-quic` (post-quantum handshake), `slh-dsa` | upstream |
 

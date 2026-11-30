@@ -1,116 +1,99 @@
 """
 viper-pqchain — Python SDK for Viper PQ Chain.
 
+Read client for the node's REST API, a minimum-fee estimate and the
+``token_transfer`` payload encoder. No dependencies outside the standard
+library.
+
 Quick start::
 
-    from viper_pqchain import ViperClient, FeeCalculator
-    from viper_pqchain.tx import build_vault_create
-    from viper_pqchain.types import VaultCreateParams
-    from viper_pqchain.utils import vpr_to_venom
+    from viper_pqchain import ViperClient, TESTNET_API_URL
 
-    client = ViperClient("http://localhost:9000")
-
-    # Read chain state
+    client = ViperClient(TESTNET_API_URL)
     status = client.get_status()
-    print(f"Height: {status.height}  tip: {status.tip_hash}")
+    print(status.chain_id, status.height)
 
-    # Estimate a fee
-    calc = client.get_fee_calculator()
-    est = calc.estimate("vault_create", payload_bytes=256)
-    print(f"Estimated fee: {est.total_venom} venom")
+    block = client.get_latest_block()
+    for tx_hash in block.tx_hashes:
+        tx = client.get_transaction(tx_hash)
+        print(tx.op_type, tx.fee)
 
-    # Build an unsigned transaction (signing via pqcd sign-tx)
-    tx = build_vault_create(
-        VaultCreateParams(
-            sender="01" * 32,
-            nonce=0,
-            alg_id="ml-dsa-65",
-            public_key="<hex-encoded-public-key>",
-        ),
-        fee_budget_venom=est.total,
-    )
-    import json
-    print(json.dumps(tx, indent=2))
-
-SIGNING LIMITATION: ML-DSA (FIPS 204) has no mature Python implementation as
-of 2026. All signing must be performed by the ``pqcd sign-tx`` CLI or a
-Rust-based service. See the README for the full signing workflow.
+The SDK does not sign. Transactions are built, signed (ML-DSA, SLH-DSA) and
+sent by ``pqcd wallet``; ``ViperClient.submit_tx`` forwards bytes that are
+already signed.
 """
 
-from .client import ViperClient
+from .client import SDK_VERSION, ViperClient
 from .fee import FeeCalculator
+from .tx import encode_token_transfer_payload
 from .types import (
-    Account,
-    AlgorithmEntry,
-    Attestation,
-    AttestationCreateParams,
-    AttestationSummary,
-    Block,
-    BlockHeader,
-    ChainStatus,
     DEFAULT_CHAIN_ID,
     DEFAULT_CHAIN_ID_HEX,
+    TESTNET_API_URL,
+    Account,
+    AlgorithmEntry,
+    ArchivalRecord,
+    ArchivalRecordSummary,
+    Attestation,
+    AttestationSummary,
+    Block,
+    ChainStatus,
+    FeeBreakdown,
     FeeEstimate,
-    GovernanceParameters,
+    FeeMarket,
+    FeeMarketDimension,
+    FeeParams,
     KeyEntry,
-    MultiDimFee,
-    ProposalDetail,
+    LongTermProfile,
     ProposalSummary,
     ProposalVotes,
     SubmitTxResponse,
+    TimestampAnchor,
     Transaction,
     Validator,
     ValidatorDetail,
-    ValidatorRegisterParams,
-    VaultCreateParams,
-    VaultTransferParams,
-    VERIFIER_TEMPLATE_CORE_RESERVED_MAX,
-    VERIFIER_TEMPLATE_GOV_MIN,
-    VERIFIER_TEMPLATE_ID_EOA,
     ViperError,
     VoteRecord,
+    VoteSummary,
 )
-from .utils import assert_valid_address, venom_to_vpr, vpr_to_venom
+from .utils import assert_valid_address, assert_valid_hash, normalize_hex32
+
+__version__ = SDK_VERSION
 
 __all__ = [
-    # Client
     "ViperClient",
-    # Fee
     "FeeCalculator",
-    # Types
-    "Account",
-    "AlgorithmEntry",
-    "Attestation",
-    "AttestationCreateParams",
-    "AttestationSummary",
-    "Block",
-    "BlockHeader",
-    "ChainStatus",
+    "encode_token_transfer_payload",
     "DEFAULT_CHAIN_ID",
     "DEFAULT_CHAIN_ID_HEX",
+    "TESTNET_API_URL",
+    "SDK_VERSION",
+    "Account",
+    "AlgorithmEntry",
+    "ArchivalRecord",
+    "ArchivalRecordSummary",
+    "Attestation",
+    "AttestationSummary",
+    "Block",
+    "ChainStatus",
+    "FeeBreakdown",
     "FeeEstimate",
-    "GovernanceParameters",
+    "FeeMarket",
+    "FeeMarketDimension",
+    "FeeParams",
     "KeyEntry",
-    "MultiDimFee",
-    "ProposalDetail",
+    "LongTermProfile",
     "ProposalSummary",
     "ProposalVotes",
     "SubmitTxResponse",
+    "TimestampAnchor",
     "Transaction",
     "Validator",
     "ValidatorDetail",
-    "ValidatorRegisterParams",
-    "VaultCreateParams",
-    "VaultTransferParams",
-    "VERIFIER_TEMPLATE_CORE_RESERVED_MAX",
-    "VERIFIER_TEMPLATE_GOV_MIN",
-    "VERIFIER_TEMPLATE_ID_EOA",
     "ViperError",
     "VoteRecord",
-    # Utils
+    "VoteSummary",
     "assert_valid_address",
-    "venom_to_vpr",
-    "vpr_to_venom",
+    "assert_valid_hash",
+    "normalize_hex32",
 ]
-
-__version__ = "0.3.0"

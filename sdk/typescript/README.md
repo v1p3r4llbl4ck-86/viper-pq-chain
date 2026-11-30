@@ -1,117 +1,119 @@
 # @v1p3r4llbl4ck/sdk
 
-> **Status**: version 0.3.0 (published 2026-04-25) targets the retired `viper-pq-1` API and has not been re-tested against `viper-testnet-6`. The helpers below predate the test coins of `viper-testnet-6`: do not rely on them for balances, transfers or the VPR/venom helpers until the SDK is re-aligned; the public API now also serves `/v1/accounts`, `/v1/fee-market` and `POST /v1/txs` (see `docs/wallet-quickstart.md` for the `pqcd wallet` path). Read-only helpers (status, blocks, validators) work against https://pqchain.agwswebconsulting.it.
+TypeScript client for the REST API of [Viper PQ Chain](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain) nodes.
 
-TypeScript SDK for [Viper PQ Chain](../../README.md) — post-quantum-native blockchain.
+> **Status**: 0.4.0 follows the API of `pqcd` v0.4.0 and is tested against the public test
+> network `viper-testnet-6`. It is in this repository; the last version on npm is 0.3.0, which
+> targets a retired network and does not work against `viper-testnet-6`. Build from source
+> until 0.4.0 is on npm.
+>
+> `viper-testnet-6` is a test network: its coins (smallest unit: venom) have no value and the
+> network may be reset at any time.
+
+Requires **Node.js 18+** (native `fetch`) or any environment with `fetch`. No runtime dependencies.
 
 ## Installation
 
 ```bash
-npm install @v1p3r4llbl4ck/sdk
+git clone https://github.com/v1p3r4llbl4ck-86/viper-pq-chain
+cd viper-pq-chain/sdk/typescript
+npm install && npm run build
 ```
-
-Requires Node.js 18+ (uses native `fetch`).
 
 ## Quick start
 
-```typescript
-import { ViperClient, venomToVpr } from "@v1p3r4llbl4ck/sdk";
+```ts
+import { ViperClient, TESTNET_API_URL } from "@v1p3r4llbl4ck/sdk";
 
-const client = new ViperClient({ baseUrl: "http://localhost:26657" });
+const client = new ViperClient({ baseUrl: TESTNET_API_URL }); // https://pqchain.agwswebconsulting.it
 
-// Chain status
 const status = await client.getStatus();
-console.log(`Height: ${status.height}, chain: ${status.chain_id}`);
+console.log(status.chainId, status.height, status.forkDigest);
 
-// Account balance (not available on the public host: `expose_token_state` is off)
-const account = await client.getAccount("<32-byte-address-hex>");
-console.log(`Balance: ${venomToVpr(BigInt(account.balance_venom))} VPR`);
+const block = await client.getLatestBlock();
+for (const hash of block.txHashes) {
+  const tx = await client.getTransaction(hash);
+  console.log(tx.opType, tx.sender, tx.fee);
+}
 
-// Fee estimation
+const account = await client.getAccount("91f7f529924ba7bfae3322d20e6b37f16732a08bc8be9e097f68080721070a97");
+console.log(account.balance, account.keyList);
+```
+
+## What it does not do: signing
+
+The SDK does not sign. ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) signing is done by the
+`pqcd wallet` commands, which build, sign and send the transaction themselves
+(`send`, `lt-key-add`, `attest-lt`, …): see
+[docs/wallet-quickstart.md](../../docs/wallet-quickstart.md).
+
+`client.submitTx(txBytes)` forwards a transaction that is **already signed** (its canonical
+CBOR bytes) to `POST /v1/txs`.
+
+## Methods
+
+| Method | Endpoint |
+|---|---|
+| `getStatus()` | `GET /v1/status` |
+| `getBlock(height)`, `getLatestBlock()` | `GET /v1/blocks/{height}` |
+| `getTransaction(txHash)` | `GET /v1/txs/{hash}` |
+| `submitTx(txBytes)` | `POST /v1/txs` |
+| `getAccount(address)` | `GET /v1/accounts/{address}` |
+| `getAccountAttestations(address)` | `GET /v1/accounts/{address}/attestations` |
+| `getAttestation(attestationId)` | `GET /v1/attestations/{id}` |
+| `getValidators()`, `getValidator(address)` | `GET /v1/validators`, `GET /v1/validators/{address}` |
+| `getAlgorithms()`, `getAlgorithm(algId)` | `GET /v1/algorithms`, `GET /v1/algorithms/{alg_id}` |
+| `getFeeMarket()`, `getFeeCalculator()` | `GET /v1/fee-market` |
+| `getProposals()`, `getProposal(id)`, `getProposalVotes(id)` | `GET /v1/governance/proposals…` |
+| `getArchivalRecords()`, `getArchivalRecord(epoch)` | `GET /v1/archival/records…` |
+
+Addresses, hashes and ids are 32-byte hex strings; a `0x` prefix and uppercase are accepted.
+Balances and fees are `bigint`, in venom; heights and counters are `number`.
+
+## Long-lived attestations
+
+An attestation created with `pqcd wallet attest-lt` carries two post-quantum signatures
+(ML-DSA and SLH-DSA) and a 384- or 512-bit fingerprint:
+
+```ts
+const att = await client.getAttestation(attestationId);
+if (att.longTerm) {
+  console.log(att.longTerm.fingerprintAlg, att.longTerm.fingerprint);
+  console.log(att.longTerm.sigAlgId, att.longTerm.cosigAlgId);
+}
+```
+
+## Fee estimate
+
+```ts
 const calc = await client.getFeeCalculator();
-const fee = calc.estimate("vault_create", 256);
-console.log(`Estimated fee: ${fee.total_venom} venom`);
+calc.estimate(3500);                       // one ML-DSA-65 signature
+calc.estimate(20000, { cosigned: true });  // attestation_create_lt
 ```
 
-## Signing limitation
+`fee = base + byte_fee × size + sigverify + exec_fee_per_gas × gas_limit`. The node is the
+authority: it answers `FEE_TOO_LOW` when the fee is short.
 
-ML-DSA-65 and SLH-DSA (FIPS 204/205) have no mature JavaScript implementation as of 2026. **This SDK does not sign transactions.** Use the workflow below:
+## Errors
 
-```bash
-# 1. Build unsigned tx (this SDK)
-const unsigned = buildVaultCreate({ sender, nonce, alg_id, public_key }, feeBudget);
-fs.writeFileSync("tx.json", JSON.stringify(unsigned));
-
-# 2. Sign with pqcd CLI
-pqcd sign-tx --tx-json tx.json --key-file validator.key --out tx.cbor.hex
-
-# 3. Submit (this SDK)
-const result = await client.submitTx(fs.readFileSync("tx.cbor.hex", "utf8").trim());
-console.log(result.tx_hash);
-```
-
-## API reference
-
-### `ViperClient`
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `getStatus()` | GET /v1/status | Chain height, tip hash, state root |
-| `getBlock(height)` | GET /v1/blocks/:height | Block by height |
-| `getBlockByHash(hash)` | GET /v1/blocks/:hash | Block by hash |
-| `getTransaction(txHash)` | GET /v1/txs/:hash | Transaction by hash |
-| `submitTx(cborHex)` | POST /v1/txs | Submit signed CBOR tx |
-| `getAccount(address)` | GET /v1/accounts/:address | Account state + keys |
-| `getAttestation(id)` | GET /v1/attestations/:id | Attestation record |
-| `getAccountAttestations(addr)` | GET /v1/accounts/:addr/attestations | Attestations by address |
-| `getValidators()` | GET /v1/validators | Active validator set |
-| `getValidator(address)` | GET /v1/validators/:address | Single validator |
-| `getGovernanceParameters()` | GET /v1/governance/parameters | Current governance params |
-| `getFeeCalculator()` | GET /v1/governance/parameters | Returns `FeeCalculator` |
-
-### Transaction builders
-
-| Function | Op type | Description |
-|----------|---------|-------------|
-| `buildVaultCreate(params, fee)` | vault_create | Open a new vault account |
-| `buildVaultTransfer(params, fee)` | vault_transfer | Transfer VPR between vaults |
-| `buildAttestationCreate(params, fee)` | attestation_create | Anchor an attestation |
-| `buildValidatorRegister(params, fee)` | validator_register | Register as validator |
-| `buildValidatorExit(sender, nonce, fee)` | validator_exit | Initiate validator exit |
-
-### Utilities
-
-| Function | Description |
-|----------|-------------|
-| `venomToVpr(bigint)` | Convert venom to VPR string (e.g. `"1.5"`) |
-| `vprToVenom(string)` | Parse VPR string to venom bigint |
-| `parseVenom(string)` | Parse decimal string to bigint |
-| `bytesToHex(Uint8Array)` | Encode bytes to hex |
-| `hexToBytes(string)` | Decode hex to Uint8Array |
-| `isValidAddress(string)` | Returns true if 32-byte hex address |
-
-## Token units
-
-- 1 VPR = 10¹⁸ venom
-- Use `bigint` for all arithmetic to avoid precision loss
-- API returns venom amounts as decimal strings; parse with `BigInt(value)` or `parseVenom(value)`
-
-## Error handling
-
-All methods throw `ViperError` on network failures or non-2xx responses:
-
-```typescript
+```ts
 import { ViperError } from "@v1p3r4llbl4ck/sdk";
 
 try {
-  const account = await client.getAccount(address);
-} catch (err) {
-  if (err instanceof ViperError) {
-    console.error(`HTTP ${err.statusCode}: ${err.message} (code: ${err.code})`);
-  }
+  await client.getAccount("ab".repeat(32));
+} catch (e) {
+  if (e instanceof ViperError) console.log(e.statusCode, e.code, e.message); // 404: never seen
 }
+```
+
+Malformed arguments throw before any request is made.
+
+## Tests
+
+```bash
+npm test
 ```
 
 ## License
 
-Apache-2.0. See [LICENSE](../../LICENSE.md).
+Apache-2.0

@@ -1,7 +1,7 @@
 {
   "name": "@v1p3r4llbl4ck/sdk",
-  "version": "0.3.0",
-  "description": "TypeScript SDK for Viper PQ Chain — post-quantum-native blockchain, aligned with the viper-pq-1 launch architecture (ADR-053). 0.3.0 adds typed read methods for the algorithm registry, single-validator detail, account attestation listing and on-chain governance proposals + votes.",
+  "version": "0.4.0",
+  "description": "TypeScript client for the REST API of Viper PQ Chain nodes (post-quantum signatures: ML-DSA, SLH-DSA). 0.4.0 follows pqcd v0.4.0 and the viper-testnet-6 test network.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -16,7 +16,6 @@
   },
   "keywords": [
     "viper",
-    "viper-pq-1",
     "pq-chain",
     "post-quantum",
     "blockchain",

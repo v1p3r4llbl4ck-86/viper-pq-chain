@@ -578,7 +578,18 @@ pub(super) async fn handle_block(
     AxumPath(height): AxumPath<u64>,
     State(state): State<SharedLiveNodeState>,
 ) -> Response {
+    block_response(&state, Some(height)).await
+}
+
+/// GET /v1/blocks/latest — the block at the tip of the chain.
+pub(super) async fn handle_block_latest(State(state): State<SharedLiveNodeState>) -> Response {
+    block_response(&state, None).await
+}
+
+/// The block at `height`, or at the tip when `height` is `None`.
+async fn block_response(state: &SharedLiveNodeState, height: Option<u64>) -> Response {
     let guard = state.lock().await;
+    let height = height.unwrap_or_else(|| guard.state.block_height());
     // Try in-memory chain first, then fall back to disk.
     let block_opt = guard.disk.read_stored_block_at_height(height);
     drop(guard);

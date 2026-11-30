@@ -179,7 +179,9 @@ pub(super) async fn emit_archival_submissions_if_epoch_boundary(
             );
             return;
         };
-        let chain_id = guard.config.chain_id_hex.clone();
+        // The chain id a transaction carries is the one the state checks it
+        // against (`validate`, step 3): the raw bytes, not `chain_id_hex`.
+        let chain_id = guard.state.chain_id().to_vec();
         let keystore_guard = guard.keystore.read().expect("keystore RwLock poisoned");
         let candidates =
             crate::archival::collect_submission_candidates(&guard.state, &keystore_guard);
@@ -206,7 +208,7 @@ pub(super) async fn emit_archival_submissions_if_epoch_boundary(
     );
 
     // Phase 2: off-runtime signing + tx assembly.
-    let chain_id_bytes = chain_id.clone().into_bytes();
+    let chain_id_bytes = chain_id;
     let candidates_owned = candidates.clone();
     let summary_owned = summary.clone();
     let submissions: Vec<Vec<u8>> = match tokio::task::spawn_blocking(move || {

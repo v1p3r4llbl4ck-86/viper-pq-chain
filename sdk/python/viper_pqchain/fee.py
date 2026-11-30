@@ -1,120 +1,74 @@
 """
-Fee estimation for Viper PQ Chain transactions.
+Minimum-fee estimate for Viper PQ Chain transactions.
 
-Fee model (ADR-005 + ADR-053 §T2.1, §T2.2):
-    total = base_fee
-          + byte_fee × payload_bytes
-          + sigverify_fee × sig_count
-          + execution_fee
-          + storage_fee  (when state-growing — ADR-053 §T2.2)
+Mirrors ``required_fee_breakdown`` in ``crates/pqc-tx/src/validate.rs``::
 
-Parameters are governance-mutable and fetched from /v1/governance/parameters.
-This module provides a local calculator once parameters are known.
+    fee = base + byte_fee × size + sigverify + exec_fee_per_gas × gas_limit
 
-NOTE: under ADR-053 §T2.1 the authoritative on-chain pricing is the four
-dimensions {compute, storage, witness, contention}, each with its own
-EIP-4844-style exponentially-updated base fee and a non-zero reserve floor.
-This calculator is a backward-compatible single-dimension approximation
-intended for client-side budgeting; for ground-truth pricing, defer to the
-node's /v1/fee-market response (handled server-side by pqcd).
+``base`` is the node's base fee (doubled for validator registration, validator
+exit and governance proposals). ``sigverify`` depends on the class of the
+signature algorithm, listed by ``GET /v1/algorithms`` as ``sig_class``; a
+long-lived attestation pays the premium class once more for its SLH-DSA
+co-signature.
+
+The node is the authority: it answers ``POST /v1/txs`` with ``FEE_TOO_LOW``
+when the fee is short, and a governance change to an algorithm's own minimum
+fee is not visible here.
 """
 
 from __future__ import annotations
 
-from .types import FeeBreakdown, FeeEstimate, GovernanceParameters
+from .types import FeeBreakdown, FeeEstimate, FeeParams
 
-# Execution gas cost per operation type — calibrated at Phase 5 values.
-_EXECUTION_GAS: dict[str, int] = {
-    "vault_create": 5_000,
-    "vault_transfer": 1_000,
-    "key_add": 3_000,
-    "key_rotate": 3_000,
-    "key_revoke": 1_500,
-    "attestation_create": 4_000,
-    "attestation_revoke": 1_500,
-    "validator_register": 10_000,
-    "validator_exit": 5_000,
-    "validator_unjail": 5_000,
-    "governance_proposal": 20_000,
-    "governance_vote": 2_000,
-}
+_SIG_CLASSES = ("reduced", "standard", "premium")
 
 
 class FeeCalculator:
-    """
-    Snapshot fee calculator built from governance parameters.
+    """Fee estimate on a snapshot of the node's fee parameters
+    (``ViperClient.get_fee_calculator()``)."""
 
-    Instantiate via ``ViperClient.get_fee_calculator()`` to get fresh values,
-    or construct directly from a ``GovernanceParameters`` object.
-    """
-
-    def __init__(self, params: GovernanceParameters) -> None:
-        self._base_fee = int(params.base_fee_venom)
-        self._byte_fee = int(params.byte_fee_venom)
-        self._sigverify_fee = int(params.sigverify_fee_venom)
-        # ADR-053 §T2.2 (TASK-199) — storage fund per-byte perpetual cost.
-        # Zero when the node response omitted the field (pre-ADR-053 server).
-        self._storage_perpetual_cost_per_byte = (
-            int(params.storage_perpetual_cost_per_byte_venom)
-            if params.storage_perpetual_cost_per_byte_venom
-            else 0
-        )
+    def __init__(self, params: FeeParams) -> None:
+        self._p = params
 
     def estimate(
         self,
-        op_type: str,
-        payload_bytes: int,
-        sig_count: int = 1,
-        storage_growth_bytes: int = 0,
+        tx_bytes: int,
+        sig_class: str = "standard",
+        gas_limit: int = 0,
+        cosigned: bool = False,
+        heavy_lane: bool = False,
     ) -> FeeEstimate:
         """
-        Estimate the fee for a transaction.
-
-        :param op_type: Transaction operation type (e.g. ``"vault_create"``).
-        :param payload_bytes: Byte length of the CBOR-encoded transaction payload.
-        :param sig_count: Number of signatures to verify (typically 1 for user txs).
-        :param storage_growth_bytes: ADR-053 §T2.2 storage growth in bytes;
-            the storage fund contribution is
-            ``storage_growth_bytes × perpetual_cost_per_byte``. Defaults to 0
-            (pure-compute / read-only / state-shrinking txs).
-        :returns: FeeEstimate with total and per-component breakdown.
+        :param tx_bytes: Size of the signed transaction in bytes.
+        :param sig_class: ``"reduced"`` (ML-DSA-44), ``"standard"`` (ML-DSA-65,
+            ML-DSA-87) or ``"premium"`` (SLH-DSA).
+        :param gas_limit: The transaction's ``gas_limit``.
+        :param cosigned: ``True`` for ``attestation_create_lt``.
+        :param heavy_lane: ``True`` for validator registration, validator exit
+            and governance proposals.
         """
-        byte_fee_total = self._byte_fee * payload_bytes
-        sigverify_fee_total = self._sigverify_fee * sig_count
-        execution_fee = _EXECUTION_GAS.get(op_type, 1_000)
-        # ADR-053 §T2.2 — storage fund contribution.
-        storage_fee = self._storage_perpetual_cost_per_byte * storage_growth_bytes
-        total = (
-            self._base_fee
-            + byte_fee_total
-            + sigverify_fee_total
-            + execution_fee
-            + storage_fee
+        if sig_class not in _SIG_CLASSES:
+            raise ValueError(f"sig_class must be one of {_SIG_CLASSES}, got {sig_class!r}")
+        if tx_bytes < 0 or gas_limit < 0:
+            raise ValueError("tx_bytes and gas_limit must be non-negative")
+        p = self._p
+        base = p.base_fee_dynamic if p.base_fee_dynamic > 0 else p.base_fee
+        if heavy_lane:
+            base *= 2
+        sigverify = {
+            "reduced": p.sigverify_fee_v_a,
+            "standard": p.sigverify_fee_v_b,
+            "premium": p.sigverify_fee_v_c,
+        }[sig_class]
+        if cosigned:
+            sigverify += p.sigverify_fee_v_c
+        breakdown = FeeBreakdown(
+            base=base,
+            bytes=p.byte_fee * tx_bytes,
+            sigverify=sigverify,
+            exec=p.exec_fee_per_gas * gas_limit,
         )
-
         return FeeEstimate(
-            total_venom=str(total),
-            breakdown=FeeBreakdown(
-                base_fee_venom=str(self._base_fee),
-                byte_fee_venom=str(byte_fee_total),
-                sigverify_fee_venom=str(sigverify_fee_total),
-                execution_fee_venom=str(execution_fee),
-                storage_fee_venom=str(storage_fee),
-            ),
+            total=breakdown.base + breakdown.bytes + breakdown.sigverify + breakdown.exec,
+            breakdown=breakdown,
         )
-
-    def estimate_from_cbor(
-        self,
-        op_type: str,
-        cbor_hex: str,
-        sig_count: int = 1,
-        storage_growth_bytes: int = 0,
-    ) -> FeeEstimate:
-        """
-        Estimate fee from a hex-encoded CBOR transaction string.
-
-        Payload size is computed from the hex length.
-        """
-        hex_clean = cbor_hex.removeprefix("0x")
-        payload_bytes = (len(hex_clean) + 1) // 2
-        return self.estimate(op_type, payload_bytes, sig_count, storage_growth_bytes)

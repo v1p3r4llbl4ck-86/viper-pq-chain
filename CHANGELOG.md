@@ -14,6 +14,14 @@ KNOWN-ISSUES.md.
 
 - Docs: full consistency pass against viper-testnet-4 (GENESIS, RUNBOOK, openapi, SDK READMEs, docker/deploy READMEs, chart notes); `/v1/peers` documented; retired standalone status page `site/` removed; internal task ids dropped from newcomer docs.
 
+### After 0.4.0 (not yet released)
+
+- **SDKs 0.4.0**: the TypeScript and Python clients are realigned with the v0.4.0 API and tested against `viper-testnet-6`. 0.3.0 could not talk to the network at all (the Python client was refused with HTTP 403 by the CDN in front of the public API; both parsed responses of a retired network). Details in `sdk/CHANGELOG.md`.
+- **Node**: `GET /v1/blocks/latest` is served by `pqcd devnet-serve`; it was documented but answered 400 on a running node.
+- **Fixed**: the archival overlay built its epoch submissions with the hex text of the chain id instead of the chain id, so a node holding an archival key would have had them refused (`CHAIN_ID_MISMATCH`). No archival signer is registered on `viper-testnet-6`, so nothing was affected there.
+- **Wallet**: `pqcd wallet lt-key-add` refuses a node whose last block is more than 120 s old. Such a node is behind the chain, and the activation height counted from it would be in the past: the transaction was accepted and then dropped without a word. If the activation height passes before the transaction is in a block, the command now says so and exits with an error.
+- **API docs** (`docs/openapi.yaml`): `fork_digest` in `/v1/status`, `fee_params` in `/v1/fee-market`, `long_term` in `/v1/attestations/{id}`, `peer_id_hex` in validators, and the real item shape of `/v1/accounts/{address}/attestations`.
+
 ### 0.4.0 — signatures are checked where they were assumed, a digest per chain, long-lived attestations; `viper-testnet-6` (2026-11-30)
 
 Three defects found by reading the code against its own specification on 2026-11-29, fixed here, and the long-lived attestation profile of ADR-074. Every one of them changes what a node accepts: the release lands with a new network, `viper-testnet-6`.

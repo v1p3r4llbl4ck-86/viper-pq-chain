@@ -1,52 +1,34 @@
-"""Unit tests for utility helpers."""
+"""Tests for viper_pqchain.utils."""
 
 import pytest
-from viper_pqchain.utils import assert_valid_address, venom_to_vpr, vpr_to_venom
+
+from viper_pqchain.utils import assert_valid_address, assert_valid_hash, normalize_hex32
 
 
 def test_valid_address_passes():
-    assert_valid_address("01" * 32)
+    assert_valid_address("ab" * 32)
 
 
-def test_valid_address_with_uppercase():
-    assert_valid_address("AB" * 32)
+def test_uppercase_and_prefix_are_normalized():
+    assert normalize_hex32("0x" + "AB" * 32) == "ab" * 32
 
 
 def test_short_address_rejected():
     with pytest.raises(ValueError, match="64-character"):
-        assert_valid_address("deadbeef")
+        assert_valid_address("abcd")
 
 
 def test_non_hex_address_rejected():
     with pytest.raises(ValueError, match="non-hex"):
-        assert_valid_address("gg" * 32)
+        assert_valid_address("zz" * 32)
 
 
-def test_venom_to_vpr_one_vpr():
-    assert venom_to_vpr(10**18) == "1.000000000000000000"
-
-
-def test_venom_to_vpr_fractional():
-    assert venom_to_vpr(5 * 10**17) == "0.500000000000000000"
-
-
-def test_venom_to_vpr_large():
-    assert venom_to_vpr(10**27) == "1000000000.000000000000000000"
-
-
-def test_vpr_to_venom_whole():
-    assert vpr_to_venom("1") == 10**18
-
-
-def test_vpr_to_venom_fractional():
-    assert vpr_to_venom("1.5") == 15 * 10**17
-
-
-def test_vpr_to_venom_roundtrip():
-    original = 123_456_789_012_345_678
-    assert vpr_to_venom(venom_to_vpr(original)) == original
-
-
-def test_vpr_to_venom_invalid():
+def test_non_string_rejected():
     with pytest.raises(ValueError):
-        vpr_to_venom("1.2.3")
+        normalize_hex32(1234)  # type: ignore[arg-type]
+
+
+def test_hash_validation():
+    assert_valid_hash("00" * 32, "tx_hash")
+    with pytest.raises(ValueError, match="tx_hash"):
+        assert_valid_hash("eddd1c97", "tx_hash")

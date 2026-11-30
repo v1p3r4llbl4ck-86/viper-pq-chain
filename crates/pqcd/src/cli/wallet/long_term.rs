@@ -177,6 +177,22 @@ impl Node {
         Ok(pqc_crypto::shake256_32(signed_cbor))
     }
 
+    /// Seconds since the block at `height` was produced, by the local clock.
+    /// `None` when the node cannot serve the block.
+    async fn block_age_secs(&self, height: u64) -> Result<Option<u64>> {
+        let Some(body) = self.get_json(&format!("/v1/blocks/{height}")).await? else {
+            return Ok(None);
+        };
+        let Some(timestamp) = body["timestamp"].as_u64() else {
+            return Ok(None);
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Ok(Some(now.saturating_sub(timestamp)))
+    }
+
     /// Poll `/v1/txs/{hash}` until the transaction is in a block.
     async fn wait_for(&self, tx_hash: &[u8; 32], wait_secs: u64) -> Result<bool> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
@@ -194,6 +210,22 @@ impl Node {
 }
 
 // ── Shared pieces ───────────────────────────────────────────────────────────
+
+/// A tip older than this means the node is behind the chain (or the chain is
+/// halted): a height read from it is not the chain's height.
+const STALE_TIP_SECS: u64 = 120;
+
+/// What to tell the user when the node's tip block is `age_secs` old, if anything.
+fn stale_tip_error(height: u64, age_secs: u64) -> Option<String> {
+    (age_secs > STALE_TIP_SECS).then(|| {
+        format!(
+            "the node's last block (height {height}) is {age_secs}s old: it is still catching \
+             up with the chain, or the chain is halted. An activation height counted from it \
+             would already be in the past and the transaction would be dropped. Retry when the \
+             node has caught up, or use another node"
+        )
+    })
+}
 
 fn read_passphrase() -> Result<String> {
     if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
@@ -307,6 +339,13 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
 
     let (chain_id, height, fork_digest) = node.status().await?;
     check_same_chain(&ks.chain_id_bytes()?, &chain_id)?;
+    // The key activates `activate_in_blocks` after the height read here: a
+    // node that is behind would put that height in the chain's past.
+    if let Some(age) = node.block_age_secs(height).await? {
+        if let Some(msg) = stale_tip_error(height, age) {
+            bail!(msg);
+        }
+    }
     let account = node
         .account(&sender)
         .await?
@@ -398,7 +437,26 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
     println!("key_version: {key_version}");
     println!("active from height: {valid_from_height} (now {height})");
     println!("fee: {}", tx.fee);
-    report_inclusion(&node, &tx_hash, wait_secs).await
+    println!("tx_hash: {}", hex::encode(tx_hash));
+    if wait_secs == 0 {
+        return Ok(());
+    }
+    if node.wait_for(&tx_hash, wait_secs).await? {
+        println!("included in a block");
+        return Ok(());
+    }
+    // A key cannot activate in the past: once the chain is at the activation
+    // height the transaction can no longer be applied.
+    let (_, now_height, _) = node.status().await?;
+    if now_height >= valid_from_height {
+        bail!(
+            "not in a block, and the chain is now at height {now_height}, past the activation \
+             height {valid_from_height}: the transaction can no longer be applied. Run \
+             `pqcd wallet lt-key-add` again (a larger --activate-in-blocks leaves more margin)"
+        );
+    }
+    println!("not in a block after {wait_secs}s: it may still land, check /v1/txs/<hash>");
+    Ok(())
 }
 
 // ── attest-lt ───────────────────────────────────────────────────────────────
@@ -717,5 +775,12 @@ mod tests {
         );
         let fee = fee_with_margin(&tx, 20_000, &params);
         assert_eq!(fee, required + required * FEE_MARGIN_PERCENT / 100);
+    }
+    #[test]
+    fn a_fresh_tip_is_accepted_and_an_old_one_refused() {
+        assert!(stale_tip_error(100, 0).is_none());
+        assert!(stale_tip_error(100, STALE_TIP_SECS).is_none());
+        let msg = stale_tip_error(100, STALE_TIP_SECS + 1).expect("stale");
+        assert!(msg.contains("height 100") && msg.contains("121s old"));
     }
 }

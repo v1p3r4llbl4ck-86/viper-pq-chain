@@ -6,9 +6,73 @@ This file tracks changes to the Viper PQ Chain client SDKs:
 - `viper-pqchain` (Python) at `sdk/python/`
 
 Both SDKs ship in lockstep and share a major.minor.patch line.
-The chain itself uses the `viper-pq-1-vX.Y.Z` tag scheme (top-level
-`CHANGELOG.md`); the SDK changelog is separate to keep dependency
+The chain itself is tagged `vX.Y.Z` (top-level `CHANGELOG.md`); the SDK changelog is separate to keep dependency
 diffs reviewable independently of node-binary diffs.
+
+## [0.4.0] - 2026-11-30
+
+Realigns both SDKs with the REST API of `pqcd` v0.4.0. Every method was run
+against the public test network `viper-testnet-6`. **Breaking**: 0.3.0 could
+not talk to that network at all, so nothing was kept for compatibility.
+
+In this repository; not yet on npm / PyPI (0.3.0 is the last version there).
+
+### Fixed
+
+- **Python: every request was refused with HTTP 403.** The public API sits
+  behind a CDN that rejects the default `Python-urllib` user agent. The client
+  now sends `viper-pqchain-python/<version>`.
+- Responses are parsed as the node serves them today: `/v1/status`
+  (`fork_digest`, `syncing`, epoch fields; no `timestamp_ms`), `/v1/blocks/{height}`
+  (flat block with `tx_hashes`), `/v1/txs/{hash}` (`fee_venom`, `op_type`),
+  `/v1/accounts/{address}` (`balance`, `keys` as a count, `key_list`),
+  `/v1/validators`, `/v1/attestations/{id}`.
+- `submitTx` / `submit_tx` sends `{"encoding": "cbor-base64", "tx_bytes": …}`,
+  the only encoding `POST /v1/txs` accepts. It takes the signed bytes.
+- Errors: both body shapes the node uses (`{"error": "text"}` and
+  `{"error": {"code", "message"}}`) are read; the message of the exception is
+  the node's message.
+
+### Added
+
+- `getLatestBlock` / `get_latest_block`.
+- `getFeeMarket` / `get_fee_market` (`GET /v1/fee-market`).
+- `getArchivalRecords`, `getArchivalRecord` / `get_archival_records`,
+  `get_archival_record`.
+- Long-lived attestations (ADR-074): `Attestation.longTerm` / `long_term`
+  with the 384/512-bit fingerprint and the two signature algorithms.
+- `Account.keyList` / `key_list`.
+- `ChainStatus.forkDigest` / `fork_digest`.
+- `TESTNET_API_URL`; `DEFAULT_CHAIN_ID` is now `viper-testnet-6`.
+- `normalizeHex32` / `normalize_hex32`: addresses, hashes and ids are
+  validated before any request and accepted with `0x` or in uppercase.
+
+### Changed
+
+- `FeeCalculator` implements the node's formula
+  (`required_fee_breakdown` in `crates/pqc-tx`): base fee, byte fee, signature
+  class, gas, co-signature of long-lived attestations, heavy lane. It is built
+  from `fee_params` of `/v1/fee-market`.
+- `getAccountAttestations` / `get_account_attestations` returns
+  `AttestationSummary` with the fields the node serves (`attester`,
+  `content_hash`, `anchor_height`, `status`).
+- `getProposal` / `get_proposal` returns `ProposalSummary`: the node serves the
+  same body for the list and the single proposal.
+- TypeScript: balances and fees are `bigint`.
+
+### Removed
+
+- `buildVaultCreate`, `buildVaultTransfer`, `buildAttestationCreate`,
+  `buildValidatorRegister`, `buildValidatorExit` and their `build_*` Python
+  twins. They produced JSON for a `pqcd sign-tx` command that does not exist:
+  transactions are built and signed by `pqcd wallet`.
+  `encodeTokenTransferPayload` / `encode_token_transfer_payload` stays.
+- `getGovernanceParameters` / `get_governance_parameters`: the node has no
+  `/v1/governance/parameters`.
+- `getBlockByHash` / `get_block_by_hash`: the node looks blocks up by height.
+- `venomToVpr`, `vprToVenom` and the Python twins: the VPR denomination was
+  removed from the chain. Amounts are in venom.
+- `VERIFIER_TEMPLATE_*` constants, unused by any call.
 
 ## [0.3.0] - 2026-04-25
 

@@ -1,59 +1,53 @@
-"""Unit tests for FeeCalculator."""
+"""Tests for viper_pqchain.fee (formula of crates/pqc-tx/src/validate.rs)."""
 
 import pytest
-from viper_pqchain.fee import FeeCalculator
-from viper_pqchain.types import GovernanceParameters
+
+from viper_pqchain import FeeCalculator, FeeParams
+
+# fee_params of viper-testnet-6 at genesis.
+PARAMS = FeeParams(
+    base_fee=100,
+    base_fee_dynamic=0,
+    byte_fee=1,
+    exec_fee_per_gas=10,
+    sigverify_fee_v_a=500,
+    sigverify_fee_v_b=1000,
+    sigverify_fee_v_c=58000,
+)
 
 
-def _params(**overrides) -> GovernanceParameters:
-    defaults = dict(
-        base_fee_venom="500",
-        byte_fee_venom="2",
-        sigverify_fee_venom="14000",
-        min_stake_venom="1000000000000000000000000",  # 1M VPR
-        unbonding_period_blocks=100800,
-        slash_double_sign="0.05",
-        slash_liveness="0.005",
-        slash_downtime_exit="0.02",
-    )
-    defaults.update(overrides)
-    return GovernanceParameters(**defaults)
+def test_standard_signature():
+    est = FeeCalculator(PARAMS).estimate(tx_bytes=3500, gas_limit=1000)
+    assert est.breakdown.base == 100
+    assert est.breakdown.bytes == 3500
+    assert est.breakdown.sigverify == 1000
+    assert est.breakdown.exec == 10_000
+    assert est.total == 14_600
 
 
-def test_vault_create_estimate():
-    calc = FeeCalculator(_params())
-    est = calc.estimate("vault_create", payload_bytes=256, sig_count=1)
-
-    # base_fee=500 + byte_fee=2*256=512 + sigverify=14000*1=14000 + exec=5000
-    assert int(est.total_venom) == 500 + 512 + 14_000 + 5_000
-    assert int(est.breakdown.base_fee_venom) == 500
-    assert int(est.breakdown.byte_fee_venom) == 512
-    assert int(est.breakdown.sigverify_fee_venom) == 14_000
-    assert int(est.breakdown.execution_fee_venom) == 5_000
+def test_signature_classes():
+    calc = FeeCalculator(PARAMS)
+    assert calc.estimate(0, sig_class="reduced").breakdown.sigverify == 500
+    assert calc.estimate(0, sig_class="premium").breakdown.sigverify == 58_000
 
 
-def test_unknown_op_type_uses_default_gas():
-    calc = FeeCalculator(_params())
-    est = calc.estimate("future_op", payload_bytes=0, sig_count=0)
-    assert int(est.breakdown.execution_fee_venom) == 1_000
+def test_long_term_attestation_pays_the_cosignature():
+    est = FeeCalculator(PARAMS).estimate(20_000, cosigned=True)
+    assert est.breakdown.sigverify == 1000 + 58_000
 
 
-def test_estimate_from_cbor_hex():
-    calc = FeeCalculator(_params())
-    # 32 bytes = 64 hex chars
-    cbor_hex = "aa" * 32
-    est = calc.estimate_from_cbor("vault_transfer", cbor_hex)
-    assert int(est.breakdown.byte_fee_venom) == 2 * 32
+def test_heavy_lane_doubles_the_base_fee():
+    assert FeeCalculator(PARAMS).estimate(0, heavy_lane=True).breakdown.base == 200
 
 
-def test_estimate_from_cbor_with_0x_prefix():
-    calc = FeeCalculator(_params())
-    cbor_hex = "0x" + "bb" * 10
-    est = calc.estimate_from_cbor("vault_transfer", cbor_hex)
-    assert int(est.breakdown.byte_fee_venom) == 2 * 10
+def test_dynamic_base_fee_takes_over_when_set():
+    params = FeeParams(**{**PARAMS.__dict__, "base_fee_dynamic": 250})
+    assert FeeCalculator(params).estimate(0).breakdown.base == 250
 
 
-def test_multi_sig_multiplies_sigverify():
-    calc = FeeCalculator(_params())
-    est = calc.estimate("governance_proposal", payload_bytes=0, sig_count=3)
-    assert int(est.breakdown.sigverify_fee_venom) == 14_000 * 3
+def test_rejects_unknown_class_and_negative_sizes():
+    calc = FeeCalculator(PARAMS)
+    with pytest.raises(ValueError):
+        calc.estimate(10, sig_class="gold")
+    with pytest.raises(ValueError):
+        calc.estimate(-1)

@@ -85,6 +85,23 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends softhsm2 opensc
       - run: cargo test -p pqc-hsm --features softhsm --no-fail-fast
 
+  sdk:
+    name: SDKs (Python, TypeScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Python SDK installs and passes its tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest ./sdk/python
+          cd sdk/python/tests && "$RUNNER_TEMP/venv/bin/pytest" -q .
+      - name: TypeScript SDK builds and passes its tests
+        working-directory: sdk/typescript
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npm test
+
   chart:
     name: helm lint and render
     runs-on: ubuntu-latest

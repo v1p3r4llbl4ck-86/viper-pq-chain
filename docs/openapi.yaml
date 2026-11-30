@@ -12,8 +12,8 @@ info:
     endpoints to query chain state, submit transactions, look up
     attestations / proofs / governance receipts, manage verifiable
     credentials, and anchor proofs.
-    The published SDK 0.3.0 (TS + Python) targets the retired `viper-pq-1`
-    API and has not been re-tested against `viper-testnet-6`.
+    The SDKs under `sdk/` (TypeScript, Python) follow this document from
+    0.4.0; the 0.3.0 packages on npm / PyPI target a retired network.
 
 servers:
   - url: https://pqchain.agwswebconsulting.it
@@ -110,8 +110,9 @@ paths:
       tags: [Chain]
       summary: Get the latest committed block
       description: >
-        Returns the latest committed block header. Implemented by
-        `crates/pqcd/src/api.rs::handle_latest_block`.
+        Returns the block at the tip of the chain. Nodes up to v0.4.0 serve
+        it only under `pqcd api-serve`; against those, read `height` from
+        `/v1/status` and ask for `/v1/blocks/{height}`.
       operationId: getLatestBlock
       responses:
         "200":
@@ -318,7 +319,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: "#/components/schemas/AttestationResponse"
+                      $ref: "#/components/schemas/AttestationSummary"
         "400":
           description: Malformed address
           content:
@@ -1146,6 +1147,12 @@ components:
         chain_id:
           type: string
           description: Plain chain id string (e.g. `viper-testnet-6`)
+        fork_digest:
+          type: string
+          description: >
+            Signing-domain prefix of the chain, 4 bytes hex (e.g. `5b9eed9f`).
+            Every signed transaction and consensus message is bound to it;
+            `pqcd fork-digest <node-config.json>` computes it offline. Since v0.4.0.
         height:
           type: integer
           format: int64
@@ -1287,6 +1294,37 @@ components:
           $ref: "#/components/schemas/FeeMarketDimension"
         contention:
           $ref: "#/components/schemas/FeeMarketDimension"
+        fee_params:
+          type: object
+          description: >
+            Parameters of the minimum fee a transaction must pay:
+            base + byte_fee × size + sigverify + exec_fee_per_gas × gas_limit.
+            `base` is `base_fee_dynamic` when it is above zero, else `base_fee`.
+          properties:
+            base_fee:
+              type: integer
+              format: int64
+            base_fee_dynamic:
+              type: integer
+              format: int64
+            byte_fee:
+              type: integer
+              format: int64
+            exec_fee_per_gas:
+              type: integer
+              format: int64
+            sigverify_fee_v_a:
+              type: integer
+              format: int64
+              description: Signature verification fee, `reduced` class (ML-DSA-44)
+            sigverify_fee_v_b:
+              type: integer
+              format: int64
+              description: Signature verification fee, `standard` class (ML-DSA-65, ML-DSA-87)
+            sigverify_fee_v_c:
+              type: integer
+              format: int64
+              description: Signature verification fee, `premium` class (SLH-DSA); also charged for the co-signature of a long-lived attestation
 
     # ── Accounts ───────────────────────────────────────────────────────────────
     AccountResponse:
@@ -1334,6 +1372,10 @@ components:
         registered_height:
           type: integer
           format: int64
+        peer_id_hex:
+          type: string
+          nullable: true
+          description: libp2p peer id bound on chain, when the validator registered one
 
     ValidatorDetail:
       description: |
@@ -1455,6 +1497,56 @@ components:
           nullable: true
         attestation_type:
           type: integer
+        long_term:
+          type: object
+          description: >
+            Present only on long-lived attestations (`attestation_create_lt`,
+            ADR-074): a 384- or 512-bit fingerprint and two post-quantum
+            signatures of different families. Since v0.4.0.
+          properties:
+            fingerprint:
+              type: string
+              description: Fingerprint of the attested document, hex
+            fingerprint_alg:
+              type: string
+              enum: [sha3-384, sha-384, sha3-512, sha-512]
+            sig_alg_id:
+              type: integer
+              description: alg_id of the lattice signature (ML-DSA)
+            sig_key_version:
+              type: integer
+            cosig_alg_id:
+              type: integer
+              description: alg_id of the hash-based co-signature (SLH-DSA)
+            cosig_key_version:
+              type: integer
+
+    AttestationSummary:
+      type: object
+      description: Item of GET /v1/accounts/{address}/attestations.
+      properties:
+        attestation_id:
+          type: string
+        attestation_type:
+          type: integer
+        attester:
+          type: string
+        subject:
+          type: string
+        schema_id:
+          type: string
+        content_hash:
+          type: string
+        metadata_hash:
+          type: string
+          nullable: true
+        anchor_height:
+          type: integer
+          format: int64
+          description: Height of the block that holds the attestation
+        status:
+          type: string
+          enum: [active, revoked]
 
     # ── Proofs ─────────────────────────────────────────────────────────────────
     ProofAnchorData:

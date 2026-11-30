@@ -1,127 +1,125 @@
 """
-ViperClient — HTTP client for the Viper PQ Chain node API.
+HTTP client for the Viper PQ Chain node REST API (``pqcd`` v0.4.0).
 
-Covers all read endpoints defined in API.md and the transaction submission
-endpoint (POST /v1/txs). Uses only the Python standard library (``urllib``);
-no third-party dependencies required.
-
-Requires Python 3.9+.
-
-Example::
-
-    from viper_pqchain import ViperClient
-
-    client = ViperClient("http://localhost:9000")
-    status = client.get_status()
-    print(status.height, status.tip_hash)
+Uses only ``urllib`` from the standard library.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import urllib.error
 import urllib.request
-from typing import Any, Optional
+from typing import Any, Optional, Union
 from urllib.request import Request
 
 from .fee import FeeCalculator
 from .types import (
     Account,
     AlgorithmEntry,
+    ArchivalRecord,
+    ArchivalRecordSummary,
     Attestation,
     AttestationSummary,
     Block,
-    BlockHeader,
     ChainStatus,
-    GovernanceParameters,
+    FeeMarket,
+    FeeMarketDimension,
+    FeeParams,
     KeyEntry,
-    MultiDimFee,
-    ProposalDetail,
+    LongTermProfile,
     ProposalSummary,
     ProposalVotes,
     SubmitTxResponse,
+    TimestampAnchor,
     Transaction,
     Validator,
     ValidatorDetail,
     ViperError,
     VoteRecord,
+    VoteSummary,
 )
+from .utils import normalize_hex32
+
+SDK_VERSION = "0.4.0"
+
+#: Sent on every request. The public API sits behind a CDN that rejects the
+#: default ``Python-urllib`` agent with HTTP 403.
+_USER_AGENT = f"viper-pqchain-python/{SDK_VERSION}"
+
+
+# ---------------------------------------------------------------------------
+# Response parsers
+# ---------------------------------------------------------------------------
 
 
 def _parse_chain_status(d: dict[str, Any]) -> ChainStatus:
     return ChainStatus(
+        node_id=d.get("node_id", ""),
+        chain_id=d["chain_id"],
+        fork_digest=d.get("fork_digest", ""),
         height=d["height"],
         tip_hash=d["tip_hash"],
         state_root=d["state_root"],
-        timestamp_ms=d["timestamp_ms"],
-        node_version=d.get("node_version", ""),
-        chain_id=d.get("chain_id", ""),
+        syncing=bool(d.get("syncing", False)),
+        base_fee=int(d.get("base_fee", 0)),
+        epoch_number=int(d.get("epoch_number", 0)),
+        epoch_length_blocks=int(d.get("epoch_length_blocks", 0)),
+    )
+
+
+def _parse_block(d: dict[str, Any]) -> Block:
+    return Block(
+        height=d["height"],
+        block_hash=d["block_hash"],
+        prev_hash=d["prev_hash"],
+        state_root=d["state_root"],
+        tx_root=d["tx_root"],
+        proposer=d["proposer"],
+        timestamp=d["timestamp"],
+        tx_count=d["tx_count"],
+        tx_hashes=list(d.get("tx_hashes", [])),
+        bytes_used=int(d.get("bytes_used", 0)),
     )
 
 
 def _parse_transaction(d: dict[str, Any]) -> Transaction:
     return Transaction(
         tx_hash=d["tx_hash"],
+        block_height=d["block_height"],
         sender=d["sender"],
-        nonce=d["nonce"],
         op_type=d["op_type"],
-        op_payload=d.get("op_payload", ""),
-        fee_venom=d.get("fee_venom", "0"),
-        signature=d.get("signature", ""),
-        alg_id=d.get("alg_id", ""),
-    )
-
-
-def _parse_block_header(d: dict[str, Any]) -> BlockHeader:
-    # ADR-053 §T1.1 (TASK-205) — surface ``header_version``, ``timestamp_ns``,
-    # and ``extension_root`` when the server provides them. All three are
-    # absent on pre-ADR-053 server responses; the dataclass treats them as
-    # ``None``-defaulted optional fields.
-    return BlockHeader(
-        height=d["height"],
-        prev_hash=d["prev_hash"],
-        state_root=d["state_root"],
-        timestamp_ms=d.get("timestamp_ms", 0),
-        proposer_address=d.get("proposer_address", ""),
-        tx_count=d.get("tx_count", 0),
-        header_version=d.get("header_version"),
-        timestamp_ns=d.get("timestamp_ns") or d.get("timestamp"),
-        extension_root=d.get("extension_root"),
-    )
-
-
-def _parse_block(d: dict[str, Any]) -> Block:
-    return Block(
-        hash=d["hash"],
-        header=_parse_block_header(d["header"]),
-        transactions=[_parse_transaction(t) for t in d.get("transactions", [])],
-    )
-
-
-def _parse_key_entry(d: dict[str, Any]) -> KeyEntry:
-    return KeyEntry(
-        key_version=d["key_version"],
+        nonce=d["nonce"],
+        fee=int(d["fee_venom"]),
+        fee_tip=int(d.get("fee_tip", 0)),
         alg_id=d["alg_id"],
-        public_key=d["public_key"],
-        added_at_height=d["added_at_height"],
-        revoked_at_height=d.get("revoked_at_height"),
+        signature=d.get("signature", ""),
+        op_payload=d.get("op_payload", ""),
+        status=d.get("status", ""),
     )
 
 
 def _parse_account(d: dict[str, Any]) -> Account:
-    # ADR-053 §T3.5 (TASK-205) — surface ``verifier_template_id`` and
-    # ``auth_data``. Pre-ADR-053 servers omit both; defaults to ``None``.
     return Account(
         address=d["address"],
-        balance_venom=d["balance_venom"],
         nonce=d["nonce"],
-        keys=[_parse_key_entry(k) for k in d.get("keys", [])],
-        verifier_template_id=d.get("verifier_template_id"),
-        auth_data=d.get("auth_data"),
+        balance=int(d["balance"]),
+        keys=int(d.get("keys", 0)),
+        key_list=[
+            KeyEntry(
+                alg_id=k["alg_id"],
+                key_version=k["key_version"],
+                valid_from_height=k["valid_from_height"],
+                status=k["status"],
+                allowed_tx_types=k["allowed_tx_types"],
+            )
+            for k in d.get("key_list", [])
+        ],
     )
 
 
 def _parse_attestation(d: dict[str, Any]) -> Attestation:
+    lt = d.get("long_term")
     return Attestation(
         attestation_id=d["attestation_id"],
         issuer=d["issuer"],
@@ -129,149 +127,166 @@ def _parse_attestation(d: dict[str, Any]) -> Attestation:
         schema_id=d["schema_id"],
         payload_hash=d["payload_hash"],
         issued_at_height=d["issued_at_height"],
+        attestation_type=d["attestation_type"],
         revoked_at_height=d.get("revoked_at_height"),
+        long_term=LongTermProfile(
+            fingerprint=lt["fingerprint"],
+            fingerprint_alg=lt["fingerprint_alg"],
+            sig_alg_id=lt["sig_alg_id"],
+            sig_key_version=lt["sig_key_version"],
+            cosig_alg_id=lt["cosig_alg_id"],
+            cosig_key_version=lt["cosig_key_version"],
+        )
+        if lt
+        else None,
+    )
+
+
+def _parse_attestation_summary(d: dict[str, Any]) -> AttestationSummary:
+    return AttestationSummary(
+        attestation_id=d["attestation_id"],
+        attestation_type=d["attestation_type"],
+        attester=d["attester"],
+        subject=d["subject"],
+        schema_id=d["schema_id"],
+        content_hash=d["content_hash"],
+        anchor_height=d["anchor_height"],
+        status=d["status"],
+        metadata_hash=d.get("metadata_hash"),
+    )
+
+
+def _validator_fields(d: dict[str, Any]) -> dict[str, Any]:
+    return dict(
+        address=d["address"],
+        node_id=d.get("node_id", ""),
+        consensus_alg_id=d["consensus_alg_id"],
+        status=d["status"],
+        self_bond=int(d.get("self_bond", 0)),
+        registered_height=d.get("registered_height", 0),
+        peer_id_hex=d.get("peer_id_hex"),
     )
 
 
 def _parse_validator(d: dict[str, Any]) -> Validator:
-    return Validator(
-        address=d["address"],
-        consensus_pk=d["consensus_pk"],
-        consensus_alg=d["consensus_alg"],
-        stake_venom=d["stake_venom"],
-        status=d["status"],
-        registered_at_height=d["registered_at_height"],
-        jailed_at_height=d.get("jailed_at_height"),
+    return Validator(**_validator_fields(d))
+
+
+def _parse_validator_detail(d: dict[str, Any]) -> ValidatorDetail:
+    return ValidatorDetail(
+        **_validator_fields(d),
+        consensus_pk_hex=d.get("consensus_pk_hex", ""),
+        tombstoned=bool(d.get("tombstoned", False)),
     )
 
 
-def _parse_multi_dim_fee(d: Optional[dict[str, Any]]) -> Optional[MultiDimFee]:
-    # ADR-053 §T2.1 (TASK-201) — multi-dimensional fee market shape.
-    if not d:
-        return None
-    return MultiDimFee(
-        compute_base_fee_venom=d["compute_base_fee_venom"],
-        storage_base_fee_venom=d["storage_base_fee_venom"],
-        witness_base_fee_venom=d["witness_base_fee_venom"],
-        contention_base_fee_venom=d["contention_base_fee_venom"],
-    )
-
-
-def _parse_algorithm_entry(d: dict[str, Any]) -> AlgorithmEntry:
-    # pqcd 880e29c (2026-04-25). ``benchmark_verify_per_sec`` and ``min_fee``
-    # are optional — a parallel pqcd commit may redact them from the public
-    # response. ``sig_class`` may be ``null`` for non-signature algorithms
-    # (FIPS 203 KEM entries).
+def _parse_algorithm(d: dict[str, Any]) -> AlgorithmEntry:
     return AlgorithmEntry(
         alg_id=d["alg_id"],
         spec_ref=d["spec_ref"],
         pk_size=d["pk_size"],
         sig_size=d["sig_size"],
-        sig_class=d.get("sig_class"),
         lifecycle=d["lifecycle"],
-        min_fee=d.get("min_fee"),
-        benchmark_verify_per_sec=d.get("benchmark_verify_per_sec"),
+        sig_class=d.get("sig_class"),
     )
 
 
-def _parse_validator_detail(d: dict[str, Any]) -> ValidatorDetail:
-    # pqcd 880e29c (2026-04-25). Distinct from ``Validator`` (list shape):
-    # detail surfaces ``consensus_pk_hex``, ``node_id``, ``registered_height``,
-    # ``self_bond`` and ``tombstoned``.
-    return ValidatorDetail(
-        address=d["address"],
-        consensus_alg_id=d["consensus_alg_id"],
-        consensus_pk_hex=d["consensus_pk_hex"],
-        node_id=d.get("node_id", ""),
-        registered_height=d.get("registered_height", 0),
-        self_bond=d.get("self_bond", "0"),
-        status=d.get("status", ""),
-        tombstoned=d.get("tombstoned"),
+def _parse_dimension(d: dict[str, Any]) -> FeeMarketDimension:
+    return FeeMarketDimension(
+        base_fee=d["base_fee"],
+        limit=d["limit"],
+        target=d["target"],
+        excess=d["excess"],
+        reserve_floor=d["reserve_floor"],
+        update_fraction=d["update_fraction"],
     )
 
 
-def _parse_attestation_summary(d: dict[str, Any]) -> AttestationSummary:
-    # pqcd 880e29c (2026-04-25) listing form is a permissive superset of
-    # the per-id ``Attestation`` shape — ``schema_id`` and ``payload_hash``
-    # may be elided depending on indexer state.
-    return AttestationSummary(
-        attestation_id=d["attestation_id"],
-        issuer=d["issuer"],
-        subject=d["subject"],
-        issued_at_height=d.get("issued_at_height", 0),
-        schema_id=d.get("schema_id"),
-        payload_hash=d.get("payload_hash"),
-        revoked_at_height=d.get("revoked_at_height"),
-    )
-
-
-def _parse_proposal_summary(d: dict[str, Any]) -> ProposalSummary:
-    return ProposalSummary(
-        proposal_id=d["proposal_id"],
-        title=d.get("title", ""),
-        proposer=d.get("proposer", ""),
-        status=d.get("status", ""),
-        submitted_at_height=d.get("submitted_at_height", 0),
-        voting_deadline=d.get("voting_deadline"),
-    )
-
-
-def _parse_proposal_detail(d: dict[str, Any]) -> ProposalDetail:
-    return ProposalDetail(
-        proposal_id=d["proposal_id"],
-        title=d.get("title", ""),
-        proposer=d.get("proposer", ""),
-        status=d.get("status", ""),
-        submitted_at_height=d.get("submitted_at_height", 0),
-        voting_deadline=d.get("voting_deadline"),
-        description=d.get("description"),
-        payload=d.get("payload"),
-        tally=d.get("tally"),
-    )
-
-
-def _parse_vote_record(d: dict[str, Any]) -> VoteRecord:
-    return VoteRecord(
-        voter=d["voter"],
-        option=d["option"],
-        weight=d.get("weight", "0"),
-        cast_at_height=d.get("cast_at_height", 0),
-    )
-
-
-def _parse_proposal_votes(d: dict[str, Any]) -> ProposalVotes:
-    return ProposalVotes(
-        proposal_id=d["proposal_id"],
-        status=d.get("status", ""),
-        voting_deadline=d.get("voting_deadline"),
-        votes=[_parse_vote_record(v) for v in d.get("votes", [])],
-    )
-
-
-def _parse_governance(d: dict[str, Any]) -> GovernanceParameters:
-    return GovernanceParameters(
-        base_fee_venom=d["base_fee_venom"],
-        byte_fee_venom=d["byte_fee_venom"],
-        sigverify_fee_venom=d["sigverify_fee_venom"],
-        min_stake_venom=d["min_stake_venom"],
-        unbonding_period_blocks=d["unbonding_period_blocks"],
-        slash_double_sign=d["slash_double_sign"],
-        slash_liveness=d["slash_liveness"],
-        slash_downtime_exit=d["slash_downtime_exit"],
-        # ADR-053 §T2.1 / §T2.2 — optional multi-dim fee + storage fund.
-        multi_dim_fee=_parse_multi_dim_fee(d.get("multi_dim_fee")),
-        storage_perpetual_cost_per_byte_venom=d.get(
-            "storage_perpetual_cost_per_byte_venom"
+def _parse_fee_market(d: dict[str, Any]) -> FeeMarket:
+    p = d["fee_params"]
+    return FeeMarket(
+        base_fee=d["base_fee"],
+        block_gas_limit=d["block_gas_limit"],
+        burn_rate_bps=d["burn_rate_bps"],
+        compute=_parse_dimension(d["compute"]),
+        storage=_parse_dimension(d["storage"]),
+        witness=_parse_dimension(d["witness"]),
+        contention=_parse_dimension(d["contention"]),
+        fee_params=FeeParams(
+            base_fee=p["base_fee"],
+            base_fee_dynamic=p["base_fee_dynamic"],
+            byte_fee=p["byte_fee"],
+            exec_fee_per_gas=p["exec_fee_per_gas"],
+            sigverify_fee_v_a=p["sigverify_fee_v_a"],
+            sigverify_fee_v_b=p["sigverify_fee_v_b"],
+            sigverify_fee_v_c=p["sigverify_fee_v_c"],
         ),
     )
+
+
+def _parse_proposal(d: dict[str, Any]) -> ProposalSummary:
+    v = d.get("vote_summary", {})
+    return ProposalSummary(
+        proposal_id=d["proposal_id"],
+        proposal_type=d["proposal_type"],
+        proposer=d["proposer"],
+        voting_deadline=d["voting_deadline"],
+        execute_after=d["execute_after"],
+        status=d["status"],
+        rationale_hash=d["rationale_hash"],
+        vote_summary=VoteSummary(
+            yes=v.get("yes", 0), no=v.get("no", 0), total=v.get("total", 0)
+        ),
+    )
+
+
+def _parse_archival_summary(d: dict[str, Any]) -> ArchivalRecordSummary:
+    return ArchivalRecordSummary(
+        epoch_number=d["epoch_number"],
+        epoch_root=d["epoch_root"],
+        signer_addresses=list(d.get("signer_addresses", [])),
+        slh_signatures_count=d.get("slh_signatures_count", 0),
+        timestamp_anchors_count=d.get("timestamp_anchors_count", 0),
+        evidence_record_version=d.get("evidence_record_version", 0),
+    )
+
+
+def _parse_archival_record(d: dict[str, Any]) -> ArchivalRecord:
+    return ArchivalRecord(
+        epoch_number=d["epoch_number"],
+        epoch_root=d["epoch_root"],
+        signer_addresses=list(d.get("signer_addresses", [])),
+        slh_signatures=list(d.get("slh_signatures", [])),
+        timestamp_anchors=[
+            TimestampAnchor(
+                kind=a["kind"],
+                external_hash=a["external_hash"],
+                posted_at_height=a["posted_at_height"],
+            )
+            for a in d.get("timestamp_anchors", [])
+        ],
+        evidence_record_version=d.get("evidence_record_version", 0),
+    )
+
+
+def _data(d: Any) -> Any:
+    """Unwrap the ``{"data": ...}`` envelope some endpoints use."""
+    return d["data"] if isinstance(d, dict) and "data" in d else d
+
+
+# ---------------------------------------------------------------------------
+# Client
+# ---------------------------------------------------------------------------
 
 
 class ViperClient:
     """
     HTTP client for the Viper PQ Chain node API.
 
-    :param base_url: Base URL of the pqcd node, e.g. ``"http://localhost:9000"``.
-                     Trailing slashes are stripped automatically.
+    :param base_url: Base URL of the node, e.g.
+                     ``"https://pqchain.agwswebconsulting.it"`` (the public
+                     test network) or ``"http://localhost:8080"``.
+                     Trailing slashes are stripped.
     :param timeout: Request timeout in seconds. Default: 10.
     """
 
@@ -279,200 +294,156 @@ class ViperClient:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
 
-    # -------------------------------------------------------------------------
-    # Chain status
-    # -------------------------------------------------------------------------
+    # -- chain ---------------------------------------------------------------
 
     def get_status(self) -> ChainStatus:
-        """GET /v1/status — current chain height, tip hash, and state root."""
+        """Tip height, chain id, fork digest and sync state."""
         return _parse_chain_status(self._get("/v1/status"))
 
-    # -------------------------------------------------------------------------
-    # Blocks
-    # -------------------------------------------------------------------------
-
     def get_block(self, height: int) -> Block:
-        """GET /v1/blocks/:height — fetch a block by height."""
+        """The block at ``height``."""
+        if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+            raise ValueError(f"height must be a non-negative int, got {height!r}")
         return _parse_block(self._get(f"/v1/blocks/{height}"))
 
-    def get_block_by_hash(self, block_hash: str) -> Block:
-        """GET /v1/blocks/:hash — fetch a block by hash (hex)."""
-        return _parse_block(self._get(f"/v1/blocks/{block_hash}"))
-
-    # -------------------------------------------------------------------------
-    # Transactions
-    # -------------------------------------------------------------------------
+    def get_latest_block(self) -> Block:
+        """The block at the tip of the chain."""
+        return self.get_block(self.get_status().height)
 
     def get_transaction(self, tx_hash: str) -> Transaction:
-        """GET /v1/txs/:tx_hash — fetch a transaction by hash."""
+        """A transaction that is in a block, by its 32-byte hash."""
+        tx_hash = normalize_hex32(tx_hash, "tx_hash")
         return _parse_transaction(self._get(f"/v1/txs/{tx_hash}"))
 
-    def submit_tx(self, cbor_hex: str) -> SubmitTxResponse:
+    def submit_tx(self, tx_bytes: Union[bytes, bytearray]) -> SubmitTxResponse:
         """
-        POST /v1/txs — submit a signed transaction.
+        Submit a signed transaction.
 
-        :param cbor_hex: CBOR-encoded signed transaction as a hex string.
-                         Produce this with ``pqcd sign-tx`` after building an
-                         unsigned tx with the builders in ``viper_pqchain.tx``.
+        :param tx_bytes: The signed transaction in its canonical CBOR encoding,
+            as produced by ``pqcd wallet`` (the SDK does not sign: see the
+            README).
         """
-        d = self._post("/v1/txs", {"tx_cbor_hex": cbor_hex})
+        if not isinstance(tx_bytes, (bytes, bytearray)) or not tx_bytes:
+            raise ValueError("tx_bytes must be non-empty bytes")
+        body = {
+            "encoding": "cbor-base64",
+            "tx_bytes": base64.b64encode(bytes(tx_bytes)).decode(),
+        }
+        d = _data(self._post("/v1/txs", body))
         return SubmitTxResponse(
             tx_hash=d["tx_hash"],
-            status=d["status"],
-            error=d.get("error"),
+            status=d.get("status", ""),
+            min_fee_used=int(d.get("min_fee_used", 0)),
         )
 
-    # -------------------------------------------------------------------------
-    # Accounts
-    # -------------------------------------------------------------------------
+    # -- accounts and attestations ------------------------------------------
 
     def get_account(self, address: str) -> Account:
-        """GET /v1/accounts/:address — fetch account state including keys."""
+        """Nonce, balance and keys of an account. An address the chain has
+        never seen answers 404 (:class:`ViperError`, ``status_code == 404``)."""
+        address = normalize_hex32(address, "address")
         return _parse_account(self._get(f"/v1/accounts/{address}"))
 
-    # -------------------------------------------------------------------------
-    # Attestations
-    # -------------------------------------------------------------------------
+    def get_account_attestations(self, address: str) -> list[AttestationSummary]:
+        """Attestations issued by an account (summaries: the full record is
+        :meth:`get_attestation`)."""
+        address = normalize_hex32(address, "address")
+        items = _data(self._get(f"/v1/accounts/{address}/attestations"))
+        return [_parse_attestation_summary(a) for a in items]
 
     def get_attestation(self, attestation_id: str) -> Attestation:
-        """GET /v1/attestations/:attestation_id — fetch an attestation record."""
-        return _parse_attestation(self._get(f"/v1/attestations/{attestation_id}"))
+        """An attestation by id. Long-lived ones carry ``long_term``."""
+        attestation_id = normalize_hex32(attestation_id, "attestation_id")
+        return _parse_attestation(_data(self._get(f"/v1/attestations/{attestation_id}")))
 
-    def get_account_attestations(self, address: str) -> list[AttestationSummary]:
-        """
-        GET /v1/accounts/:address/attestations — list attestations issued by
-        or targeting this address.
-
-        pqcd 880e29c (2026-04-25): response now wraps the array in a
-        ``{"data": [...]}`` envelope. The SDK transparently unwraps; the
-        return type is the richer ``AttestationSummary`` shape.
-        """
-        raw = self._get(f"/v1/accounts/{address}/attestations")
-        rows = raw["data"] if isinstance(raw, dict) and "data" in raw else raw
-        return [_parse_attestation_summary(a) for a in rows]
-
-    # -------------------------------------------------------------------------
-    # Validators
-    # -------------------------------------------------------------------------
+    # -- validators and algorithms ------------------------------------------
 
     def get_validators(self) -> list[Validator]:
-        """GET /v1/validators — list all validators in the active set."""
-        raw = self._get("/v1/validators")
-        return [_parse_validator(v) for v in raw]
+        return [_parse_validator(v) for v in _data(self._get("/v1/validators"))]
 
     def get_validator(self, address: str) -> ValidatorDetail:
-        """GET /v1/validators/:address — fetch a single validator.
-
-        pqcd 880e29c (2026-04-25): response wraps detail in ``{"data": ...}``
-        with the consensus public key and operator metadata that the list
-        endpoint elides. The SDK unwraps and returns ``ValidatorDetail``.
-        """
-        raw = self._get(f"/v1/validators/{address}")
-        body = raw["data"] if isinstance(raw, dict) and "data" in raw else raw
-        return _parse_validator_detail(body)
-
-    # -------------------------------------------------------------------------
-    # Algorithm registry (pqcd 880e29c — 2026-04-25)
-    # -------------------------------------------------------------------------
+        address = normalize_hex32(address, "address")
+        return _parse_validator_detail(_data(self._get(f"/v1/validators/{address}")))
 
     def get_algorithms(self) -> list[AlgorithmEntry]:
-        """GET /v1/algorithms — list every algorithm in the on-chain registry.
-
-        ``benchmark_verify_per_sec`` and ``min_fee`` may be redacted from
-        the public response by a parallel pqcd commit; the dataclass marks
-        them ``Optional[int]`` so callers handle both shapes uniformly.
-        """
-        raw = self._get("/v1/algorithms")
-        rows = raw["data"] if isinstance(raw, dict) and "data" in raw else raw
-        return [_parse_algorithm_entry(a) for a in rows]
+        """The algorithm registry."""
+        return [_parse_algorithm(a) for a in _data(self._get("/v1/algorithms"))]
 
     def get_algorithm(self, alg_id: int) -> AlgorithmEntry:
-        """GET /v1/algorithms/:alg_id — fetch a single registry entry.
+        if isinstance(alg_id, bool) or not isinstance(alg_id, int) or not 0 <= alg_id <= 0xFFFF:
+            raise ValueError(f"alg_id must be an int in [0, 65535], got {alg_id!r}")
+        return _parse_algorithm(_data(self._get(f"/v1/algorithms/{alg_id}")))
 
-        Raises :class:`ViperError` (status 404, code ``"ALGORITHM_NOT_FOUND"``)
-        when the alg_id is not registered.
-        """
-        raw = self._get(f"/v1/algorithms/{alg_id}")
-        body = raw["data"] if isinstance(raw, dict) and "data" in raw else raw
-        return _parse_algorithm_entry(body)
+    # -- fees ----------------------------------------------------------------
 
-    # -------------------------------------------------------------------------
-    # Governance
-    # -------------------------------------------------------------------------
-
-    def get_governance_parameters(self) -> GovernanceParameters:
-        """GET /v1/governance/parameters — fetch current on-chain governance params."""
-        return _parse_governance(self._get("/v1/governance/parameters"))
-
-    def get_proposals(self) -> list[ProposalSummary]:
-        """GET /v1/governance/proposals — list all on-chain governance proposals.
-
-        Returns an empty list when no proposals are open (pqcd 880e29c,
-        2026-04-25).
-        """
-        raw = self._get("/v1/governance/proposals")
-        rows = raw["data"] if isinstance(raw, dict) and "data" in raw else raw
-        return [_parse_proposal_summary(p) for p in rows]
-
-    def get_proposal(self, proposal_id: str) -> ProposalDetail:
-        """GET /v1/governance/proposals/:proposal_id — fetch a single proposal."""
-        raw = self._get(f"/v1/governance/proposals/{proposal_id}")
-        body = raw["data"] if isinstance(raw, dict) and "data" in raw else raw
-        return _parse_proposal_detail(body)
-
-    def get_proposal_votes(self, proposal_id: str) -> ProposalVotes:
-        """GET /v1/governance/proposals/:proposal_id/votes — vote roster.
-
-        The envelope carries the proposal's voting deadline and current
-        status alongside the per-voter rows.
-        """
-        raw = self._get(f"/v1/governance/proposals/{proposal_id}/votes")
-        body = raw["data"] if isinstance(raw, dict) and "data" in raw else raw
-        return _parse_proposal_votes(body)
-
-    # -------------------------------------------------------------------------
-    # Fee estimation
-    # -------------------------------------------------------------------------
+    def get_fee_market(self) -> FeeMarket:
+        return _parse_fee_market(self._get("/v1/fee-market"))
 
     def get_fee_calculator(self) -> FeeCalculator:
-        """
-        Fetch current governance parameters and return a :class:`FeeCalculator`.
+        """A :class:`FeeCalculator` on the node's current fee parameters.
+        It is a snapshot: call again for fresh values."""
+        return FeeCalculator(self.get_fee_market().fee_params)
 
-        The calculator is a snapshot — call again if you need fresh values.
-        """
-        params = self.get_governance_parameters()
-        return FeeCalculator(params)
+    # -- governance ----------------------------------------------------------
 
-    # -------------------------------------------------------------------------
-    # Internal HTTP helpers
-    # -------------------------------------------------------------------------
+    def get_proposals(self) -> list[ProposalSummary]:
+        """Pending governance proposals."""
+        return [_parse_proposal(p) for p in _data(self._get("/v1/governance/proposals"))]
+
+    def get_proposal(self, proposal_id: str) -> ProposalSummary:
+        proposal_id = normalize_hex32(proposal_id, "proposal_id")
+        return _parse_proposal(_data(self._get(f"/v1/governance/proposals/{proposal_id}")))
+
+    def get_proposal_votes(self, proposal_id: str) -> ProposalVotes:
+        proposal_id = normalize_hex32(proposal_id, "proposal_id")
+        d = _data(self._get(f"/v1/governance/proposals/{proposal_id}/votes"))
+        return ProposalVotes(
+            proposal_id=d["proposal_id"],
+            voting_deadline=d["voting_deadline"],
+            status=d["status"],
+            votes=[VoteRecord(voter=v["voter"], vote=v["vote"]) for v in d.get("votes", [])],
+        )
+
+    # -- archival overlay ----------------------------------------------------
+
+    def get_archival_records(self) -> list[ArchivalRecordSummary]:
+        """Epoch records signed with SLH-DSA (empty until a signer registers)."""
+        d = self._get("/v1/archival/records")
+        return [_parse_archival_summary(r) for r in d.get("records", [])]
+
+    def get_archival_record(self, epoch: int) -> ArchivalRecord:
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise ValueError(f"epoch must be a non-negative int, got {epoch!r}")
+        return _parse_archival_record(self._get(f"/v1/archival/records/{epoch}"))
+
+    # -- HTTP ----------------------------------------------------------------
 
     def _get(self, path: str) -> Any:
         url = f"{self._base_url}{path}"
-        req = Request(url, headers={"Accept": "application/json"}, method="GET")
+        req = Request(
+            url,
+            headers={"Accept": "application/json", "User-Agent": _USER_AGENT},
+            method="GET",
+        )
         return self._execute(req, url)
 
     def _post(self, path: str, body: dict[str, Any]) -> Any:
         url = f"{self._base_url}{path}"
-        data = json.dumps(body).encode()
         req = Request(
             url,
-            data=data,
+            data=json.dumps(body).encode(),
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                "User-Agent": _USER_AGENT,
             },
             method="POST",
         )
         return self._execute(req, url)
 
     def _execute(self, req: Request, url: str) -> Any:
-        # Scheme allowlist guard: urllib.request.urlopen happily handles
-        # `file://`, `ftp://` etc., which would let a misconfigured caller
-        # leak local-file contents through the Viper client. The SDK only
-        # ever talks to a pqcd HTTP endpoint, so reject anything else
-        # explicitly before we hand the Request off to urlopen.
-        # (semgrep python.lang.security.audit.dynamic-urllib-use-detected)
+        # urllib also opens file:// and ftp://: the client only ever talks to
+        # a node over HTTP(S), so anything else is refused before the call.
         if not url.startswith(("http://", "https://")):
             raise ViperError(
                 f"Refusing to open non-HTTP(S) URL: {url}",
@@ -483,35 +454,29 @@ class ViperClient:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
                 body = resp.read().decode()
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode()
+            body = exc.read().decode(errors="replace")
             code: Optional[str] = None
+            message = body.strip()
+            # The node answers errors as {"error": "text"} or
+            # {"error": {"code": "...", "message": "..."}}.
             try:
-                # Two error-body shapes are accepted:
-                #   - legacy flat: {"error": "...", "code": "..."}
-                #   - pqcd 880e29c (2026-04-25) nested:
-                #       {"error": {"code": "...", "message": "..."}}
-                parsed = json.loads(body)
-                err = parsed.get("error") if isinstance(parsed, dict) else None
+                err = json.loads(body).get("error")
                 if isinstance(err, dict):
                     code = err.get("code")
-                else:
-                    code = parsed.get("code") if isinstance(parsed, dict) else None
+                    message = err.get("message", message)
+                elif isinstance(err, str):
+                    message = err
             except Exception:
                 pass
             raise ViperError(
-                f"HTTP {exc.code} from {url}: {body}",
+                f"HTTP {exc.code} from {url}: {message}",
                 status_code=exc.code,
                 code=code,
             ) from exc
         except urllib.error.URLError as exc:
-            raise ViperError(
-                f"Network error reaching {url}: {exc.reason}",
-            ) from exc
+            raise ViperError(f"Network error reaching {url}: {exc.reason}") from exc
 
         try:
             return json.loads(body)
         except json.JSONDecodeError as exc:
-            raise ViperError(
-                f"Failed to parse JSON response from {url}: {body[:200]}",
-                code="PARSE_ERROR",
-            ) from exc
+            raise ViperError(f"Non-JSON response from {url}") from exc

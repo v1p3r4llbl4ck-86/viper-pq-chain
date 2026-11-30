@@ -1779,6 +1779,7 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
         .route("/v1/status", get(handle_status))
         .route("/v1/validators", get(handle_validators))
         .route("/v1/validators/{address}", get(handle_validator_get))
+        .route("/v1/blocks/latest", get(handle_block_latest))
         .route("/v1/blocks/{height}", get(handle_block))
         .route("/v1/attestations/{id}", get(handle_attestation))
         .route("/v1/proofs/{anchor_id}", get(handle_get_proof_anchor))
@@ -1863,7 +1864,7 @@ mod read_api;
 use read_api::{
     handle_account_attestations, handle_account_nonce, handle_algorithm_get,
     handle_algorithms_list, handle_archival_record_by_epoch, handle_archival_records_list,
-    handle_attestation, handle_block, handle_fee_market, handle_proposal_get,
+    handle_attestation, handle_block, handle_block_latest, handle_fee_market, handle_proposal_get,
     handle_proposal_votes, handle_proposals_list, handle_status, handle_tx_lookup,
     handle_validator_get, handle_validators,
 };
