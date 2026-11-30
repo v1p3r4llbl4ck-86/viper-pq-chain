@@ -1955,16 +1955,8 @@ async fn rapid_fire_multi_operator_validator_registrations_converge() -> Result<
 ///   3. The proposer rotates: across the window, the committed blocks
 ///      are proposed by more than one distinct address.
 ///
-/// Marked `#[ignore]` because libp2p gossipsub mesh formation +
-/// two-phase proposal/precommit gossip has timing constraints that
-/// are difficult to pin deterministically on shared CI runners. The
-/// test is run manually with `cargo test -p pqcd --test
-/// product_workflows three_node_distributed_signing_converges
-/// -- --ignored --nocapture` and on operator-driven devnet soaks.
-///
-/// Compilation is always checked by `cargo check --tests`, so a
-/// regression in the dispatch / two-phase helpers surfaces here
-/// even without running the test.
+/// Runs on every `cargo test`: the 20× variant below is the ignored
+/// soak.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_node_distributed_signing_converges() -> Result<()> {
     // Real ML-DSA-65 keypairs — each validator's commit_seed derives

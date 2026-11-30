@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-6` (release v0.4.0, TEST network)
+## Now — `viper-testnet-6` (release v0.4.1, TEST network)
 
 `viper-testnet-6` replaces `viper-testnet-5` (2026-11-28 → 2026-11-30), which had replaced
 `viper-testnet-4` (live since 2026-11-16). v0.4.0 is not compatible with v0.3.0 on the wire or in
@@ -164,8 +164,7 @@ Open items with a reference; none is scheduled.
 - **Cold-sync replay gate on real history** (follow-up): run the
   replay-equivalence check against exported testnet history, not only
   the synthetic pin vector.
-- **Larger fault-injection harness**, NTS/Roughtime time sync, the fairness assumption in the Quint model,
-  hedged ML-DSA signing (R-07).
+- **Larger fault-injection harness**, NTS/Roughtime time sync, the fairness assumption in the Quint model.
 - **Validator set growth** (ADR-065: 3 → 64 → 256 → 1024) and the
   **permissionless entry plan** (ADR-066), each gated on measured
   behaviour of the previous step.
@@ -185,4 +184,4 @@ Open items with a reference; none is scheduled.
 - any real-value coin: the test coins of `viper-testnet-6` have no value and no offering is
   planned; a build without the `token_economics` feature stays supported.
 
-Last updated: 2026-11-16.
+Last updated: 2026-11-30.

@@ -51,4 +51,4 @@ We will not take action against anyone who reports in good faith, avoids
 harm to the network and to other people's data, and gives us a reasonable
 chance to fix before disclosing.
 
-Last updated: 2026-11-16
+Last updated: 2026-11-30

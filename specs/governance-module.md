@@ -484,7 +484,7 @@ Stored as a single record `StateStore.gov_params`. All values are governance-adj
 
 | Parameter | Type | Initial value | Description |
 |-----------|------|---------------|-------------|
-| `min_deposit` | uint64 venom | 10^22 (10,000 VPR) | Minimum total deposit to advance to voting |
+| `min_deposit` | uint64 venom | 10^22 | Minimum total deposit to advance to voting |
 | `deposit_period` | uint64 blocks | 604,800 (7 days at 1 s/block) | Maximum deposit period length |
 | `voting_period` | uint64 blocks | 604,800 (7 days at 1 s/block) | Voting window length |
 | `quorum_bps` | uint32 | 6670 (66.7%) | Minimum participation fraction of bonded stake |
@@ -554,7 +554,7 @@ When the emergency threshold is crossed at block `h` during the voting period:
 
 ### 8.2 Minimum Deposit
 
-`min_deposit = 10,000 VPR = 10^22 venom` (initial value; governance-adjustable via `FeeParamUpdate` with `param_key = 0x000A` if added to the fee parameter table, or via a `gov_params` update proposal type to be defined in a future revision).
+`min_deposit = 10^22 venom` (initial value; governance-adjustable via `FeeParamUpdate` with `param_key = 0x000A` if added to the fee parameter table, or via a `gov_params` update proposal type to be defined in a future revision).
 
 The proposer's `initial_deposit` in `GovernancePropose` counts toward `total_deposit`. Multiple depositors may combine contributions.
 

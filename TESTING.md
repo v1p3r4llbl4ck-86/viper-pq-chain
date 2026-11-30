@@ -1,12 +1,12 @@
 # Testing Strategy
 
-## Current stage (checked 2026-11-16, v0.2.5)
+## Current stage (checked 2026-11-30, v0.4.1)
 
 Full suite on the public-release branch:
 
 ```text
 cargo test --workspace --all-features
-# all tests pass; 8 are ignored on purpose (the counts change with the tree)
+# all tests pass; 7 are ignored on purpose (the counts change with the tree)
 ```
 
 Notes that matter when you run it:
@@ -21,10 +21,10 @@ Notes that matter when you run it:
   load-sensitive: on a small or busy machine run them serially
   (`cargo test -p pqcd -- --test-threads=1`). The fix is described in
   `KNOWN-ISSUES.md` G-03.
-- The 8 ignored tests are ignored on purpose: ACVP conformance and
+- The 7 ignored tests are ignored on purpose: ACVP conformance and
   timing profiles in `pqc-crypto` (auditor evidence, `-- --ignored`),
-  and two long three-node soaks in `product_workflows.rs` (gossipsub
-  mesh formation; 20× determinism, 5–7 minutes).
+  and one long three-node soak in `product_workflows.rs` (20×
+  determinism, 5–7 minutes).
 - `crates/pqc-consensus/tests/cold_sync_replay.rs` is the always-on
   replay-equivalence gate of policy P-COMPAT-001 (ADR-052):
   it asserts byte-identical state roots at every height against a pin
@@ -54,19 +54,19 @@ authoritative one; it also includes doc-tests and macro-generated cases.
 
 | Crate | Test functions | Notes |
 |---|---|---|
-| pqc-state | 224 | apply paths, governance, quorum policy, slashing, store, fee market, Merkle state root |
-| pqcd | 230 | 169 sync + 61 async; 18 integration files (see below) |
-| pqc-consensus | 124 | round state machine, commit unification pins (20× variants), epochs, cold-sync replay gate |
-| pqc-types | 55 | protocol types, hashing domains, codecs |
-| pqc-p2p | 51 | 43 sync + 8 async; envelopes, peer scoring, hybrid TLS group offered on both ends |
-| pqc-crypto | 50 | registry, envelope, sign/verify round trips, ACVP and timing (ignored) |
+| pqc-state | 236 | apply paths, governance, quorum policy, slashing, store, fee market, Merkle state root |
+| pqcd | 244 | 183 sync + 61 async; 18 integration files (see below) |
+| pqc-consensus | 129 | round state machine, commit unification pins (20× variants), epochs, cold-sync replay gate |
+| pqc-types | 60 | protocol types, hashing domains, codecs |
+| pqc-p2p | 56 | 47 sync + 9 async; envelopes, peer scoring, hybrid TLS group offered on both ends |
+| pqc-crypto | 54 | registry, envelope, sign/verify round trips, ACVP and timing (ignored) |
 | pqc-tx | 31 | canonical CBOR, validation pipeline, 6 proptest targets |
 | pqc-hsm | 21 | signer trait, canary self-test, local backend |
 | pqc-mempool | 14 | admission, replacement, budgets |
 | viper-archival-sidecar | 12 | RFC 3161 request/response, mock TSA integration |
 | pqc-light-client | 11 | sync-committee selection, compact headers, attestation codec |
-| pqc-tsa | 8 | DER encoder |
-| pqc-keystore | 7 | keystore format, mnemonic, address derivation |
+| pqc-tsa | 11 | DER encoder |
+| pqc-keystore | 10 | keystore format, mnemonic, address derivation |
 
 Integration files under `crates/pqcd/tests/`: `api_test`,
 `bft_consensus`, `consensus_key_rotation_producer`, `deprecation_drill`,

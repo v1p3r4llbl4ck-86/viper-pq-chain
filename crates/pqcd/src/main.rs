@@ -182,7 +182,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, faucet-serve, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }

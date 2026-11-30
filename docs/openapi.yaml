@@ -4,8 +4,8 @@ info:
   version: "0.4.1"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
-    L1. The current public network is `viper-testnet-6` (release v0.4.0,
-    replacing the retired `viper-testnet-4`; a test network that may be
+    L1. The current public network is `viper-testnet-6` (release v0.4.1,
+    replacing the retired `viper-testnet-5`; a test network that may be
     reset, with test coins that have no monetary value). `chain_id_hex` is
     the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d36`. Not every documented route is served on
     every node: see the server descriptions below. Use these

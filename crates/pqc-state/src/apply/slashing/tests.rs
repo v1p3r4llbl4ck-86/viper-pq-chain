@@ -105,9 +105,9 @@ fn fresh_store() -> StateStore {
 /// 5% of self_bond, jail, and tombstone the validator.
 ///
 /// Test case from SPEC-SLASH-001 §10:
-///   self_bond = 1_000_000 VPR (in venom units) → slash = 50_000 VPR
+///   self_bond = 1_000_000 venom → slash = 50_000 venom
 ///
-/// The test uses 1_000_000 venom (not full VPR denomination) for simplicity.
+/// The test uses 1_000_000 venom for simplicity.
 #[test]
 fn slash_reduces_self_bond() {
     let mut store = fresh_store();

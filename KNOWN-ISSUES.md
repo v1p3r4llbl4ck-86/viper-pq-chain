@@ -5,17 +5,17 @@ author knows to be **incomplete**, **deferred**, or **accepted as risk**
 in this repository at the time of the public release. It is written for
 an external reviewer: if a limitation is not here, it is not known.
 
-Status of the network: **`viper-testnet-6` (release v0.4.0) is the current public network — a TEST
+Status of the network: **`viper-testnet-6` (release v0.4.1) is the current public network — a TEST
 network** (test coins without value, may be reset): a single validator run by the author, one public seed
 (QUIC + TCP/TLS), a full node serving the read API and transaction submission (`POST /v1/txs`), and a faucet, on one cluster
 (`genesis/README.md` has the digest). §2 lists what was closed before genesis and what
-stays open. `viper-testnet-1`, `-2`, `-3` and `-4` (from 2026-08-25) and the chains that preceded them (`viper-pq-1`, `viper-research-1` and a
+stays open. `viper-testnet-1`, `-2`, `-3`, `-4` and `-5` (from 2026-08-25) and the chains that preceded them (`viper-pq-1`, `viper-research-1` and a
 single-validator lab) are retired; §5 records what they taught.
 
 Conventions: `R-nn` accepted risk, `G-nn` gap to close before genesis,
 `D-nn` deferred by design, `V-nn` development-only limitation.
 `ADR-nnn` refers to `DECISIONS.md`.
-Rows were last checked against the tree on 2026-11-16 (v0.2.5, Rust 1.92.0).
+Rows were last checked against the tree on 2026-11-30 (v0.4.1, Rust 1.92.0).
 
 ---
 
@@ -32,7 +32,7 @@ and, where one exists, the trigger that turns it into work.
 | R-04 | Randomness | Proposer selection is hash-based sortition over a RANDAO accumulator (`crates/pqc-consensus/src/epoch.rs`). The block timestamp is the only fresh entropy mixed in, so a Byzantine proposer that skews its timestamp within the drift tolerance can bias future selection slightly. | Bias is bounded by the timestamp validation window and is negligible below epoch granularity. There is no post-quantum VRF standard yet; PQ-VRF migration is reserved as ADR-062 and re-opens when NIST/IETF publish one. |
 | R-05 | Supply chain | `libp2p` 0.56.0 and `rocksdb` 0.22.0 (per `Cargo.lock`) are not individually audit-pinned; the project relies on their public audit record. | `cargo deny check` (advisories, licences, bans, sources) is a quality gate and was green with zero advisories on 2026-08-24; `cargo audit` runs in CI. Any published CVE surfaces at the next run. |
 | R-06 | Ops | No authenticated time source (NTS or Roughtime) in the deployment playbooks; hosts rely on plain NTP via `chrony`. Consensus timestamp validation and equivocation evidence assume bounded clock drift. | The launch playbook refuses to proceed unless `chronyc tracking` reports stratum ≤ 4. A validator whose drift exceeds the freshness window stops signing rather than double-signing. NTS deployment is not scheduled. |
-| R-07 | Crypto agility | ML-DSA signing is deterministic (FIPS 204 §3.7, `ml_dsa_sign_with_seed`), which is the variant exposed to differential fault analysis if an attacker can inject faults into the signing device. | Physical fault injection is outside the threat model (`specs/threat-model.md`). Hedged signing is available in the upstream `ml-dsa` crate and is a one-line API swap for a future security release; HSM-backed signing (D-05) removes the seed from the host altogether. |
+| R-07 | Crypto agility | **Closed in v0.4.0** (see R-18). Until v0.3.0 ML-DSA signing was deterministic (FIPS 204 §3.7), the variant exposed to differential fault analysis if an attacker can inject faults into the signing device. | Signing is hedged since v0.4.0 (`ml_dsa_sign_with_seed_hedged`). Physical fault injection stays outside the threat model (`specs/threat-model.md`); HSM-backed signing (D-05) removes the seed from the host altogether. |
 | R-08 | Consensus | Byzantine fault-injection coverage is bounded: `bft_consensus.rs` (7 tests), `fault_injection.rs` (4), and `malicious_node.rs` (5, built only with `--features attack-modes`) exercise single-fault scenarios, not ≥ f+1 colluding validators. | Safety of the three-phase protocol is modelled in `specs/bft_consensus.qnt` (Quint; stating its liveness fairness assumption is open work). A larger fault-injection harness is also open work. |
 | R-09 | Consensus / state | The `state_root` layout is not self-describing: a binary whose state tree differs from the one that wrote the chain data skips every checkpoint and falls back to a full replay from genesis. | Policy P-COMPAT-001 (ADR-052): every change to `state_root`, `BlockHeader` or consensus material ships with an ADR, an activation height, a dual-path decoder and a replay-equivalence test. The always-on `cold_sync_replay` gate (`crates/pqc-consensus/tests/cold_sync_replay.rs`) pins byte-identical state roots at every height. |
 | R-10 | Storage | Empty-block chatter is high by construction: in the reference devnet config (three validators), each commit carries 3 × ~3.3 KB ML-DSA-65 signatures, about 20 KB per empty block; at its 500 ms block time that is roughly 4 GB/day before any transaction. This is the intrinsic footprint of a lattice-signed BFT chain. | Full and rpc nodes prune with `pqcd snapshot-prune` (ADR-057); history is rotated to cold storage with `pqcd cold-storage-export` under SLH-DSA-signed manifests and RFC 3161 anchors (ADR-058, ADR-060); `archive` nodes keep everything and feed the archival sidecar. `viper-testnet-6` runs one validator at 6 s blocks, so its idle footprint is far lower (about 3.3 KB of commit signature per block, roughly 50 MB/day); a longer block time reduces the idle cost linearly. |
@@ -88,7 +88,7 @@ Other open items that are not genesis blockers: the Quint model should state the
 | V-03 | `attack-modes` feature | Compiles the malicious-node behaviours used by `crates/pqcd/tests/malicious_node.rs`. Off by default; release builds must never enable it. |
 | V-04 | Two API routers | `pqcd api-serve` serves a read-only snapshot router (`crates/pqcd/src/api.rs`); the node runtime `pqcd devnet-serve` serves the live router (`crates/pqcd/src/devnet.rs`). The two route sets overlap but are not identical; `API.md` lists which endpoint lives where. Unifying them is a follow-up. |
 | V-05 | SDKs | `@v1p3r4llbl4ck/sdk` (npm) and `viper-pqchain` (PyPI) 0.3.0 are the versions on the registries (2026-04-25); they target the retired `viper-pq-1` API and do not work against `viper-testnet-6`. 0.4.0, in `sdk/`, follows the v0.4.0 API, is tested against `viper-testnet-6` and runs in CI; it is not yet on npm / PyPI. The SDKs do not sign: transactions are built and signed by `pqcd wallet`. |
-| V-06 | Ignored tests | 8 tests are `#[ignore]` on purpose: ACVP conformance and timing profiles (`pqc-crypto`, auditor evidence, run with `--ignored`), and two long three-node runs in `crates/pqcd/tests/product_workflows.rs` (gossipsub mesh formation, 20× determinism at 5–7 minutes) meant for explicit soaks. |
+| V-06 | Ignored tests | 7 tests are `#[ignore]` on purpose: ACVP conformance and timing profiles (`pqc-crypto`, auditor evidence, run with `--ignored`), and one long three-node run in `crates/pqcd/tests/product_workflows.rs` (20× determinism at 5–7 minutes) meant for explicit soaks. |
 | V-07 | Local devnet file names | `configs/producer.json`, `configs/follower-a.json`, `configs/follower-b.json` keep their historical file names; their `devnet.role` fields use the current vocabulary (`validator`, `full`). |
 
 ---
@@ -97,4 +97,4 @@ Other open items that are not genesis blockers: the Quint model should state the
 
 Phases 0–8.5 ran on two retired chains. `viper-pq-1` (2026-04-25 → 2026-05-12, archived at height 33,976) was the first chain operated under a no-reset policy; it produced ADR-054 (a full node that diverged from the validator during block reception, fixed with a BFT-correct reception pipeline and a regression test) and the `cold_sync_replay` gate after a release candidate whose state-tree change silently invalidated every checkpoint. `viper-research-1` (2026-05 → 2026-08, tokenless, three validators) carried the hybrid post-quantum TLS activation: rolling one host to a binary with a different state layout stalled the quorum, which is why the wire-format change was done as a coordinated restart from height 0 and why P-COMPAT-001 now requires a replay-equivalence test for every such change. The single-validator lab that followed surfaced G-02 (memory growth over millions of empty blocks) and G-04. Everything those chains produced that is still true lives in `DECISIONS.md`; the chains themselves are gone.
 
-Last reviewed: 2026-11-16.
+Last reviewed: 2026-11-30.

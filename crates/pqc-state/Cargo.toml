@@ -26,7 +26,7 @@ default = ["token_economics"]
 ## Without this feature, a passthrough verifier is used (devnet only).
 pq-verifier = ["pqc-crypto/pq-verifier"]
 
-## Token economics: VPR balances, transfers, storage-fund fee escrow, and the
+## Token economics: venom balances, transfers, storage-fund fee escrow, and the
 ## economic-penalty branch of slashing. Disabling this feature builds a
 ## tokenless variant suitable for permissioned PoA research substrate
 ## (chain-id viper-research-1 — see the private planning notes).
