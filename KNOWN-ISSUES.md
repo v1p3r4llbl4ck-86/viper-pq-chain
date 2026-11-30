@@ -5,7 +5,7 @@ author knows to be **incomplete**, **deferred**, or **accepted as risk**
 in this repository at the time of the public release. It is written for
 an external reviewer: if a limitation is not here, it is not known.
 
-Status of the network: **`viper-testnet-6` (release v0.4.2) is the current public network — a TEST
+Status of the network: **`viper-testnet-6` (release v0.4.3) is the current public network — a TEST
 network** (test coins without value, may be reset): a single validator run by the author, one public seed
 (QUIC + TCP/TLS), a full node serving the read API and transaction submission (`POST /v1/txs`), and a faucet, on one cluster
 (`genesis/README.md` has the digest). §2 lists what was closed before genesis and what
@@ -15,7 +15,7 @@ single-validator lab) are retired; §5 records what they taught.
 Conventions: `R-nn` accepted risk, `G-nn` gap to close before genesis,
 `D-nn` deferred by design, `V-nn` development-only limitation.
 `ADR-nnn` refers to `DECISIONS.md`.
-Rows were last checked against the tree on 2026-11-30 (v0.4.2, Rust 1.92.0).
+Rows were last checked against the tree on 2026-11-30 (v0.4.3, Rust 1.92.0).
 
 ---
 
@@ -26,7 +26,7 @@ and, where one exists, the trigger that turns it into work.
 
 | ID | Area | Risk | Compensating control / trigger |
 |---|---|---|---|
-| R-01 | Crypto | No formally verified implementation is wired in. The stack is RustCrypto `ml-dsa` 0.1.0-rc.8 and `slh-dsa` 0.1.0 (the latter as a vendored patch, see V-01): peer-reviewed, not formally verified. | NIST ACVP vectors for ML-DSA-{44,65,87} and SLH-DSA-SHAKE-{128s,192s,256s} run from `tests/acvp/` (`cargo test -p pqc-crypto -- --ignored`). The external cryptographic audit covers `pqc-crypto`. A swap to libcrux is a single-crate change behind `PqVerifier`. |
+| R-01 | Crypto | No formally verified implementation is wired in. The stack is RustCrypto `ml-dsa` 0.1.2 (stable since v0.4.3; a release candidate until v0.4.2) and `slh-dsa` 0.1.0 (the latter as a vendored patch, see V-01): peer-reviewed, not formally verified. | NIST ACVP vectors for ML-DSA-{44,65,87} and SLH-DSA-SHAKE-{128s,192s,256s} run from `tests/acvp/` (`cargo test -p pqc-crypto -- --ignored`). The external cryptographic audit covers `pqc-crypto`. A swap to libcrux is a single-crate change behind `PqVerifier`. |
 | R-02 | Crypto | The SLH-DSA signing context is the empty string everywhere (`try_sign_with_context(preimage, b"", None)` in `crates/pqc-crypto/src/sign.rs`). | FIPS 205 permits an empty context. Domain separation happens one level up: every consensus and archival preimage carries the ForkDigest signing-domain prefix (ADR-053), so an SLH-DSA key cannot be tricked into signing a preimage from another domain. Low priority; a non-empty context would be a wire-format change and belongs to a genesis. |
 | R-03 | Crypto | ML-DSA-44 (NIST Category 2) is an active entry of the algorithm registry. | Allowed for **transactions only**. ADR-046 restricts consensus keys to Category ≥ 3 and the binary enforces it (`AlgId::allowed_for_consensus`); consensus keys default to ML-DSA-65. Governance can discourage or ban ML-DSA-44 without a code change (lifecycle transitions are governance-mutable). |
 | R-04 | Randomness | Proposer selection is hash-based sortition over a RANDAO accumulator (`crates/pqc-consensus/src/epoch.rs`). The block timestamp is the only fresh entropy mixed in, so a Byzantine proposer that skews its timestamp within the drift tolerance can bias future selection slightly. | Bias is bounded by the timestamp validation window and is negligible below epoch granularity. There is no post-quantum VRF standard yet; PQ-VRF migration is reserved as ADR-062 and re-opens when NIST/IETF publish one. |

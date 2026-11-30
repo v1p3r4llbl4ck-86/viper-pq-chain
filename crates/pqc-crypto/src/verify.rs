@@ -225,7 +225,7 @@ mod tests {
     use getrandom::rand_core::UnwrapErr;
     use ml_dsa::{
         signature::{Keypair, SignatureEncoding, Signer},
-        KeyGen, MlDsa65,
+        Generate, MlDsa65,
     };
 
     use crate::{
@@ -236,7 +236,7 @@ mod tests {
 
     fn gen_kp() -> ml_dsa::SigningKey<MlDsa65> {
         let mut rng = UnwrapErr(getrandom::SysRng);
-        MlDsa65::key_gen(&mut rng)
+        ml_dsa::SigningKey::<MlDsa65>::generate_from_rng(&mut rng)
     }
 
     /// Sign a preimage with a freshly generated ML-DSA-65 keypair and verify
@@ -247,7 +247,7 @@ mod tests {
         let kp = gen_kp();
         let vk = kp.verifying_key();
         let preimage = b"PQC-TX-V1\x00test-preimage";
-        let sig: ml_dsa::Signature<MlDsa65> = kp.signing_key().sign(preimage);
+        let sig: ml_dsa::Signature<MlDsa65> = kp.expanded_key().sign(preimage);
 
         let pk = PublicKey {
             alg_id: AlgId::MlDsa65,
@@ -268,7 +268,7 @@ mod tests {
         let kp = gen_kp();
         let vk = kp.verifying_key();
         let preimage = b"PQC-TX-V1\x00test-preimage";
-        let sig: ml_dsa::Signature<MlDsa65> = kp.signing_key().sign(preimage);
+        let sig: ml_dsa::Signature<MlDsa65> = kp.expanded_key().sign(preimage);
 
         let pk = PublicKey {
             alg_id: AlgId::MlDsa65,
@@ -288,7 +288,7 @@ mod tests {
         let kp1 = gen_kp();
         let kp2 = gen_kp();
         let preimage = b"PQC-TX-V1\x00test-preimage";
-        let sig: ml_dsa::Signature<MlDsa65> = kp1.signing_key().sign(preimage);
+        let sig: ml_dsa::Signature<MlDsa65> = kp1.expanded_key().sign(preimage);
 
         // kp2's verifying key, kp1's signature
         let pk = PublicKey {

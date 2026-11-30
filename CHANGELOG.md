@@ -8,6 +8,13 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.4.3 — stable ML-DSA, a validator without a key refuses to start; compatible with 0.4.2 on `viper-testnet-6` (2026-11-30)
+
+A patch release: same wire format, same state, same genesis.
+
+- **`ml-dsa` 0.1.0-rc.8 → 0.1.2**, the first stable line of the RustCrypto implementation (`signature` 3.0.0). Same keys from the same seed, same signatures accepted: the ACVP vectors and the replay-equivalence test pass unchanged, a 0.4.3 node verified the whole history of `viper-testnet-6` from genesis, and a transfer signed by 0.4.3 was included by the network while it ran 0.4.2.
+- **A node with the validator role and no consensus seed refuses to start.** Until 0.4.2 it started, assembled blocks without a commit signature and wrote them to its store, which then refused to open at the next start.
+
 ### 0.4.2 — libp2p 0.57.1, consensus seed from a file; compatible with 0.4.1 on `viper-testnet-6` (2026-11-30)
 
 A patch release: same wire format, same state, same genesis. Checked before the release: a 0.4.2 node joined the live network through the public seed (still on libp2p 0.56), synced from genesis and relayed a transfer that the validator included.

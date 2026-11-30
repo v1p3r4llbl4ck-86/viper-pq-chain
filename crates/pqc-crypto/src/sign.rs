@@ -95,12 +95,13 @@ fn ml_dsa_dispatch<T>(
     seed: &[u8; 32],
     f: impl FnOnce(MlDsaKeypair) -> T,
 ) -> Result<T, CryptoError> {
-    use ml_dsa::{KeyGen, MlDsa44, MlDsa65, MlDsa87};
+    use ml_dsa::{MlDsa44, MlDsa65, MlDsa87, Seed, SigningKey};
 
+    let seed = Seed::from(*seed);
     let keypair = match alg_id {
-        AlgId::MlDsa44 => MlDsaKeypair::MlDsa44(MlDsa44::from_seed(seed.into())),
-        AlgId::MlDsa65 => MlDsaKeypair::MlDsa65(MlDsa65::from_seed(seed.into())),
-        AlgId::MlDsa87 => MlDsaKeypair::MlDsa87(MlDsa87::from_seed(seed.into())),
+        AlgId::MlDsa44 => MlDsaKeypair::MlDsa44(SigningKey::<MlDsa44>::from_seed(&seed)),
+        AlgId::MlDsa65 => MlDsaKeypair::MlDsa65(SigningKey::<MlDsa65>::from_seed(&seed)),
+        AlgId::MlDsa87 => MlDsaKeypair::MlDsa87(SigningKey::<MlDsa87>::from_seed(&seed)),
         other => return Err(CryptoError::NotASigningAlgorithm(other)),
     };
 
@@ -134,13 +135,13 @@ impl MlDsaKeypair {
     fn signing_key(&self) -> MlDsaExpandedSigningKey<'_> {
         match self {
             Self::MlDsa44(signing_key) => {
-                MlDsaExpandedSigningKey::MlDsa44(signing_key.signing_key())
+                MlDsaExpandedSigningKey::MlDsa44(signing_key.expanded_key())
             }
             Self::MlDsa65(signing_key) => {
-                MlDsaExpandedSigningKey::MlDsa65(signing_key.signing_key())
+                MlDsaExpandedSigningKey::MlDsa65(signing_key.expanded_key())
             }
             Self::MlDsa87(signing_key) => {
-                MlDsaExpandedSigningKey::MlDsa87(signing_key.signing_key())
+                MlDsaExpandedSigningKey::MlDsa87(signing_key.expanded_key())
             }
         }
     }

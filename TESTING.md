@@ -1,6 +1,6 @@
 # Testing Strategy
 
-## Current stage (checked 2026-11-30, v0.4.2)
+## Current stage (checked 2026-11-30, v0.4.3)
 
 Full suite on the public-release branch:
 
@@ -55,10 +55,10 @@ authoritative one; it also includes doc-tests and macro-generated cases.
 | Crate | Test functions | Notes |
 |---|---|---|
 | pqc-state | 236 | apply paths, governance, quorum policy, slashing, store, fee market, Merkle state root |
-| pqcd | 244 | 183 sync + 61 async; 18 integration files (see below) |
+| pqcd | 251 | 190 sync + 61 async; 18 integration files (see below) |
 | pqc-consensus | 129 | round state machine, commit unification pins (20× variants), epochs, cold-sync replay gate |
 | pqc-types | 60 | protocol types, hashing domains, codecs |
-| pqc-p2p | 56 | 47 sync + 9 async; envelopes, peer scoring, hybrid TLS group offered on both ends |
+| pqc-p2p | 55 | 46 sync + 9 async; envelopes, peer scoring, hybrid TLS group offered on both ends |
 | pqc-crypto | 54 | registry, envelope, sign/verify round trips, ACVP and timing (ignored) |
 | pqc-tx | 31 | canonical CBOR, validation pipeline, 6 proptest targets |
 | pqc-hsm | 21 | signer trait, canary self-test, local backend |

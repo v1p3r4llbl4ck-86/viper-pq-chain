@@ -70,7 +70,7 @@ This is the locked stack (ADR-053), carried unchanged through the private chains
 | Concern | Choice | Source |
 |---------|--------|--------|
 | Core node language | Rust 1.92.0 (edition 2021) | `rust-toolchain.toml`, `Cargo.toml [workspace.package]` |
-| PQ signatures | RustCrypto `ml-dsa` 0.1.0-rc.8 (FIPS 204) + `slh-dsa` 0.1 vendored (FIPS 205) | `Cargo.toml` |
+| PQ signatures | RustCrypto `ml-dsa` 0.1.2 (FIPS 204) + `slh-dsa` 0.1 vendored (FIPS 205) | `Cargo.toml` |
 | PQ KEM | RustCrypto `ml-kem` 0.3.0-rc.2 (FIPS 203) | `Cargo.toml` |
 | Hashing | `sha3` 0.10 — SHAKE-256 XOF (FIPS 202) | `Cargo.toml` |
 | Serialization | `ciborium` 0.2 — deterministic CBOR (RFC 8949) per SPEC-TX-001 §4 | `Cargo.toml` |

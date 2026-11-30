@@ -18,7 +18,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 authors = ["Alberto Galassi <agalassi@agwswebconsulting.it>"]
 license = "Apache-2.0"
@@ -36,7 +36,7 @@ base64 = "0.22"
 # Hashing — SHAKE-256 (XOF, FIPS 202) used for tx hashing, address derivation, roots
 sha3 = "0.10"
 # Post-quantum signatures — ML-DSA (FIPS 204) pure-Rust implementation
-ml-dsa = "0.1.0-rc.8"
+ml-dsa = "0.1.2"
 # Post-quantum KEM — ML-KEM-768 (FIPS 203) pure-Rust implementation
 ml-kem = { version = "0.3.0-rc.2", default-features = false }
 # Post-quantum signatures — SLH-DSA (FIPS 205) pure-Rust implementation
@@ -77,7 +77,7 @@ cryptoki = "0.12"
 # Uses stable signature ^2.2 (Signer, Verifier, KeypairRef, Error all present; rand_core
 # feature dropped as code uses rand_core directly, not via signature re-export).
 # This avoids workspace conflict: libp2p → ed25519-dalek → signature ^2 (stable only).
-# ml-dsa 0.1.0-rc.8 uses signature 3.0.0-rc.10 (separate major version; no conflict).
+# ml-dsa 0.1.2 uses signature 3.0.0 (separate major version; no conflict).
 slh-dsa = { path = "vendor/slh-dsa" }
 
 # The libp2p-tls / libp2p-quic patches that lived here are gone: libp2p 0.57

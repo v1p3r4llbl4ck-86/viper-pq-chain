@@ -1386,6 +1386,11 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         .read()
         .expect("keystore RwLock poisoned at startup")
         .is_empty();
+    ensure_signing_material(
+        config.devnet.role,
+        config.devnet.validators.len(),
+        has_local_signing_material,
+    )?;
     let runs_consensus_loop = config.devnet.role.runs_bft_consensus_loop()
         || (config.devnet.distributed_signing && has_local_signing_material);
 
@@ -1908,3 +1913,49 @@ pub use keystore_lifecycle::snapshot_block_signers_dyn;
 use keystore_lifecycle::*;
 
 // ── ADR-051 / TASK-167 Step 2 — per-role proposer dispatch tests ─────────────
+
+/// A node whose role builds blocks must hold the consensus seed of at least
+/// one validator. Without it the producer assembles blocks with no commit
+/// signature: nobody else accepts them, and the node's own store refuses to
+/// open at the next start (ADR-054, a tail block without commit signatures).
+/// Refusing to start is the only safe answer.
+pub(crate) fn ensure_signing_material(
+    role: crate::node::NodeRole,
+    configured_validators: usize,
+    has_local_signing_material: bool,
+) -> Result<()> {
+    if role.runs_bft_consensus_loop() && configured_validators > 0 && !has_local_signing_material {
+        bail!(
+            "this node has the {role:?} role but holds no consensus seed for any validator of \
+             its config: it would produce blocks without a commit signature. Give it the seed \
+             (VIPER_CONSENSUS_SEED_FILE, `devnet.validators[].commit_seed_hex` or \
+             `devnet.keystore_path`), or give it a role that does not sign (full, sentry, rpc)."
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod signing_material_tests {
+    use super::ensure_signing_material;
+    use crate::node::NodeRole;
+
+    #[test]
+    fn a_validator_without_a_seed_refuses_to_start() {
+        let err = ensure_signing_material(NodeRole::Validator, 1, false).unwrap_err();
+        assert!(err.to_string().contains("no consensus seed"), "{err}");
+    }
+
+    #[test]
+    fn a_validator_with_a_seed_starts() {
+        ensure_signing_material(NodeRole::Validator, 1, true).unwrap();
+        ensure_signing_material(NodeRole::Validator, 4, true).unwrap();
+    }
+
+    #[test]
+    fn roles_that_do_not_sign_need_no_seed() {
+        for role in [NodeRole::Full, NodeRole::Sentry, NodeRole::SingleNode] {
+            ensure_signing_material(role, 1, false).unwrap();
+        }
+    }
+}

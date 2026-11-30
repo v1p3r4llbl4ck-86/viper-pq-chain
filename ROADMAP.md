@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-6` (release v0.4.2, TEST network)
+## Now — `viper-testnet-6` (release v0.4.3, TEST network)
 
 `viper-testnet-6` replaces `viper-testnet-5` (2026-11-28 → 2026-11-30), which had replaced
 `viper-testnet-4` (live since 2026-11-16). v0.4.0 is not compatible with v0.3.0 on the wire or in

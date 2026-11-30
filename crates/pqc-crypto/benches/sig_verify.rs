@@ -12,7 +12,8 @@ use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criteri
 use getrandom::rand_core::UnwrapErr;
 use ml_dsa::{
     signature::{Keypair, SignatureEncoding, Signer},
-    EncodedVerifyingKey, KeyGen, MlDsa44, MlDsa65, MlDsa87, Signature as MlDsaSig, VerifyingKey,
+    EncodedVerifyingKey, Generate, MlDsa44, MlDsa65, MlDsa87, Signature as MlDsaSig, SigningKey,
+    VerifyingKey,
 };
 use pqc_crypto::{
     hash::shake256_32,
@@ -47,9 +48,9 @@ const PREIMAGE: &[u8] = &[
 
 fn bench_mldsa44_verify(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa44::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa44>::generate_from_rng(&mut rng);
     let vk = kp.verifying_key();
-    let sig: MlDsaSig<MlDsa44> = kp.signing_key().sign(PREIMAGE);
+    let sig: MlDsaSig<MlDsa44> = kp.expanded_key().sign(PREIMAGE);
 
     let pk = PublicKey {
         alg_id: AlgId::MlDsa44,
@@ -71,11 +72,11 @@ fn bench_mldsa44_verify(c: &mut Criterion) {
 
 fn bench_mldsa44_sign(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa44::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa44>::generate_from_rng(&mut rng);
 
     c.bench_function("ml_dsa_44/sign", |b| {
         b.iter(|| {
-            let sig: MlDsaSig<MlDsa44> = kp.signing_key().sign(black_box(PREIMAGE));
+            let sig: MlDsaSig<MlDsa44> = kp.expanded_key().sign(black_box(PREIMAGE));
             black_box(sig.to_bytes().as_slice().to_vec())
         })
     });
@@ -85,9 +86,9 @@ fn bench_mldsa44_sign(c: &mut Criterion) {
 
 fn bench_mldsa65_verify(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa65::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa65>::generate_from_rng(&mut rng);
     let vk = kp.verifying_key();
-    let sig: MlDsaSig<MlDsa65> = kp.signing_key().sign(PREIMAGE);
+    let sig: MlDsaSig<MlDsa65> = kp.expanded_key().sign(PREIMAGE);
 
     let pk = PublicKey {
         alg_id: AlgId::MlDsa65,
@@ -109,11 +110,11 @@ fn bench_mldsa65_verify(c: &mut Criterion) {
 
 fn bench_mldsa65_sign(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa65::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa65>::generate_from_rng(&mut rng);
 
     c.bench_function("ml_dsa_65/sign", |b| {
         b.iter(|| {
-            let sig: MlDsaSig<MlDsa65> = kp.signing_key().sign(black_box(PREIMAGE));
+            let sig: MlDsaSig<MlDsa65> = kp.expanded_key().sign(black_box(PREIMAGE));
             black_box(sig.to_bytes().as_slice().to_vec())
         })
     });
@@ -123,9 +124,9 @@ fn bench_mldsa65_sign(c: &mut Criterion) {
 
 fn bench_mldsa87_verify(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa87::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa87>::generate_from_rng(&mut rng);
     let vk = kp.verifying_key();
-    let sig: MlDsaSig<MlDsa87> = kp.signing_key().sign(PREIMAGE);
+    let sig: MlDsaSig<MlDsa87> = kp.expanded_key().sign(PREIMAGE);
 
     let pk = PublicKey {
         alg_id: AlgId::MlDsa87,
@@ -147,11 +148,11 @@ fn bench_mldsa87_verify(c: &mut Criterion) {
 
 fn bench_mldsa87_sign(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa87::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa87>::generate_from_rng(&mut rng);
 
     c.bench_function("ml_dsa_87/sign", |b| {
         b.iter(|| {
-            let sig: MlDsaSig<MlDsa87> = kp.signing_key().sign(black_box(PREIMAGE));
+            let sig: MlDsaSig<MlDsa87> = kp.expanded_key().sign(black_box(PREIMAGE));
             black_box(sig.to_bytes().as_slice().to_vec())
         })
     });
@@ -161,7 +162,7 @@ fn bench_mldsa87_sign(c: &mut Criterion) {
 
 fn bench_mldsa65_key_decode(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa65::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa65>::generate_from_rng(&mut rng);
     let vk = kp.verifying_key();
     let encoded = vk.encode();
 
@@ -196,7 +197,7 @@ fn bench_shake256_32(c: &mut Criterion) {
 
 fn bench_commit_material_sign(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa65::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa65>::generate_from_rng(&mut rng);
 
     // commit_preimage = b"PQC-COMMIT-V1" || uint64_be(height) || block_hash (32 bytes)
     let mut preimage = b"PQC-COMMIT-V1".to_vec();
@@ -205,7 +206,7 @@ fn bench_commit_material_sign(c: &mut Criterion) {
 
     c.bench_function("commit_material/ml_dsa_65_sign", |b| {
         b.iter(|| {
-            let sig: MlDsaSig<MlDsa65> = kp.signing_key().sign(black_box(&preimage));
+            let sig: MlDsaSig<MlDsa65> = kp.expanded_key().sign(black_box(&preimage));
             black_box(sig.to_bytes().as_slice().to_vec())
         })
     });
@@ -213,13 +214,13 @@ fn bench_commit_material_sign(c: &mut Criterion) {
 
 fn bench_commit_material_verify(c: &mut Criterion) {
     let mut rng = UnwrapErr(getrandom::SysRng);
-    let kp = MlDsa65::key_gen(&mut rng);
+    let kp = SigningKey::<MlDsa65>::generate_from_rng(&mut rng);
     let vk = kp.verifying_key();
 
     let mut preimage = b"PQC-COMMIT-V1".to_vec();
     preimage.extend_from_slice(&42u64.to_be_bytes());
     preimage.extend_from_slice(&[0xAB; 32]);
-    let sig: MlDsaSig<MlDsa65> = kp.signing_key().sign(&preimage);
+    let sig: MlDsaSig<MlDsa65> = kp.expanded_key().sign(&preimage);
 
     let pk = PublicKey {
         alg_id: AlgId::MlDsa65,
