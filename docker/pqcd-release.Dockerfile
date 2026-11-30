@@ -2,7 +2,7 @@
 # Container image of a release: runtime stage only, around the pqcd binary
 # that the release workflow built and signed (the build context is a directory
 # holding just that binary). docker/pqcd.Dockerfile is the from-source build.
-FROM debian:12-slim AS runtime
+FROM debian:13-slim AS runtime
 ARG TARGETPLATFORM
 
 # Runtime deps:
@@ -10,13 +10,11 @@ ARG TARGETPLATFORM
 #   - libstdc++6:      RocksDB statically links the C++ stdlib at compile but
 #                      uses libstdc++.so at runtime via the bundled C++ glue.
 #   - libgcc-s1:       same as above for the unwinder.
-#   - curl:            healthcheck.
 #   - tini:            PID 1 reaper / signal forwarder for clean SIGTERM.
 RUN apt-get update -qq && apt-get install -y --no-install-recommends \
         ca-certificates \
         libstdc++6 \
         libgcc-s1 \
-        curl \
         tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 pqchain \
@@ -40,11 +38,10 @@ EXPOSE 26656 26657 26658
 
 # Healthcheck: pqcd exposes /v1/status on the API port; if we cannot reach
 # it the node is failed (block production stalled, API down, or pqcd crashed).
+# No curl in the image (it drags GnuTLS in): the probe speaks HTTP/1.0 over
+# bash's /dev/tcp and wants a 200 from /v1/status.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-    CMD curl --fail --silent --show-error \
-        --max-time 4 \
-        "http://127.0.0.1:${VIPER_API_PORT:-26657}/v1/status" \
-        > /dev/null || exit 1
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${VIPER_API_PORT:-26657} && printf 'GET /v1/status HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200'"]
 
 # Default cmd: print --help. Operators set the real argv via the systemd /
 # helm chart command override, e.g. `pqcd devnet-serve /etc/pqchain/node.json`.

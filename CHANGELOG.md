@@ -15,6 +15,7 @@ A patch release: same wire format, same state, same genesis. Checked before the 
 - **libp2p 0.56.0 → 0.57.1.** Closes `KNOWN-ISSUES.md` R-15, R-16 and R-17: `hickory-*` 0.26.4, `libp2p-gossipsub` 0.50.1, `yamux` 0.14.1 only, `curve25519-dalek` 5.1.0 on the libp2p path. Nineteen accepted advisories leave `deny.toml`.
 - **The two vendored libp2p patches are gone** (V-02). libp2p-tls 0.7 / libp2p-quic 0.14 offer X25519MLKEM768 first by themselves. `hybrid_kem_enabled` in a node config is still accepted and no longer changes anything: the hybrid group is always offered, classical X25519 stays as the fallback.
 - **`VIPER_CONSENSUS_SEED_FILE`.** A validator can take its consensus seed from a file of its own (32 bytes, hex) instead of `devnet.validators[].commit_seed_hex` in `node.json`. The Helm chart already set the variable and mounted the Secret; the node did not read it. The seed must derive the public key of a validator of the config, otherwise the node refuses to start.
+- **Images on `debian:13-slim`, without `curl`** (closes R-11 and R-12): no GnuTLS in the image, zlib 1.3.1. The container health probe is unchanged in what it checks (`/v1/status` answers 200) and no longer needs `curl`. If you ran `curl` inside the container, run it from the host.
 - `pqcd`: the "unknown command" message lists `fork-digest`.
 - Docs: public documents aligned with 0.4.1 (release numbers, test counts, R-07 closed, review dates). R-06: the test network host synchronises over NTS.
 

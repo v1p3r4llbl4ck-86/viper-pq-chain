@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=cargo-registry \
     && cp /workspace/target/release/viper-archival-sidecar /workspace/viper-archival-sidecar \
     && strip /workspace/viper-archival-sidecar
 
-FROM debian:12-slim AS runtime
+FROM debian:13-slim AS runtime
 ARG TARGETPLATFORM
 
 RUN apt-get update -qq && apt-get install -y --no-install-recommends \
