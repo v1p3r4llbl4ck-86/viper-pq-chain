@@ -3396,12 +3396,42 @@ async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
     let dial: pqc_p2p::Multiaddr = format!("/ip4/127.0.0.1/tcp/{node_port}").parse()?;
     publisher.handle.dial(dial.clone()).await?;
     watcher.handle.dial(dial).await?;
-    // Links up and meshes formed (GossipSub heartbeat = 1 s).
-    time::sleep(scaled(Duration::from_secs(4))).await;
-
     let relay_wait = scaled(Duration::from_secs(20));
     let silence = scaled(Duration::from_secs(5));
     let publisher_id = publisher.peer_id;
+    let voter = &validators[1];
+
+    // The path publisher → node → watcher exists only once both links are
+    // up and the meshes have formed, and on a loaded machine that takes an
+    // unknown time. Probe it with valid validator votes (each on its own
+    // block hash, so each is a new frame) until one comes through: from
+    // then on a frame that does not arrive was not relayed.
+    let probe_height = node.snapshot().await.height + 200_000;
+    let path_deadline = Instant::now() + scaled(Duration::from_secs(90));
+    let mut probe: u8 = 0;
+    loop {
+        assert!(
+            Instant::now() < path_deadline,
+            "no valid vote crossed publisher → node → watcher: the mesh never formed"
+        );
+        probe += 1;
+        let vote = pqcd::p2p::build_signed_precommit(
+            &test_fork_digest(),
+            voter.sig_alg_id,
+            &voter.commit_seed,
+            voter.address,
+            probe_height,
+            [probe; 32],
+        )
+        .expect("sign precommit");
+        let frame = pqcd::p2p::consensus_vote_envelope("", &vote);
+        let bytes = frame.payload.clone();
+        // A publish before the node has subscribed goes nowhere: try again.
+        let _ = publisher.handle.publish(frame).await;
+        if gossip_frame_reaches(&mut watcher, &bytes, publisher_id, Duration::from_secs(2)).await {
+            break;
+        }
+    }
 
     // ── Transaction ──────────────────────────────────────────────────────
     let (good_tx, _) = attestation_create_tx(sender_address(), 0, [0x51; 32]);
@@ -3444,7 +3474,6 @@ async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
     // ── Consensus vote ───────────────────────────────────────────────────
     // Far above the tip, so the vote is not stale while the chain advances.
     let vote_height = node.snapshot().await.height + 100_000;
-    let voter = &validators[1];
     let good_vote = pqcd::p2p::build_signed_precommit(
         &test_fork_digest(),
         voter.sig_alg_id,
