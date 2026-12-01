@@ -1,12 +1,12 @@
-# Wallet quickstart — `viper-testnet-6`
+# Wallet quickstart — `viper-testnet-7`
 
 Create a wallet, get test coins from the faucet, send a transaction and watch it land in a
 block. Ten minutes, one binary, no account anywhere.
 
-> **`viper-testnet-6` is a test network.** Its coins are test coins: they have no value, cannot be
-> bought or sold, are given out for free by the faucet and are wiped at every reset. Nothing here
-> is an offer of a crypto-asset or an investment. No guarantees: the network can be reset at any
-> time.
+> **`viper-testnet-7` is a test network.** Its coins are test coins: they have no value, cannot be
+> bought or sold and are given out for free by the faucet. Nothing here is an offer of a
+> crypto-asset or an investment. A release does not reset the network: rules change at a block
+> height ([UPGRADES.md](../UPGRADES.md)). No guarantees beyond that: one operator, one validator.
 
 You need the `pqcd` binary of release v0.4.0 or later
 ([releases](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/releases), Linux x86_64; verify it
@@ -20,7 +20,7 @@ NODE=https://pqchain.agwswebconsulting.it
 ## 1. Create a wallet
 
 ```bash
-pqcd wallet create --network viper-testnet-6 --output alice.json
+pqcd wallet create --network viper-testnet-7 --output alice.json
 ```
 
 It asks for a passphrase (or reads `VIPER_PASSPHRASE`), prints the recovery words once and
@@ -62,7 +62,7 @@ pqcd wallet balance alice.json --node $NODE
 ## 3. Send a transaction
 
 ```bash
-pqcd wallet create --network viper-testnet-6 --output bob.json
+pqcd wallet create --network viper-testnet-7 --output bob.json
 pqcd wallet send alice.json --to "$(pqcd wallet address bob.json | awk '/hex/{print $NF}')" \
   --amount 1000000 --node $NODE
 ```
@@ -157,8 +157,34 @@ and its verification is the expensive kind. Test coins are free; the price is th
 profile is used for records that deserve it.
 
 What the chain attests is that this fingerprint was anchored at this height by this account,
-with these two keys. It does not attest that the document is true, and on a test network that
-can be reset it does not attest for long.
+with these two keys. It does not attest that the document is true, and this is a test network run
+by one operator with one validator: not evidence to rely on yet.
+
+### Many documents under one attestation
+
+Anchoring a thousand documents one by one stores those two signatures a thousand times. A batch
+anchors them together: one attestation on chain, one small proof file per document off chain.
+
+```bash
+pqcd batch build --out ./batch-01 contracts/*.pdf
+pqcd wallet attest-lt wallet.json --node https://pqchain.agwswebconsulting.it --batch ./batch-01/batch.json
+```
+
+`batch build` touches no network: it fingerprints the files and writes `batch.json` and
+`proofs/<n>-<name>.proof.json`. `attest-lt --batch` recomputes the root from `batch.json`, anchors
+it, and writes the attestation id into every proof. Give each document's owner the document and
+its proof; they check it with:
+
+```bash
+pqcd batch verify --proof 000-a.pdf.proof.json --file a.pdf \
+  --node https://pqchain.agwswebconsulting.it --issuer <your address>
+```
+
+Without `--node` the check only says the document belongs to a batch with that root, not that
+anyone anchored it. Three things a batch does not give: documents cannot be revoked one by one
+(revoking the attestation revokes them all), a lost proof cannot be rebuilt from the chain (keep
+`batch.json`), and all documents share one anchoring time. Format and test vector:
+[specs/document-batch.md](../specs/document-batch.md).
 
 ## Limits worth knowing
 

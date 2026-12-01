@@ -11,6 +11,7 @@ use anyhow::{bail, Context, Result};
 ///
 /// Usage:
 ///     pqcd ceremony [--chain-id S] [--validators N] [--block-time-ms M]
+///                   [--idle-block-interval-ms M]
 ///                   [--genesis-balance B] [--image-repository R]
 ///                   [--image-tag T] [--namespace NS] [--release-name R]
 ///                   [--deploy-token user:pass@registry] [--output FILE]
@@ -20,6 +21,7 @@ use anyhow::{bail, Context, Result};
 ///     --chain-id           viper-pq-kind-test
 ///     --validators         3
 ///     --block-time-ms      500
+///     --idle-block-interval-ms  unset (a block at every --block-time-ms)
 ///     --genesis-balance    1000000000
 ///     --image-repository   ghcr.io/v1p3r4llbl4ck-86
 ///     --image-tag          main
@@ -39,6 +41,7 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
     let mut chain_id = "viper-pq-kind-test".to_string();
     let mut validators: u32 = 3;
     let mut block_time_ms: u64 = 500;
+    let mut idle_block_interval_ms: Option<u64> = None;
     let mut genesis_balance: u128 = 1_000_000_000;
     let mut image_repository = "ghcr.io/v1p3r4llbl4ck-86".to_string();
     let mut image_tag = "main".to_string();
@@ -75,6 +78,15 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
                 block_time_ms = v
                     .parse::<u64>()
                     .with_context(|| format!("--block-time-ms expected u64, got '{v}'"))?;
+                i += 2;
+            }
+            "--idle-block-interval-ms" => {
+                let v = args
+                    .get(i + 1)
+                    .context("--idle-block-interval-ms requires a value")?;
+                idle_block_interval_ms = Some(v.parse::<u64>().with_context(|| {
+                    format!("--idle-block-interval-ms expected u64, got '{v}'")
+                })?);
                 i += 2;
             }
             "--genesis-balance" => {
@@ -193,10 +205,20 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
         }
     }
 
+    if let Some(idle_ms) = idle_block_interval_ms {
+        if idle_ms < block_time_ms {
+            bail!(
+                "--idle-block-interval-ms ({idle_ms}) must not be below --block-time-ms \
+                 ({block_time_ms}): a node refuses to start with that configuration"
+            );
+        }
+    }
+
     let cfg = CeremonyConfig {
         chain_id,
         validators,
         block_time_ms,
+        idle_block_interval_ms,
         genesis_balance,
         image_repository,
         image_tag,

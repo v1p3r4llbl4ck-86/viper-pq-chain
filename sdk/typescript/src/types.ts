@@ -8,7 +8,7 @@
  */
 
 /** Chain id of the public test network. */
-export const DEFAULT_CHAIN_ID = "viper-testnet-6";
+export const DEFAULT_CHAIN_ID = "viper-testnet-7";
 
 /** Hex encoding of the UTF-8 bytes of {@link DEFAULT_CHAIN_ID}. */
 export const DEFAULT_CHAIN_ID_HEX = "76697065722d746573746e65742d36";

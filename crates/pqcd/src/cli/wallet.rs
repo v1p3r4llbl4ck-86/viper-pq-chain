@@ -24,7 +24,9 @@ use pqc_crypto::alg::AlgId;
 
 use crate::resolve_chain_id_flag;
 
+mod batch;
 mod long_term;
+pub use batch::cmd_batch;
 pub use long_term::{cmd_wallet_attest_lt, cmd_wallet_lt_key_add};
 
 /// The signing-domain prefix of the chain behind `node` (ADR-053 §T1.2), read
@@ -85,7 +87,7 @@ pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-7)")?,
                 )?);
                 i += 2;
             }
@@ -169,7 +171,7 @@ pub fn cmd_wallet_import_mnemonic(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-7)")?,
                 )?);
                 i += 2;
             }
@@ -251,7 +253,7 @@ pub fn cmd_wallet_import_seed(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-7)")?,
                 )?);
                 i += 2;
             }
@@ -1258,7 +1260,7 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-7)")?,
                 )?);
                 i += 2;
             }
@@ -1666,7 +1668,7 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-7)")?,
                 )?);
                 i += 2;
             }
@@ -2201,7 +2203,7 @@ pub async fn cmd_wallet_rotate_peer_id(args: &[String]) -> Result<()> {
             "--network" => {
                 chain_id_hex = Some(crate::network_flag_to_chain_id_hex(
                     args.get(i + 1)
-                        .context("--network requires a chain id (e.g. viper-testnet-6)")?,
+                        .context("--network requires a chain id (e.g. viper-testnet-7)")?,
                 )?);
                 i += 2;
             }

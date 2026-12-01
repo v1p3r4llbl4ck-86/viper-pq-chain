@@ -516,6 +516,17 @@ impl DevnetNodeHandle {
             .map(|block| block.header.proposer.clone())
     }
 
+    /// `header_version` of the committed block at `height`: the rules
+    /// version it was built under (`pqc_types::upgrade`).
+    pub async fn block_header_version_at(&self, height: u64) -> Option<u16> {
+        let guard = self.state.lock().await;
+        guard
+            .disk
+            .chain()
+            .get_block_by_height(height)
+            .map(|block| block.header.header_version)
+    }
+
     /// Return true if an attestation with the given id exists in the live state.
     pub async fn attestation_exists(&self, id: &pqc_types::attestation::AttestationId) -> bool {
         let guard = self.state.lock().await;
@@ -735,6 +746,18 @@ impl LiveNodeState {
     /// loop) without `import_remote_block` itself becoming async.
     fn import_remote_block(&mut self, stored: StoredBlock) -> Result<ImportOutcome> {
         use pqc_consensus::{classify_incoming_block, BlockReceptionClass};
+
+        // The block must state the rules in force at its height. A block
+        // built under rules this build does not know means the network has
+        // upgraded and this node has not: it stops importing here, and the
+        // error says so.
+        self.config
+            .upgrade_schedule()?
+            .check_header(
+                stored.block.header.height,
+                stored.block.header.header_version,
+            )
+            .map_err(|e| anyhow::anyhow!("upgrade schedule: {e}"))?;
 
         let local_height = self.disk.height();
         let local_tip_meta = self
@@ -1386,6 +1409,25 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         .read()
         .expect("keystore RwLock poisoned at startup")
         .is_empty();
+    // Every role checks the upgrade schedule before doing anything: a list
+    // that is not a schedule, or that names rules this build cannot apply,
+    // must stop the node here and not at the boundary block.
+    let upgrade_schedule = config.upgrade_schedule()?;
+    if let Some(idle) = config.idle_block_interval()? {
+        tracing::info!(
+            idle_block_interval_ms = idle.as_millis() as u64,
+            block_time_ms = config.devnet.block_time_ms,
+            "idle heartbeat: an empty mempool builds a block only when the tip is this old"
+        );
+    }
+    #[cfg(feature = "test-rules-v2")]
+    tracing::warn!(
+        "built with test-rules-v2: this binary applies a test-only rules version and is not a release build"
+    );
+    match upgrade_schedule.upgrades() {
+        [] => tracing::info!("upgrade schedule: rules version 1 at every height"),
+        upgrades => tracing::info!(?upgrades, "upgrade schedule"),
+    }
     ensure_signing_material(
         config.devnet.role,
         config.devnet.validators.len(),
@@ -1473,7 +1515,10 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
                         unbonding_period: config.devnet.unbonding_period,
                         ..EpochConfig::devnet()
                     },
+                    upgrades: config.upgrade_schedule()?,
                     tx_verifier: Some(pqc_consensus::TxVerifier(std::sync::Arc::new(PqVerifier))),
+                    // A block has to fit in one gossip frame.
+                    max_block_bytes: pqc_p2p::MAX_BLOCK_TX_BYTES,
                     ..AssemblyConfig::default()
                 },
                 initial_prev_hash: disk
@@ -1653,8 +1698,8 @@ pub fn print_demo_chain_banner() {
 ║                                                                        ║
 ║   • One operator, one validator: no Byzantine fault tolerance yet      ║
 ║   • No external security audit (consensus / crypto / p2p)              ║
-║   • Test coins only: no value, not for sale, wiped at every reset      ║
-║   • The chain may be reset; do not rely on receipts or attestations    ║
+║   • Test coins only: no value, not for sale, free from the faucet      ║
+║   • Not evidence yet: do not rely on its receipts or attestations      ║
 ║                                                                        ║
 ║  See KNOWN-ISSUES.md and SECURITY.md in the repository                 ║
 ╚════════════════════════════════════════════════════════════════════════╝

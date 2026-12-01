@@ -256,6 +256,27 @@ The consensus engine publishes outgoing votes by calling `swarm_handle.publish_v
 
 Block production: after the producer finalises a block, it calls `swarm_handle.publish_block(&block).await`. Receiving nodes (full nodes and non-proposing validators) validate the block delivered via `SwarmEvent::BlockReceived` and insert it into the store.
 
+### 5.0 Frame size and byte encoding
+
+`GossipMessage.payload`, the byte fields of a stored block (transaction bodies, proposer, commit signer and signature) and the payloads of the block-fetch and snapshot responses are CBOR byte strings (major type 2). A decoder MUST refuse the integer-array form: a record has one encoding. The largest gossip frame is `MAX_GOSSIP_FRAME_BYTES` = 1 MiB. A proposer puts at most `MAX_BLOCK_TX_BYTES` = 256 KiB of transactions in a block so that the block fits in one frame with about two hundred ML-DSA-65 commit signatures; this is the proposer's limit, not a validity rule. A block-fetch response carries at most `MAX_BLOCK_FETCH_RESPONSE_BYTES` = 8 MiB (always at least one block); the requester asks again for the rest.
+
+### 5.1 Relay verdicts
+
+GossipSub runs with `validate_messages`: an inbound frame is held back until the application reports a verdict through `SwarmHandle::report_gossip_validation`. **Accept** relays it to the mesh. **Reject** drops it and counts against the score of the peer that forwarded it (P4). **Ignore** drops it without a penalty. A frame nobody reports on expires unforwarded.
+
+The verdict is given in two stages. The first is structural and immediate: a frame on the wrong topic (§4.2) or with a payload that does not decode is rejected. A block, a consensus vote or a transaction that passes it goes to the consumer that holds chain state, and the verdict is given there, after the post-quantum signature inside the frame has been checked. A node MUST NOT relay a block, vote or transaction whose signature it has found invalid.
+
+| Frame | Accept | Reject | Ignore |
+|---|---|---|---|
+| Transaction | admitted to the mempool | does not decode; other chain id; signature or co-signature does not verify; long-lived attestation with a malformed payload or a disallowed algorithm | everything admission refuses for reasons tied to this node's state or build: duplicate, nonce, fee, balance, unknown sender, unknown version / message type / algorithm, budget exhausted; forwarding peer outside `validator_peer_ids` (§4.4) |
+| Consensus vote (Precommit) | signature verifies against the consensus key of an active validator | signature does not verify | height at or below the tip; voter not in the active set this node knows; Propose / Prevote (no node publishes or consumes them) |
+| Block at tip + 1 | every commit signature verifies and quorum is reached; under distributed signing also a proposal — every signature valid, below quorum | no commit signature; a signer listed twice; a signer outside the active set; a signature that does not verify | below quorum without distributed signing; rules version not expected at that height (§ `UPGRADES.md`) |
+| Block further ahead | commit signatures verify against the set this node knows | — | they do not: the set may have changed in between |
+| Block at or below the tip | — | — | always |
+| Light-client attestation | decodes (observation mode; no signature verdict yet) | does not decode | — |
+
+The block verdict is reported before import, so relaying does not wait on execution. Reject is reserved for what no honest node would have produced or relayed; anything that depends on how far this node has synced is Ignore, so a node that lags does not penalise honest peers.
+
 ---
 
 ## 6. HTTP → libp2p Migration
@@ -329,7 +350,7 @@ Exposed at `/internal/metrics` (Prometheus text format) by `pqcd`, produced from
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `pqchain_p2p_peers_connected` | gauge | `network={validator,vfn,public}` | Current peer count per network |
-| `pqchain_p2p_tx_rejected_unbound_peer_total` | counter | — | Transaction envelopes dropped because the publisher PeerId was absent or not in `validator_peer_ids` (§4.4 binding). Stays at 0 when the allow-list is empty. |
+| `pqchain_p2p_tx_rejected_unbound_peer_total` | counter | — | Transaction envelopes dropped because the peer that forwarded them is not in `validator_peer_ids` (§4.4 binding; gossip frames carry no author, R-14). Stays at 0 when the allow-list is empty. |
 | `pqchain_p2p_gossip_published_total` | counter | `msg_type={block,vote,tx,validator_update}` | Envelopes sent |
 | `pqchain_p2p_gossip_received_total` | counter | `msg_type,valid={true,false}` | Envelopes received, split by validation |
 | `pqchain_p2p_envelope_mismatch_total` | counter | `topic` | Envelope `msg_type` ≠ topic |

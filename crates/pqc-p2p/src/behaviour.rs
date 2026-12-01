@@ -10,11 +10,7 @@ use libp2p::{
     swarm::NetworkBehaviour,
     PeerId, StreamProtocol,
 };
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-    time::Duration,
-};
+use std::time::Duration;
 
 use crate::{
     block_fetch::{BlockFetchRequest, BlockFetchResponse},
@@ -111,6 +107,9 @@ impl From<request_response::Event<BlockFetchByHashRequest, BlockFetchByHashRespo
     }
 }
 
+/// Domain tag of the GossipSub message id (see `message_id_fn`).
+pub const GOSSIP_MESSAGE_ID_TAG: &[u8] = b"VIPER-GOSSIP-MSGID-V1";
+
 /// Build the composed behaviour from an identity keypair and P2P config.
 pub fn build_viper_behaviour(
     key: &libp2p::identity::Keypair,
@@ -120,24 +119,41 @@ pub fn build_viper_behaviour(
 
     // Content-addressed message IDs — enables GossipSub IDONTWANT deduplication.
     // Critical for PQ payloads: SLH-DSA-192s sigs are ~16 KB each.
+    //
+    // The id is a SHAKE-256 digest, not a `DefaultHasher` (SipHash with a
+    // fixed key): with a 64-bit keyless hash a peer could craft a frame
+    // that collides with a block or vote it wants to suppress, and every
+    // node that saw the decoy first would drop the real one as a duplicate.
+    // The topic is length-prefixed so (topic, data) cannot be re-split.
     let message_id_fn = |msg: &gossipsub::Message| {
-        let mut s = DefaultHasher::new();
-        msg.data.hash(&mut s);
-        msg.topic.hash(&mut s);
-        gossipsub::MessageId::from(s.finish().to_be_bytes().to_vec())
+        let topic = msg.topic.as_str().as_bytes();
+        let id: [u8; 20] = pqc_crypto::shake256_n(&[
+            GOSSIP_MESSAGE_ID_TAG,
+            &(topic.len() as u64).to_le_bytes(),
+            topic,
+            &msg.data,
+        ]);
+        gossipsub::MessageId::from(id.to_vec())
     };
 
     let gossipsub_config = gossipsub::ConfigBuilder::default()
         .heartbeat_interval(Duration::from_secs(1))
-        // Permissive: validate envelope signatures when present. Combined
-        // with `MessageAuthenticity::Signed` below, every message we
-        // publish carries the libp2p ed25519 signature of our local node
-        // identity. Application-layer PQ signatures in the payload remain
-        // authoritative for admission; the gossipsub signature is strictly
-        // for binding each message to a libp2p PeerId so downstream
-        // consumers (SPEC-P2P-002 §4.4 ValidatorPeerId check) can identify
-        // the original publisher without an extra round-trip.
-        .validation_mode(ValidationMode::Permissive)
+        // Anonymous (the "StrictNoSign" policy of the GossipSub spec): a
+        // frame carries no `from`, no `seqno` and no signature, and a frame
+        // that carries any of them is rejected. The libp2p envelope
+        // signature was Ed25519, the last classical signature on the gossip
+        // path (R-14). Nothing relied on it for safety: every block, vote,
+        // transaction and attestation inside a frame carries its own
+        // ML-DSA / SLH-DSA signature and is verified on admission. Dropping
+        // it removes the classical primitive instead of wrapping it, and
+        // costs zero bytes per message.
+        .validation_mode(ValidationMode::Anonymous)
+        // Nothing is forwarded until the application has looked at it and
+        // reported a verdict (`SwarmHandle::report_gossip_validation`). A
+        // frame that does not decode, sits on the wrong topic or carries a
+        // signature that does not verify stops at the first honest node
+        // and costs the peer that forwarded it score.
+        .validate_messages()
         .mesh_n(config.gossip_mesh_n)
         .mesh_n_low(config.gossip_mesh_n_low)
         .mesh_n_high(config.gossip_mesh_n_high)
@@ -151,20 +167,21 @@ pub fn build_viper_behaviour(
                 .min(config.gossip_mesh_n / 2)
                 .min(2),
         )
-        // 64 KB covers a full epoch validator set of SLH-DSA-192s commit sigs.
-        .max_transmit_size(64 * 1024)
+        // The largest frame is a block: its transactions (capped by the
+        // proposer at `MAX_BLOCK_TX_BYTES`) plus one commit signature per
+        // validator. The libp2p default of 64 KiB did not hold a block
+        // with a single long-lived attestation in it.
+        .max_transmit_size(crate::MAX_GOSSIP_FRAME_BYTES)
         .message_id_fn(message_id_fn)
         .build()
         .map_err(|e| P2pError::Config(format!("gossipsub config: {e}")))?;
 
-    // Signed authenticity: published messages carry an ed25519 signature
-    // over (sender PeerId, topic, data, seqno), letting peers recover the
-    // publisher PeerId from `Message.source`. The cost is one ed25519
-    // verify per deduplicated gossip message — negligible next to the PQ
-    // admission sigs we already run at the application layer.
-    let mut gossipsub =
-        gossipsub::Behaviour::new(MessageAuthenticity::Signed(key.clone()), gossipsub_config)
-            .map_err(|e| P2pError::Config(format!("gossipsub init: {e}")))?;
+    // No envelope signature and no author field: see the validation mode
+    // above. The only peer a receiver can name for a frame is the one that
+    // handed it over (`propagation_source`), which the transport
+    // authenticates.
+    let mut gossipsub = gossipsub::Behaviour::new(MessageAuthenticity::Anonymous, gossipsub_config)
+        .map_err(|e| P2pError::Config(format!("gossipsub init: {e}")))?;
 
     // Peer scoring — TASK-222 calibration (TASK-152 baseline replaced).
     // GossipSub v1.2 peer scoring penalises misbehaving peers (invalid

@@ -19,7 +19,7 @@ Real runnable configs live in `configs/` (see `configs/README.md`).
 
 | Script | Purpose |
 |--------|---------|
-| `join-testnet.sh` | Join `viper-testnet-6` as a full node (verifies the Sigstore signature) |
+| `join-testnet.sh` | Join `viper-testnet-7` as a full node (verifies the Sigstore signature) |
 | `setup_single_node.sh` | Create data dir, install config to `/etc/pqchain/single-node.json` |
 | `setup_local_devnet.sh` | Create data dirs, install validator/full-node configs to `/etc/pqchain/` |
 | `run_single_node_api.sh` | Run `pqcd bootstrap` then `pqcd api-serve` (foreground) |

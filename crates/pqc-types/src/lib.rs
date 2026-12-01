@@ -8,7 +8,10 @@ pub mod account;
 pub mod archival;
 pub mod attestation;
 pub mod attestation_lt;
+pub mod batch;
 pub mod block;
+#[cfg(feature = "serde")]
+pub mod cbor_bytes;
 pub mod churn;
 pub mod consensus_msg;
 pub mod consensus_rotation;
@@ -20,6 +23,7 @@ pub mod proof_anchor;
 pub mod receipt;
 pub mod slashing;
 pub mod transaction;
+pub mod upgrade;
 pub mod validator;
 
 pub use account::{Account, Address};
@@ -49,6 +53,10 @@ pub use multisig::{
 pub use proof_anchor::{claim_type_name, is_supported_claim_type, AnchorId, ProofAnchor};
 pub use receipt::{compute_receipts_root, receipt_hash, Receipt};
 pub use transaction::{MsgType, Transaction, TxHash};
+pub use upgrade::{
+    builtin_schedule, HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule,
+    MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1,
+};
 pub use validator::{
     ValidatorRecord, ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_MAX_ACTIVE_SET_SIZE,
     VALIDATOR_UNBONDING_PERIOD,

@@ -182,4 +182,4 @@ The build role uses `cargo build --release` which is incremental — unchanged c
 
 ## §10 — Public test network
 
-The Ansible path deploys a devnet or your own network. To join `viper-testnet-6` use `scripts/join-testnet.sh` or `docs/validator-onboarding.md`. The `viper-pq-1` launch playbook and genesis in this directory belong to a retired network and are kept for reference only.
+The Ansible path deploys a devnet or your own network. To join `viper-testnet-7` use `scripts/join-testnet.sh` or `docs/validator-onboarding.md`. The `viper-pq-1` launch playbook and genesis in this directory belong to a retired network and are kept for reference only.

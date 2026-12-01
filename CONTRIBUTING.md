@@ -21,10 +21,11 @@ Thank you for looking at Viper PQ Chain closely enough to want to change it.
   block encoding, the fee model, an algorithm's status or a public interface needs an entry
   in [DECISIONS.md](DECISIONS.md) (ADR) with the status vocabulary from
   [CONVENTIONS.md](CONVENTIONS.md), plus a CHANGELOG entry and an update of the affected spec.
-- **Compatibility.** `viper-testnet-6` is a test network and may be reset with a new
-  genesis. Changes to consensus material still follow the compatibility rules (Policy
-  P-COMPAT-001, ADR-052) — activation heights, dual-path decoders, explicit migrations — so
-  that a later network can keep its history.
+- **Compatibility.** `viper-testnet-7` is a test network, and it is not replaced by a new
+  genesis any more: a change of consensus rules is scheduled at a block height and written
+  in [UPGRADES.md](UPGRADES.md) in the same commit (ADR-075). Changes to consensus material
+  follow the compatibility rules (Policy P-COMPAT-001, ADR-052) — activation heights,
+  dual-path decoders, explicit migrations — so that the network keeps its history.
 - **Licences follow the file.** Contributions to Apache-2.0 files are accepted under
   Apache-2.0; contributions to BUSL-1.1 files under BUSL-1.1 with the parameters in
   [LICENSE.md](LICENSE.md); contributions to `specs/` and `docs/` under CC BY 4.0. Signing off

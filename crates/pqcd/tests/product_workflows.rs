@@ -543,6 +543,97 @@ async fn wait_for_convergence_at(
     }
 }
 
+// ── Idle heartbeat ─────────────────────────────────────────────────────────────
+
+/// With `devnet.idle_block_interval_ms` an idle network builds a block per
+/// heartbeat instead of one per `block_time_ms`, and a transaction is still
+/// included without waiting for the next heartbeat. The follower, which only
+/// imports, keeps up and reports no sync error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_network_beats_slowly_and_a_transaction_wakes_it() -> Result<()> {
+    const IDLE_MS: u64 = 3_000;
+
+    let dir = TempDir::new("idle-heartbeat");
+    let validators = test_validators();
+    let producer_addr = reserve_local_addr();
+    let follower_addr = reserve_local_addr();
+    let producer_cfg_path = dir.path().join("producer.json");
+    let follower_cfg_path = dir.path().join("follower.json");
+
+    // block_time_ms is 200: without the heartbeat this is five blocks a second.
+    let mut producer_cfg = producer_config(
+        "producer",
+        &dir.path().join("producer"),
+        &producer_addr,
+        &validators,
+    );
+    producer_cfg.devnet.idle_block_interval_ms = Some(IDLE_MS);
+    write_config(&producer_cfg_path, &producer_cfg);
+    let mut follower_cfg = follower_config(
+        "follower",
+        &dir.path().join("follower"),
+        &follower_addr,
+        &producer_addr,
+        &validators,
+    );
+    follower_cfg.devnet.idle_block_interval_ms = Some(IDLE_MS);
+    write_config(&follower_cfg_path, &follower_cfg);
+
+    let producer = start_from_config_path(&producer_cfg_path).await?;
+    let follower = start_from_config_path(&follower_cfg_path).await?;
+
+    producer
+        .wait_for_height(1, scaled(Duration::from_millis(IDLE_MS * 3)))
+        .await
+        .context("the first heartbeat block must arrive")?;
+
+    // Idle: over three heartbeats the chain grows by about three blocks, where
+    // a block every 200 ms would add about forty-five.
+    let before = producer.snapshot().await.height;
+    time::sleep(Duration::from_millis(IDLE_MS * 3)).await;
+    let grown = producer.snapshot().await.height - before;
+    assert!(
+        (2..=5).contains(&grown),
+        "an idle network must beat about once per heartbeat: {grown} blocks in three heartbeats"
+    );
+
+    // Right after a heartbeat block the next one is a full interval away:
+    // a transaction injected now must not wait for it.
+    let tip = producer.snapshot().await.height;
+    producer
+        .wait_for_height(tip + 1, scaled(Duration::from_millis(IDLE_MS * 2)))
+        .await
+        .context("next heartbeat")?;
+    let (vault_raw, new_vault_address) = vault_create_tx(sender_address(), 0, vault_pk());
+    let injected = Instant::now();
+    producer.inject_tx(vault_raw).await?;
+    loop {
+        if producer.account_balance(&new_vault_address).await.is_some() {
+            break;
+        }
+        assert!(
+            injected.elapsed() < Duration::from_millis(IDLE_MS * 2 / 3),
+            "a waiting transaction must be built into a block before the next heartbeat"
+        );
+        time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // The follower holds the same chain and never thought it stalled.
+    let included_at = producer.snapshot().await.height;
+    wait_for_convergence_at(
+        &[&producer, &follower],
+        included_at,
+        scaled(Duration::from_millis(IDLE_MS * 3)),
+    )
+    .await?;
+    assert_eq!(follower.snapshot().await.last_sync_error, None);
+    assert!(follower.account_balance(&new_vault_address).await.is_some());
+
+    producer.shutdown().await?;
+    follower.shutdown().await?;
+    Ok(())
+}
+
 // ── Scenario 1: vault_create ───────────────────────────────────────────────────
 
 /// A vault_create transaction injected into the producer mempool must be included
@@ -647,8 +738,19 @@ async fn vault_create_flows_through_devnet_and_follower_converges() -> Result<()
         "newly created vault account must have zero balance"
     );
 
-    // Follower must have the same vault account (same replay path).
-    let follower_balance = follower.account_balance(&new_vault_address).await;
+    // Follower must have the same vault account (same replay path). It can be
+    // one block behind the producer at this instant, so give it the same grace
+    // the producer got above instead of reading it once.
+    let follower_balance = {
+        let deadline = tokio::time::Instant::now() + scaled(Duration::from_secs(5));
+        loop {
+            let balance = follower.account_balance(&new_vault_address).await;
+            if balance.is_some() || tokio::time::Instant::now() >= deadline {
+                break balance;
+            }
+            time::sleep(Duration::from_millis(50)).await;
+        }
+    };
     assert_eq!(
         follower_balance, producer_balance,
         "follower must hold identical vault account state after convergence"
@@ -1940,25 +2042,16 @@ async fn rapid_fire_multi_operator_validator_registrations_converge() -> Result<
 
 // ── TASK-167 Step 5: three-node distributed-signing integration test ──────────
 
-/// ADR-051 / TASK-167 §Step 5 — 3-node BFT end-to-end.
-///
-/// Spins up three in-process pqcd instances, each with only its own
-/// validator seed in its keystore (so each node signs commit material
-/// only for itself), libp2p enabled across all three, and the
-/// `distributed_signing` feature flag on. Lets the chain run for a
-/// short window and asserts:
-///
-///   1. All three nodes converge on the same chain state (byte-identical
-///      tip hash + state root) at a positive height.
-///   2. Each committed block carries `≥ 2/3+1` distinct validator
-///      signatures (for `n = 3`, quorum = 3 — all three must sign).
-///   3. The proposer rotates: across the window, the committed blocks
-///      are proposed by more than one distinct address.
-///
-/// Runs on every `cargo test`: the 20× variant below is the ignored
-/// soak.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn three_node_distributed_signing_converges() -> Result<()> {
+const THREE_NODE_IDS: [&str; 3] = ["validator-1", "validator-2", "validator-3"];
+
+/// Three validators under distributed signing, each holding only its own
+/// seed, meshed over libp2p on loopback. Returns the running nodes and the
+/// fork digest of their chain (needed to sign transactions for it).
+async fn start_three_distributed_validators(
+    dir: &TempDir,
+    idle_block_interval_ms: Option<u64>,
+    genesis_accounts: Vec<pqcd::node::GenesisAccountConfig>,
+) -> Result<(Vec<DevnetNodeHandle>, pqc_types::ForkDigest)> {
     // Real ML-DSA-65 keypairs — each validator's commit_seed derives
     // its consensus public key; the keystore + on-chain policy both
     // key on the operator address, which in this test is an arbitrary
@@ -1969,9 +2062,7 @@ async fn three_node_distributed_signing_converges() -> Result<()> {
         .iter()
         .map(|seed| ml_dsa_public_key_from_seed(AlgId::MlDsa65, seed).expect("pk derive"))
         .collect();
-    let node_ids = ["validator-1", "validator-2", "validator-3"];
-
-    let dir = TempDir::new("three-node-distributed");
+    let node_ids = THREE_NODE_IDS;
 
     // Reserve libp2p ports BEFORE deriving bootstrap multiaddrs; the
     // deterministic peer ids are derived from the node_id strings.
@@ -2073,8 +2164,10 @@ async fn three_node_distributed_signing_converges() -> Result<()> {
                 libp2p_seed_salt_hex: None,
                 signer_kind: pqc_hsm::SignerKind::default(),
                 signer_config: pqc_hsm::SignerConfig::default(),
+                upgrades: Vec::new(),
+                idle_block_interval_ms,
             },
-            genesis_accounts: Vec::new(),
+            genesis_accounts: genesis_accounts.clone(),
             rate_limit: Default::default(),
             libp2p: Some(build_libp2p_for(own_idx)),
             sender_budget: Default::default(),
@@ -2092,6 +2185,34 @@ async fn three_node_distributed_signing_converges() -> Result<()> {
         handles.push(h);
         time::sleep(Duration::from_millis(300)).await;
     }
+    let fork_digest =
+        pqcd::node::fork_digest_for_validators(&build_validators_for(0)).expect("fork digest");
+    Ok((handles, fork_digest))
+}
+
+/// ADR-051 / TASK-167 §Step 5 — 3-node BFT end-to-end.
+///
+/// Spins up three in-process pqcd instances, each with only its own
+/// validator seed in its keystore (so each node signs commit material
+/// only for itself), libp2p enabled across all three, and the
+/// `distributed_signing` feature flag on. Lets the chain run for a
+/// short window and asserts:
+///
+///   1. All three nodes converge on the same chain state (byte-identical
+///      tip hash + state root) at a positive height.
+///   2. Each committed block carries `≥ 2/3+1` distinct validator
+///      signatures (for `n = 3`, quorum = 3 — all three must sign).
+///   3. The proposer rotates: across the window, the committed blocks
+///      are proposed by more than one distinct address.
+///
+/// Runs on every `cargo test`: the 20× variant below is the ignored
+/// soak.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn three_node_distributed_signing_converges() -> Result<()> {
+    let dir = TempDir::new("three-node-distributed");
+    let node_ids = THREE_NODE_IDS;
+    let (handles, _fork_digest) =
+        start_three_distributed_validators(&dir, None, Vec::new()).await?;
 
     // Wait for the three nodes to converge on a positive tip. Tight
     // upper bound: 45 s. With block_time_ms=500 + quorum_wait_ms=1500
@@ -2154,6 +2275,92 @@ async fn three_node_distributed_signing_converges() -> Result<()> {
          {} distinct proposer address(es). SPEC-CONSENSUS-001 §6.1 round-robin.",
         distinct_proposers.len()
     );
+
+    for h in handles.into_iter() {
+        h.shutdown().await?;
+    }
+    Ok(())
+}
+
+/// The idle heartbeat with three validators that each sign with their own
+/// key. While nothing is waiting, the proposer of the turn skips its ticks
+/// and the chain grows by about one block per heartbeat; the blocks it
+/// does grow by still carry all three signatures. A transaction handed to
+/// one validator reaches the others over gossip and is built into a block
+/// well before the next heartbeat, whoever the proposer of that height is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn three_validators_beat_slowly_and_a_transaction_wakes_them() -> Result<()> {
+    const IDLE_MS: u64 = 6_000;
+
+    let dir = TempDir::new("three-node-idle-heartbeat");
+    let (handles, fork_digest) =
+        start_three_distributed_validators(&dir, Some(IDLE_MS), vec![sender_genesis()]).await?;
+    let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+
+    // Mesh formation plus the first heartbeat blocks.
+    wait_for_convergence_at(&all, 2, scaled(Duration::from_millis(IDLE_MS * 8))).await?;
+
+    // Idle. A block takes about 2 s here (500 ms tick plus the quorum
+    // wait), so without the heartbeat four intervals would add about
+    // twelve blocks. With it a block comes every interval plus that
+    // collection time: two or three in the window.
+    let before = handles[0].snapshot().await.height;
+    time::sleep(Duration::from_millis(IDLE_MS * 4)).await;
+    let grown = handles[0].snapshot().await.height - before;
+    assert!(
+        (2..=5).contains(&grown),
+        "three idle validators must beat about once per heartbeat: {grown} blocks in four heartbeats"
+    );
+
+    // Right after a heartbeat block the next one is a full interval away.
+    // The transaction goes to a validator that is not necessarily the next
+    // proposer: it has to travel by gossip and wake whoever is.
+    let tip = handles[0].snapshot().await.height;
+    handles[0]
+        .wait_for_height(tip + 1, scaled(Duration::from_millis(IDLE_MS * 2)))
+        .await
+        .context("next heartbeat")?;
+    let mut tx = Transaction {
+        tx_version: 1,
+        chain_id: vec![],
+        msg_type: MsgType::AttestationCreate,
+        sender: sender_address(),
+        nonce: 0,
+        fee: 500,
+        fee_tip: 0,
+        gas_limit: 100_000,
+        payload: attestation_create_payload([0x71; 32]),
+        sig_alg_id: AlgId::MlDsa65,
+        sig_key_version: 1,
+        signature: vec![],
+    };
+    let preimage = build_preimage(&fork_digest, &tx).expect("preimage must build");
+    tx.signature = ml_dsa_sign_with_seed(AlgId::MlDsa65, &SENDER_SEED, &preimage)
+        .expect("signing must succeed");
+    let raw = encode_tx(&tx).expect("encode must succeed");
+
+    let attestation_id = AttestationId(compute_tx_hash(&raw));
+    let injected = Instant::now();
+    handles[1].inject_tx(raw).await?;
+    loop {
+        // Seen from a validator other than the one that took the transaction.
+        if handles[2].attestation_exists(&attestation_id).await {
+            break;
+        }
+        assert!(
+            injected.elapsed() < Duration::from_millis(IDLE_MS * 2 / 3),
+            "a waiting transaction must be built into a block before the next heartbeat"
+        );
+        time::sleep(Duration::from_millis(25)).await;
+    }
+
+    let included_at = handles[2].snapshot().await.height;
+    wait_for_convergence_at(
+        &all,
+        included_at,
+        scaled(Duration::from_millis(IDLE_MS * 3)),
+    )
+    .await?;
 
     for h in handles.into_iter() {
         h.shutdown().await?;
@@ -2323,6 +2530,8 @@ async fn three_node_distributed_signing_20x_determinism() -> Result<()> {
                     libp2p_seed_salt_hex: None,
                     signer_kind: pqc_hsm::SignerKind::default(),
                     signer_config: pqc_hsm::SignerConfig::default(),
+                    upgrades: Vec::new(),
+                    idle_block_interval_ms: None,
                 },
                 genesis_accounts: Vec::new(),
                 rate_limit: Default::default(),
@@ -2753,6 +2962,8 @@ async fn external_validator_registers_and_participates_in_quorum() -> Result<()>
                 libp2p_seed_salt_hex: None,
                 signer_kind: pqc_hsm::SignerKind::default(),
                 signer_config: pqc_hsm::SignerConfig::default(),
+                upgrades: Vec::new(),
+                idle_block_interval_ms: None,
             },
             // sender_genesis() funds the external candidate's operator
             // account on EVERY node's genesis state so the tx passes
@@ -3069,5 +3280,199 @@ async fn external_validator_registers_and_participates_in_quorum() -> Result<()>
     for h in handles.into_iter() {
         h.shutdown().await?;
     }
+    Ok(())
+}
+
+// ── R-14 follow-up: a forged signature is not relayed, not even once ─────────
+
+/// A bare libp2p peer for the relay test: no chain, no mempool, it only
+/// publishes frames or watches which ones reach it.
+struct GossipPeer {
+    handle: pqc_p2p::SwarmHandle,
+    rx: pqc_p2p::SwarmEventRx,
+    peer_id: pqc_p2p::PeerId,
+}
+
+fn spawn_gossip_peer() -> GossipPeer {
+    let listen = reserve_local_addr().parse().expect("listen addr");
+    let keypair = pqc_p2p::Keypair::generate_ed25519();
+    let peer_id = pqc_p2p::PeerId::from(keypair.public());
+    let config = pqc_p2p::config::P2pConfig {
+        role: pqc_p2p::config::NodeRole::Validator,
+        validator_listen: Some(listen),
+        vfn_listen: None,
+        public_listen: None,
+        bootstrap_peers: vec![],
+        external_addrs: vec![],
+        gossip_mesh_n: 2,
+        gossip_mesh_n_low: 1,
+        gossip_mesh_n_high: 2,
+        quic_enabled: false,
+        tcp_tls_fallback: true,
+        max_peers_per_asn: 8,
+        // Same (empty) chain id as the node fixture, same handshake.
+        chain_id: String::new(),
+        hybrid_kem_enabled: true,
+    };
+    let (handle, rx) = pqc_p2p::spawn_swarm(config, keypair).expect("swarm spawn");
+    GossipPeer {
+        handle,
+        rx,
+        peer_id,
+    }
+}
+
+/// Wait until `payload` reaches `peer` over gossip; `None` if it does not
+/// within `wait`. A frame handed over directly by `publisher` would prove
+/// nothing about relaying, so it fails the test.
+async fn gossip_frame_reaches(
+    peer: &mut GossipPeer,
+    payload: &[u8],
+    publisher: pqc_p2p::PeerId,
+    wait: Duration,
+) -> bool {
+    time::timeout(wait, async {
+        while let Some(ev) = peer.rx.recv().await {
+            match ev {
+                pqc_p2p::ViperSwarmEvent::PeerConnected(pid) if pid == publisher => {
+                    panic!("the publisher connected to the watcher directly")
+                }
+                pqc_p2p::ViperSwarmEvent::Message {
+                    msg, forwarded_by, ..
+                } if msg.payload == payload => {
+                    assert_ne!(forwarded_by, publisher, "frame was not relayed by the node");
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// One real node between two bare peers. The publisher sends the node a
+/// valid frame and a frame whose post-quantum signature does not verify;
+/// the watcher, connected to the node only, must get the first and never
+/// the second. Done for a transaction and for a consensus vote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
+    let dir = TempDir::new("gossip-signature-verdict");
+    let validators = test_validators();
+    let node_p2p_addr = reserve_local_addr();
+    let node_libp2p_addr = reserve_local_addr();
+    let cfg_path = dir.path().join("node.json");
+    let mut cfg = producer_config(
+        "producer",
+        &dir.path().join("node"),
+        &node_p2p_addr,
+        &validators,
+    );
+    cfg.libp2p = Some(Libp2pConfig {
+        enable: true,
+        validator_listen: Some(node_libp2p_addr.clone()),
+        vfn_listen: None,
+        public_listen: None,
+        bootstrap_peers: vec![],
+        gossip_mesh_n: Some(2),
+        gossip_mesh_n_low: Some(1),
+        gossip_mesh_n_high: Some(2),
+        external_addrs: vec![],
+        quic_enabled: Some(false),
+        tcp_tls_fallback: Some(true),
+        max_peers_per_asn: Some(8),
+        validator_peer_ids: Vec::new(),
+    });
+    write_config(&cfg_path, &cfg);
+    let node = start_from_config_path(&cfg_path).await?;
+    node.wait_for_height(1, scaled(Duration::from_secs(10)))
+        .await
+        .context("the node must produce blocks")?;
+
+    let publisher = spawn_gossip_peer();
+    let mut watcher = spawn_gossip_peer();
+    let node_port = node_libp2p_addr.rsplit(':').next().expect("port");
+    let dial: pqc_p2p::Multiaddr = format!("/ip4/127.0.0.1/tcp/{node_port}").parse()?;
+    publisher.handle.dial(dial.clone()).await?;
+    watcher.handle.dial(dial).await?;
+    // Links up and meshes formed (GossipSub heartbeat = 1 s).
+    time::sleep(scaled(Duration::from_secs(4))).await;
+
+    let relay_wait = scaled(Duration::from_secs(20));
+    let silence = scaled(Duration::from_secs(5));
+    let publisher_id = publisher.peer_id;
+
+    // ── Transaction ──────────────────────────────────────────────────────
+    let (good_tx, _) = attestation_create_tx(sender_address(), 0, [0x51; 32]);
+    publisher
+        .handle
+        .publish(pqcd::p2p::tx_envelope("", good_tx.clone()))
+        .await?;
+    assert!(
+        gossip_frame_reaches(&mut watcher, &good_tx, publisher_id, relay_wait).await,
+        "a valid transaction must be relayed by the node"
+    );
+
+    // Same shape, next nonce, signature with one bit flipped.
+    let mut forged = Transaction {
+        tx_version: 1,
+        chain_id: vec![],
+        msg_type: MsgType::AttestationCreate,
+        sender: sender_address(),
+        nonce: 1,
+        fee: 500,
+        fee_tip: 0,
+        gas_limit: 100_000,
+        payload: attestation_create_payload([0x52; 32]),
+        sig_alg_id: AlgId::MlDsa65,
+        sig_key_version: 1,
+        signature: vec![],
+    };
+    forged.signature = sign_tx(&forged);
+    forged.signature[100] ^= 0x01;
+    let forged_tx = encode_tx(&forged).expect("encode must succeed");
+    publisher
+        .handle
+        .publish(pqcd::p2p::tx_envelope("", forged_tx.clone()))
+        .await?;
+    assert!(
+        !gossip_frame_reaches(&mut watcher, &forged_tx, publisher_id, silence).await,
+        "a transaction with a forged signature was relayed"
+    );
+
+    // ── Consensus vote ───────────────────────────────────────────────────
+    // Far above the tip, so the vote is not stale while the chain advances.
+    let vote_height = node.snapshot().await.height + 100_000;
+    let voter = &validators[1];
+    let good_vote = pqcd::p2p::build_signed_precommit(
+        &test_fork_digest(),
+        voter.sig_alg_id,
+        &voter.commit_seed,
+        voter.address,
+        vote_height,
+        [0x61; 32],
+    )
+    .expect("sign precommit");
+    let good_vote_frame = pqcd::p2p::consensus_vote_envelope("", &good_vote);
+    let good_vote_bytes = good_vote_frame.payload.clone();
+    publisher.handle.publish(good_vote_frame).await?;
+    assert!(
+        gossip_frame_reaches(&mut watcher, &good_vote_bytes, publisher_id, relay_wait).await,
+        "a valid validator vote must be relayed by the node"
+    );
+
+    // A real validator's address on a vote it never signed.
+    let mut forged_vote = good_vote.clone();
+    forged_vote.block_hash = [0x62; 32];
+    let forged_vote_frame = pqcd::p2p::consensus_vote_envelope("", &forged_vote);
+    let forged_vote_bytes = forged_vote_frame.payload.clone();
+    publisher.handle.publish(forged_vote_frame).await?;
+    assert!(
+        !gossip_frame_reaches(&mut watcher, &forged_vote_bytes, publisher_id, silence).await,
+        "a vote with a forged signature was relayed"
+    );
+
+    node.shutdown().await?;
     Ok(())
 }

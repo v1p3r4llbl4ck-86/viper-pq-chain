@@ -6,7 +6,7 @@ Licensed CC BY 4.0 (see `LICENSE.md`). The node binary is source-available under
 BUSL-1.1; the verification-path crates are Apache-2.0. Host names in examples are
 placeholders (`<host>`, `203.0.113.x`).
 
-`viper-testnet-6` (a TEST network: test coins without value, may be reset) is live since 2026-11-30, created with
+`viper-testnet-7` (a TEST network: test coins without value; rules change at a block height, see `UPGRADES.md`) is live since 2026-12-01, created with
 `pqcd ceremony`; §11 tells how to join it. Everything else in this runbook works on a laptop.
 
 ## Contents
@@ -40,7 +40,7 @@ Hardware for a local devnet or a full node: 2 CPU cores, 4 GiB RAM (the build is
 RAM-hungry), 40 GiB disk. A validator on a real network needs far more disk: at
 the 500 ms block time of the reference configs every block carries ~3.3 KB of
 ML-DSA-65 commit signature per validator, so even an empty chain grows by several
-GB a day (`viper-testnet-6` uses 6000 ms blocks and one validator: roughly 50 MB
+GB a day (`viper-testnet-7` uses 6000 ms blocks and one validator: roughly 50 MB
 a day of commit signatures). Size validator and
 archive storage for indefinite retention; full and rpc nodes prune (§15).
 
@@ -59,11 +59,11 @@ cargo build --release -p pqcd --bin pqcd        # release build — use it for e
 sudo install -m 0755 target/release/pqcd /usr/local/bin/pqcd
 ```
 
-The public network `viper-testnet-6` runs the release build
+The public network `viper-testnet-7` runs the release build
 `cargo build --release -p pqcd --features hybrid-kem-tls` (default features on, test coins
 included). The feature set is consensus-relevant: a node built with `--no-default-features`
 (the tokenless build, still supported for private or research deployments) computes a different
-state root and cannot follow `viper-testnet-6`.
+state root and cannot follow `viper-testnet-7`.
 
 A VM install script is not shipped in this repository; create the `pqchain` system user and copy the binary to `/usr/local/bin/pqcd` yourself.
 
@@ -123,7 +123,7 @@ Top level:
 | Key | Meaning |
 |---|---|
 | `node_id` | Unique name of this node. Feeds the deterministic libp2p PeerId (`pqcd peer-id <node_id>`). `$VIPER_NODE_ID` overrides it at start-up (the chart sets it from the pod name). |
-| `chain_id_hex` | Hex of the chain id string, e.g. `python3 -c "print('viper-testnet-6'.encode().hex())"`. Identical on every node; every transaction must carry it. |
+| `chain_id_hex` | Hex of the chain id string, e.g. `python3 -c "print('viper-testnet-7'.encode().hex())"`. Identical on every node; every transaction must carry it. |
 | `anchor_prev_hash_hex` | 32-byte genesis anchor. `0000…0000` for a fresh genesis; identical on every node. |
 | `data_dir` | Absolute path; the RocksDB store lives in `<data_dir>/rocksdb`. Distinct per node on a shared host. |
 | `fee_params` | `base_fee`, `byte_fee`, `sigverify_fee_v_a/_b/_c`, `exec_fee_per_gas`. Byte-for-byte identical on every node or `state_root` diverges at the first block. |
@@ -133,7 +133,7 @@ Top level:
 | `rate_limit` | Per-IP limit on `POST /v1/txs`: `max_requests_per_window` (100), `window_secs` (60). `0` disables. Behind a reverse proxy set `client_ip_header` (e.g. `cf-connecting-ip`; for `x-forwarded-for` the first entry is used) — only when every request goes through that proxy and it overwrites the header, otherwise clients can forge it. Unset, the limit keys on the TCP peer, i.e. the proxy. |
 | `sender_budget` | Per-sender admission budget: `max_txs_per_window` (50), `window_secs` (60). `0` disables. |
 | `api.public_tx_submission` | Register `POST /v1/txs`. Default true; `false` on validators and bootnodes (a start-up warning names a mismatch). |
-| `api.expose_token_state` | Register `/v1/accounts/*` and `/v1/fee-market`. `false` on a tokenless chain (a build without `token_economics`); `true` on `viper-testnet-6`. |
+| `api.expose_token_state` | Register `/v1/accounts/*` and `/v1/fee-market`. `false` on a tokenless chain (a build without `token_economics`); `true` on `viper-testnet-7`. |
 | `api.expose_notary_routes` | Register the `/api/credentials/*` and `/api/proofs/*` overlay. |
 | `api.expose_peer_addresses` | Register `GET /v1/peers` (connected peers with IP and transport). Default `false`. Meant for a seed whose API is internal; never expose it publicly (the public ingress blocks it). |
 
@@ -142,7 +142,7 @@ Top level:
 | Key | Meaning |
 |---|---|
 | `role` | One of the seven roles in §2. |
-| `block_time_ms` | Block interval. 6000 ms on `viper-testnet-6` (use `genesis/viper-testnet-6/full.json`); the local devnet and `configs/roles/*.json` use 500 ms. |
+| `block_time_ms` | Block interval. 6000 ms on `viper-testnet-7` (use `genesis/viper-testnet-7/full.json`); the local devnet and `configs/roles/*.json` use 500 ms. |
 | `sync_interval_ms` | Catch-up poll interval for non-validators; 100 ms on a LAN, 500–1000 ms across the internet. |
 | `proposer_address_hex` | Fee recipient / proposer identity. |
 | `validators[]` | Static validator set: `node_id`, `address_hex`, `sig_alg_id` (2 = ML-DSA-65), `public_key_hex`, optional `commit_seed_hex` (local devnet validator only) and `archival_sk_hex`. Same set and order on every node. |
@@ -165,6 +165,8 @@ Top level:
 | `quic_enabled`, `tcp_tls_fallback` | Transport selection. Both default to `true`: QUIC (UDP) is tried first, TCP + TLS 1.3 is the fallback on the same port number. |
 | `max_peers_per_asn` | Anti-eclipse diversity limit (3). |
 | `gossip_mesh_n`, `_low`, `_high` | GossipSub mesh size; leave the defaults. |
+| `devnet.upgrades[]` | Private and test networks only: `{rules_version, activation_height}` per rule upgrade, same list on every node. A public network ignores it (its schedule is compiled in, see `UPGRADES.md`). |
+| `devnet.idle_block_interval_ms` | Idle heartbeat. Unset: a block every `block_time_ms`, transactions or not. Set (e.g. `60000`): a proposer with an empty mempool builds a block only when the tip is this old; a waiting transaction is still built on the next `block_time_ms` tick. Not a consensus rule, but set it the same on every validator. Must be ≥ `block_time_ms`. Everything counted in blocks (key activation, epochs, unbonding, voting periods) takes longer in wall-clock time on an idle network; alert on "height flat" only well above this value. |
 | `validator_peer_ids[]` | Base58 PeerIds whose transaction gossip is admissible on the validator network. Empty = check off (§17.7). |
 
 Must be byte-for-byte identical across a network: `chain_id_hex`,
@@ -405,12 +407,12 @@ check. The shipped inventories are examples only.
 
 ### 10.2 Kubernetes (Helm chart)
 
-`charts/viper-pq-chain` (0.8.3) templates one StatefulSet per enabled role. A
+`charts/viper-pq-chain` (0.9.0) templates one StatefulSet per enabled role. A
 new chain is created with `pqcd ceremony`, which generates genesis, validator
 secrets and one `node.json` per role into a values file:
 
 ```sh
-pqcd ceremony --chain-id viper-testnet-6 --validators 3 --block-time-ms 500 \
+pqcd ceremony --chain-id viper-testnet-7 --validators 3 --block-time-ms 500 \
   --namespace viper --release-name viper \
   --image-repository <your-registry>/pqcd --image-tag <tag> \
   --output values-ceremony.json --secrets-output secrets-ceremony.yaml
@@ -437,7 +439,7 @@ mounted (`docker/README.md`).
 
 ## 11. Joining a network as an external operator
 
-This section describes joining `viper-testnet-6`, the public test network
+This section describes joining `viper-testnet-7`, the public test network
 (`scripts/join-testnet.sh` automates it for a `full` node); the procedure is the
 same for any chain started per §12.
 
@@ -452,14 +454,14 @@ same for any chain started per §12.
 
 Start as `full` (or `rpc` to serve reads only, `archive` for the whole history
 plus the RFC 3161 sidecar). Validators are admitted by the operators of the
-network (proof of authority). On `viper-testnet-6` validator admission is not
+network (proof of authority). On `viper-testnet-7` validator admission is not
 open: outside operators run `full`, `rpc` or `archive` nodes.
 
 ### 11.2 Prepare and start the node
 
 ```sh
 sudo install -d -m 0750 -o pqchain -g pqchain /var/lib/pqchain /etc/pqchain
-cp genesis/viper-testnet-6/full.json /etc/pqchain/node.json   # already carries the genesis constants and both seed multiaddrs
+cp genesis/viper-testnet-7/full.json /etc/pqchain/node.json   # already carries the genesis constants and both seed multiaddrs
 ```
 
 For another network, start from `configs/roles/full.json` and copy these from
@@ -598,7 +600,7 @@ Metric names are stable (a rename is a breaking change):
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `pqchain_chain_height` | gauge | Tip height. Flat for more than a few block times = not advancing. |
+| `pqchain_chain_height` | gauge | Tip height. Flat for more than a few block times = not advancing. With the idle heartbeat (`devnet.idle_block_interval_ms`) an idle chain moves once per heartbeat: flat for more than the heartbeat plus a few block times = not advancing. |
 | `pqchain_blocks_produced_total` | counter | Blocks committed by this proposer. |
 | `pqchain_blocks_imported_total`, `pqchain_p2p_blocks_imported_total` | counter | Blocks applied from peers. |
 | `pqchain_txs_admitted_total`, `pqchain_txs_rejected_total`, `pqchain_txs_rejected_by_reason_total` | counter | Mempool admission. |
@@ -623,7 +625,7 @@ scrape_configs:
 
 | Alert | Expression |
 |---|---|
-| Chain stalled | `increase(pqchain_chain_height[1m]) == 0` for 2 min |
+| Chain stalled | `increase(pqchain_chain_height[1m]) == 0` for 2 min. With the idle heartbeat, widen the window to at least three heartbeats (60 s heartbeat: `increase(pqchain_chain_height[3m]) == 0` for 2 min), or an idle network pages as stalled. |
 | Node isolated | `pqchain_p2p_peers_connected < 1` for 60 s (a planned restart recovers in ~15 s and does not fire) |
 | Legacy sync failing | `rate(pqchain_peer_sync_errors_total[1m]) > 5` |
 | Disk | free space on `data_dir` < 20 % (prune within a day), < 5 % (stop and prune now) |
@@ -830,13 +832,16 @@ Probe: `curl -s http://127.0.0.1:26657/v1/metrics | grep pqchain_p2p_peers_conne
 ### 17.7 Validator PeerId allow-list (`libp2p.validator_peer_ids`)
 
 Empty list: any peer's transaction gossip is admissible on the validator network.
-Populated: only envelopes whose signed source is in the list are admitted; the
-rest increment `pqchain_p2p_tx_rejected_unbound_peer_total` and log `unbound peer`.
-To enable: collect every validator's PeerId (`pqcd peer-id <node_id> --salt <salt>`),
-set the same list on every validator, restart (no hot reload). A non-zero
-rejection rate afterwards means a validator rotated its identity (`pqcd wallet
-rotate-peer-id`, new salt or `node_id`) without the list being updated, or a rogue
-publisher.
+Populated: a transaction is admitted only when the peer that handed it over — the
+directly connected one — is in the list; the rest increment
+`pqchain_p2p_tx_rejected_unbound_peer_total` and log `unbound peer`. Gossip frames
+carry no author (no envelope signature, R-14), so the list names the peers this
+node accepts transactions *from*: the other validators on a validator-only mesh,
+its own sentries when it sits behind them.
+To enable: collect those PeerIds (`pqcd peer-id <node_id> --salt <salt>`), set the
+list, restart (no hot reload). A non-zero rejection rate afterwards means a peer
+rotated its identity (`pqcd wallet rotate-peer-id`, new salt or `node_id`) without
+the list being updated, or a peer outside the list is connected.
 
 ### 17.8 API problems
 
@@ -899,7 +904,7 @@ cargo bench -p pqc-consensus                                # fee calibration (f
 | `pqcd cold-storage-export <node.json> --cutoff-height N --output-dir DIR [--batch-size 10000] [--sign-with-operator <hex>] [--anchor-tsa <url>] [--tsa-best-effort] [--upload-to s3://…]` | Archive blocks 1..N as signed batches. |
 | `pqcd cold-storage-import <node.json> <dir> [--insecure-no-verify] [--require-tsa]` | Restore an archive into an empty store. |
 | `pqcd migrate-store <node.json>` | Convert a legacy file store to RocksDB. |
-| `pqcd ceremony [--chain-id S] [--validators N] [--block-time-ms M] [--genesis-balance B] [--image-repository R] [--image-tag T] [--namespace NS] [--release-name R] [--deploy-token user:pass@registry] [--output FILE] [--secrets-output FILE]` | Generate genesis, keys, per-role `node.json` and Helm values for a new chain. |
+| `pqcd ceremony [--chain-id S] [--validators N] [--block-time-ms M] [--idle-block-interval-ms M] [--genesis-balance B] [--image-repository R] [--image-tag T] [--namespace NS] [--release-name R] [--deploy-token user:pass@registry] [--output FILE] [--secrets-output FILE]` | Generate genesis, keys, per-role `node.json` and Helm values for a new chain. |
 | `pqcd peer-id <node_id> [--salt <hex64>]` | Deterministic libp2p PeerId of a node identity. |
 | `pqcd keygen [--alg ml-dsa-65] [--seed <hex>] [--passphrase …] [--chain-id <hex>] [--output FILE]` | Create a keystore non-interactively. |
 | `pqcd keystore verify <keystore.json>` | Parse a keystore with the production loader. |

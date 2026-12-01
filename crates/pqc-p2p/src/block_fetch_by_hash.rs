@@ -56,6 +56,7 @@ pub struct BlockFetchByHashRequest {
 /// second wire-format dance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockFetchByHashResponse {
+    #[serde(with = "pqc_types::cbor_bytes::option")]
     pub block: Option<Vec<u8>>,
 }
 

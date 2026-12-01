@@ -3,7 +3,7 @@
 **Spec ID**: SPEC-TX-001  
 **Version**: 0.3  
 **Status**: Accepted  
-**History**: v0.3 revised for the `viper-pq-1` launch (2026-04-25); that chain is retired, the envelope format is unchanged on `viper-testnet-6`.  
+**History**: v0.3 revised for the `viper-pq-1` launch (2026-04-25); that chain is retired, the envelope format is unchanged on `viper-testnet-7`.  
 **Date**: 2026-04-25  
 **Depends on**: ADR-004 (deterministic CBOR), ADR-005 (fee model), ADR-006 (algorithm baseline), ADR-044 (crypto agility), ADR-053 (`viper-pq-1` genesis architecture)
 
@@ -499,7 +499,7 @@ The following are non-exhaustive conditions that MUST result in rejection:
 
 The TLV envelope format introduced in v0.2 (ADR-044) changed the wire representation of `signature` (key 12) from a raw byte string to a versioned TLV-prefixed byte string. The v0.3 revision (ADR-053) layered the `ForkDigest` signing-domain prefix (§6.1, ADR-053 §T1.2) and the BIP340 double-tagged outer hash (§8.1, ADR-053 §T2.4) on top of the v0.2 format.
 
-These were breaking changes that ran on the `viper-devnet-2` → `viper-pq-1` cutover. v0.1 envelopes are not accepted on `viper-pq-1`, and v0.3 envelopes are not accepted on the retired `viper-devnet-2` chain. The v0.3 envelope format has been canonical since the `viper-pq-1` genesis (chain_id_hex `0x76697065722d70712d31`; chain since retired) and is the format used by `viper-testnet-6`.
+These were breaking changes that ran on the `viper-devnet-2` → `viper-pq-1` cutover. v0.1 envelopes are not accepted on `viper-pq-1`, and v0.3 envelopes are not accepted on the retired `viper-devnet-2` chain. The v0.3 envelope format has been canonical since the `viper-pq-1` genesis (chain_id_hex `0x76697065722d70712d31`; chain since retired) and is the format used by `viper-testnet-7`.
 
 ---
 

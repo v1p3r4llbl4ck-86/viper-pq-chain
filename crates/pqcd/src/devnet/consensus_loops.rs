@@ -20,14 +20,68 @@
 
 use super::*;
 
+/// Decides, tick by tick, whether a proposer with nothing to include builds a
+/// block anyway (`devnet.idle_block_interval_ms`).
+///
+/// Without the setting every tick builds, as it always did. With it, a tick
+/// with an empty mempool is skipped until the tip is `idle` old: an idle
+/// network emits a slow heartbeat instead of a block every `block_time_ms`,
+/// and a waiting transaction is still picked up on the next tick. The age of
+/// the tip is measured from when this loop first saw it, whoever built it, so
+/// validators taking turns share one heartbeat.
+pub(super) struct IdlePacer {
+    idle: Option<Duration>,
+    tip: u64,
+    tip_seen: std::time::Instant,
+}
+
+impl IdlePacer {
+    pub(super) fn new(idle: Option<Duration>, tip: u64, now: std::time::Instant) -> Self {
+        Self {
+            idle,
+            tip,
+            tip_seen: now,
+        }
+    }
+
+    /// `true` when this tick should build nothing.
+    pub(super) fn skip(&mut self, tip: u64, mempool_empty: bool, now: std::time::Instant) -> bool {
+        if tip != self.tip {
+            self.tip = tip;
+            self.tip_seen = now;
+        }
+        match self.idle {
+            None => false,
+            Some(idle) => mempool_empty && now.duration_since(self.tip_seen) < idle,
+        }
+    }
+}
+
+async fn new_idle_pacer(state: &SharedLiveNodeState) -> Result<(u64, IdlePacer)> {
+    let guard = state.lock().await;
+    let pacer = IdlePacer::new(
+        guard.config.idle_block_interval()?,
+        guard.state.block_height(),
+        std::time::Instant::now(),
+    );
+    Ok((guard.config.devnet.block_time_ms.max(1), pacer))
+}
+
+/// One look at the node under the lock: is this an idle tick to skip?
+async fn idle_tick(state: &SharedLiveNodeState, pacer: &mut IdlePacer) -> bool {
+    let guard = state.lock().await;
+    pacer.skip(
+        guard.state.block_height(),
+        guard.mempool.is_empty(),
+        std::time::Instant::now(),
+    )
+}
+
 pub(super) async fn producer_loop(
     state: SharedLiveNodeState,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<()> {
-    let block_time_ms = {
-        let guard = state.lock().await;
-        guard.config.devnet.block_time_ms.max(1)
-    };
+    let (block_time_ms, mut idle_pacer) = new_idle_pacer(&state).await?;
     let mut ticker = time::interval(Duration::from_millis(block_time_ms));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
@@ -35,6 +89,9 @@ pub(super) async fn producer_loop(
         tokio::select! {
             _ = shutdown_rx.changed() => break,
             _ = ticker.tick() => {
+                if idle_tick(&state, &mut idle_pacer).await {
+                    continue;
+                }
                 let timestamp = next_block_timestamp();
 
                 // Phase 0: D-06 keystore reload — mtime-gated, so in the
@@ -310,10 +367,7 @@ pub(super) async fn consensus_loop(
     state: SharedLiveNodeState,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<()> {
-    let block_time_ms = {
-        let guard = state.lock().await;
-        guard.config.devnet.block_time_ms.max(1)
-    };
+    let (block_time_ms, mut idle_pacer) = new_idle_pacer(&state).await?;
     let mut ticker = time::interval(Duration::from_millis(block_time_ms));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
@@ -394,6 +448,10 @@ pub(super) async fn consensus_loop(
                         let envelope = crate::p2p::block_envelope(&chain_id, bytes);
                         crate::p2p::publish_if_enabled(handle.as_ref(), envelope).await;
                     }
+                }
+
+                if idle_tick(&state, &mut idle_pacer).await {
+                    continue;
                 }
 
                 // Phase 0: D-06 keystore reload (see `producer_loop` for
@@ -930,4 +988,47 @@ pub(super) async fn consensus_loop(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod idle_pacer_tests {
+    use super::IdlePacer;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn without_the_setting_every_tick_builds() {
+        let t0 = Instant::now();
+        let mut pacer = IdlePacer::new(None, 7, t0);
+        assert!(!pacer.skip(7, true, t0));
+        assert!(!pacer.skip(7, true, t0 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn an_idle_tip_gets_a_block_only_once_it_is_old_enough() {
+        let t0 = Instant::now();
+        let idle = Duration::from_secs(60);
+        let mut pacer = IdlePacer::new(Some(idle), 7, t0);
+        assert!(pacer.skip(7, true, t0 + Duration::from_secs(6)));
+        assert!(pacer.skip(7, true, t0 + Duration::from_secs(59)));
+        assert!(!pacer.skip(7, true, t0 + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_waiting_transaction_is_never_skipped() {
+        let t0 = Instant::now();
+        let mut pacer = IdlePacer::new(Some(Duration::from_secs(60)), 7, t0);
+        assert!(!pacer.skip(7, false, t0 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_new_tip_restarts_the_heartbeat_whoever_built_it() {
+        let t0 = Instant::now();
+        let idle = Duration::from_secs(60);
+        let mut pacer = IdlePacer::new(Some(idle), 7, t0);
+        // Another validator's block arrives at 50 s: the clock restarts there.
+        let t50 = t0 + Duration::from_secs(50);
+        assert!(pacer.skip(8, true, t50));
+        assert!(pacer.skip(8, true, t0 + Duration::from_secs(100)));
+        assert!(!pacer.skip(8, true, t50 + idle));
+    }
 }

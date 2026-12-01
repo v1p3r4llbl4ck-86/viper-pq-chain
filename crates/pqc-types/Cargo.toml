@@ -28,6 +28,11 @@ default = ["token_economics"]
 
 serde = ["dep:serde", "pqc-crypto/serde"]
 
+## Test only: the build also applies rules version 2, which changes nothing
+## but the header version. It exists to exercise an upgrade boundary
+## (`upgrade.rs`). Never part of a release build.
+test-rules-v2 = []
+
 ## Token economics: scope in pqc-types is currently NARROW — only the
 ## `churn::validator_stake_weight` accessor and any future stake-bond payload
 ## decoders depend on this flag. With token_economics OFF, churn returns 1

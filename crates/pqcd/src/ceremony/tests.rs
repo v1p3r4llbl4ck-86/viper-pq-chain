@@ -69,6 +69,7 @@ fn ceremony_values_have_expected_top_level_keys() {
         chain_id: "viper-pq-ceremony-test".into(),
         validators: 3,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -123,6 +124,7 @@ fn build_secrets_manifest_emits_validator_consensus_secret() {
         chain_id: "viper-pq-test".into(),
         validators: 1,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -147,6 +149,7 @@ fn build_secrets_manifest_appends_dockerconfigjson_for_deploy_token() {
         chain_id: "viper-pq-test".into(),
         validators: 1,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -188,6 +191,7 @@ fn libp2p_wires_validator_multiaddr_into_sentry_and_full_bootstrap_peers() {
         chain_id: "viper-pq-libp2p-test".into(),
         validators: 3,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -353,6 +357,7 @@ fn deploy_token_emits_pull_secret_block() {
         chain_id: "viper-pq-test".into(),
         validators: 1,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -385,6 +390,7 @@ fn build_secrets_manifest_emits_one_identity_secret_per_role() {
         chain_id: "viper-pq-test".into(),
         validators: 1,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/example".into(),
         image_tag: "main".into(),
@@ -430,6 +436,7 @@ fn service_accounts_land_in_every_node_json_with_the_chain_derived_address() {
         chain_id: "viper-pq-ceremony-test".into(),
         validators: 1,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -511,6 +518,7 @@ fn a_service_account_with_a_malformed_public_key_is_rejected() {
         chain_id: "viper-pq-ceremony-test".into(),
         validators: 1,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -536,6 +544,7 @@ fn only_the_validator_node_json_carries_signing_seeds() {
         chain_id: "viper-seed-scope-test".into(),
         validators: 2,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -563,9 +572,15 @@ fn only_the_validator_node_json_carries_signing_seeds() {
     let validator = values["chainNode"]["validator"]["config"]["nodeJson"]
         .as_str()
         .unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(validator).unwrap();
+    let entries = parsed["devnet"]["validators"].as_array().unwrap();
     assert!(
-        validator.contains("commit_seed_hex"),
-        "the validator keeps its seeds"
+        entries[0].get("commit_seed_hex").is_none(),
+        "the first validator's seed travels only in the consensus Secret"
+    );
+    assert!(
+        entries[1].get("commit_seed_hex").is_some(),
+        "a validator with no Secret of its own keeps its seed in node.json"
     );
 }
 
@@ -575,6 +590,7 @@ fn ceremony_turns_notary_routes_off_on_every_role() {
         chain_id: "viper-pq-ceremony-test".into(),
         validators: 1,
         block_time_ms: 500,
+        idle_block_interval_ms: None,
         genesis_balance: 1_000_000_000,
         image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
         image_tag: "main".into(),
@@ -599,4 +615,47 @@ fn ceremony_turns_notary_routes_off_on_every_role() {
         checked += 1;
     }
     assert!(checked > 0, "no role carried a nodeJson");
+}
+
+/// `--idle-block-interval-ms` reaches every role's node.json, and is absent
+/// when not asked for (the node's default: a block at every tick).
+#[test]
+fn idle_heartbeat_is_written_to_every_role_only_when_set() {
+    let devnet_of = |values: &serde_json::Value, role: &str| -> serde_json::Value {
+        let raw = values["chainNode"][role]["config"]["nodeJson"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{role} nodeJson"));
+        serde_json::from_str::<serde_json::Value>(raw).expect("node.json parses")["devnet"].clone()
+    };
+    let mut cfg = CeremonyConfig {
+        chain_id: "viper-heartbeat-test".into(),
+        validators: 1,
+        block_time_ms: 6000,
+        idle_block_interval_ms: Some(60_000),
+        genesis_balance: 1_000_000_000,
+        image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
+        image_tag: "main".into(),
+        release_name: "viper-test".into(),
+        namespace: "viper".into(),
+        deploy_token: None,
+        service_accounts: vec![],
+    };
+    let (with, _, _) = generate_ceremony_values(&cfg).expect("ceremony");
+    for role in ["validator", "sentry", "full"] {
+        assert_eq!(
+            devnet_of(&with, role)["idle_block_interval_ms"],
+            serde_json::json!(60_000),
+            "{role}"
+        );
+    }
+    cfg.idle_block_interval_ms = None;
+    let (without, _, _) = generate_ceremony_values(&cfg).expect("ceremony");
+    for role in ["validator", "sentry", "full"] {
+        assert!(
+            devnet_of(&without, role)
+                .get("idle_block_interval_ms")
+                .is_none(),
+            "{role}"
+        );
+    }
 }

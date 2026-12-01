@@ -47,6 +47,7 @@ pub struct SnapshotFetchResponse {
     /// Raw output of `RocksDbChainStore::export_checkpoint_bytes`.
     /// Canonical CBOR. Feed directly to `bootstrap_from_external_snapshot`
     /// after validating the embedded `state_root`.
+    #[serde(with = "pqc_types::cbor_bytes")]
     pub snapshot_bytes: Vec<u8>,
     /// Height represented by the checkpoint. `0` when no snapshot is
     /// available. Callers SHOULD cross-check this against the

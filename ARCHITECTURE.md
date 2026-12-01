@@ -1,7 +1,7 @@
 # Architecture
 
 > **Status (2026-11)**: the **as-built** description of the code that runs
-> `viper-testnet-6`, the current public test network (release v0.4.3;
+> `viper-testnet-7`, the current public test network (release v0.5.0;
 > `viper-testnet-1` to `-5` are retired). The protocol architecture is ADR-053 (BlockHeader v1, ForkDigest signing
 > domains, chain-id-bound addresses, hash registry, binary Merkle state tree,
 > sync-committee light client), proven on the private chains that preceded the
@@ -9,7 +9,7 @@
 > "Forward:" with a pointer to their ADR. The normative contract is the `specs/`
 > corpus; this file is the system-level orientation. **Token-economics modules**
 > (transfer, storage fund, equivocation slashing dispatch) sit behind the
-> `token_economics` Cargo feature (a crate default): the `viper-testnet-6` release build has
+> `token_economics` Cargo feature (a crate default): the `viper-testnet-7` release build has
 > them on, with test coins that have no value; a build with `--no-default-features` compiles
 > them out and computes a different state root.
 
@@ -36,7 +36,7 @@ Viper PQ Chain is a post-quantum-native L1 whose product is trust infrastructure
 | Client or wallet | creates signed transactions and manages keys | must be algorithm-aware (`alg_id`, `key_version`) from day one |
 | Gateway or status page | exposes public read APIs and the chain status page | `rpc` nodes serve the read API; the public status page is a separate website outside this repository; it takes no part in consensus |
 
-The infrastructure and deployment model for these roles — runtime (Linux process, systemd), topology, storage layout, secrets handling, and automation — is defined by the Helm chart (`charts/viper-pq-chain/README.md`) (ADR-016 for the original model). The 3-host `viper-research-1` cluster was decommissioned in 2026-07; the current public deployment is `viper-testnet-6` (one validator). Routine ops are described in `docs/operators/RUNBOOK.md`.
+The infrastructure and deployment model for these roles — runtime (Linux process, systemd), topology, storage layout, secrets handling, and automation — is defined by the Helm chart (`charts/viper-pq-chain/README.md`) (ADR-016 for the original model). The 3-host `viper-research-1` cluster was decommissioned in 2026-07; the current public deployment is `viper-testnet-7` (one validator). Routine ops are described in `docs/operators/RUNBOOK.md`.
 
 ## Layered Architecture
 
@@ -145,7 +145,7 @@ Validator set sizing — the launch posture of `viper-testnet-4` (and `viper-tes
 
 | Topology | Validator count | Quorum (2/3+1) | ML-DSA-65 commit | SLH-DSA-SHAKE-192s commit |
 |-------|----------------|----------------|-----------------|---------------|
-| `viper-testnet-4` at genesis, 2026-11-16, retired; `viper-testnet-5` and `viper-testnet-6` were launched the same way (author's validator; outside nodes run as full nodes, validator admission is not open yet) | 1 | 1 | ~3.3 KB | ~16 KB |
+| `viper-testnet-4` at genesis, 2026-11-16, retired; `viper-testnet-5`, `viper-testnet-6` and `viper-testnet-7` were launched the same way (author's validator; outside nodes run as full nodes, validator admission is not open yet) | 1 | 1 | ~3.3 KB | ~16 KB |
 | private chains 2026-04 → 2026-08 (retired) | 3 | 3 | ~10 KB | ~49 KB |
 | Forward: controlled growth | 24 | ~17 | ~56 KB | ~276 KB |
 | Forward: stress ceiling | 50 | ~34 | ~110 KB | ~552 KB |

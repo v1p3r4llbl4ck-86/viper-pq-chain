@@ -3,12 +3,12 @@
 Python client for the REST API of [Viper PQ Chain](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain) nodes.
 
 > **Status**: 0.4.0 follows the API of `pqcd` v0.4.0 and is tested against the public test
-> network `viper-testnet-6`. It is in this repository; the last version on PyPI is 0.3.0, which
-> targets a retired network and does not work against `viper-testnet-6`. Install from source
+> network `viper-testnet-7`. It is in this repository; the last version on PyPI is 0.3.0, which
+> targets a retired network and does not work against `viper-testnet-7`. Install from source
 > until 0.4.0 is on PyPI.
 >
-> `viper-testnet-6` is a test network: its coins (smallest unit: venom) have no value and the
-> network may be reset at any time.
+> `viper-testnet-7` is a test network: its coins (smallest unit: venom) have no value. A release does
+> not reset the network: rules change at a block height (`UPGRADES.md` in the repository).
 
 Requires **Python 3.9+**. No dependencies outside the standard library.
 

@@ -39,6 +39,22 @@ pub fn shake256_32(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// Compute SHA3-384 over the concatenation of `chunks` (FIPS 202).
+///
+/// Chunks are absorbed contiguously without length-prefixing: the caller
+/// frames them. Used where a 384-bit digest is wanted, e.g. the document
+/// batch tree (`pqc_types::batch`).
+pub fn sha3_384(chunks: &[&[u8]]) -> [u8; 48] {
+    use sha3::Digest;
+    let mut hasher = sha3::Sha3_384::new();
+    for c in chunks {
+        Digest::update(&mut hasher, c);
+    }
+    let mut out = [0u8; 48];
+    out.copy_from_slice(&hasher.finalize());
+    out
+}
+
 /// Compute SHAKE-256 over the concatenation of `chunks`, producing `N` output bytes.
 ///
 /// Chunks are absorbed contiguously without length-prefixing — the caller is

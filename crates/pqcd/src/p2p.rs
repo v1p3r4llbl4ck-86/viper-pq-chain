@@ -49,6 +49,9 @@ pub struct InboundBlock {
     /// ask for missing blocks (the publisher may not be dialable).
     pub forwarded_by: Option<PeerId>,
     pub block: StoredBlock,
+    /// The gossip frame this block came in, still waiting for a verdict.
+    /// `None` for a block that did not arrive over gossip.
+    pub validation: Option<pqc_p2p::GossipValidation>,
 }
 
 /// Aggregated inbound libp2p events that need chain-store access.
@@ -106,6 +109,8 @@ pub enum InboundP2pEvent {
     Precommit {
         source: Option<PeerId>,
         vote: SignedVote,
+        /// Gossip frame awaiting the verdict of the vote's signature check.
+        validation: Option<pqc_p2p::GossipValidation>,
     },
     /// A peer published a transaction envelope on the `mempool/txs/1.0.0`
     /// topic. Arrives AFTER `route_event` enforces the SPEC-P2P-002 §4.4
@@ -120,6 +125,8 @@ pub enum InboundP2pEvent {
     Transaction {
         source: Option<PeerId>,
         raw_tx: Vec<u8>,
+        /// Gossip frame awaiting the verdict of mempool admission.
+        validation: Option<pqc_p2p::GossipValidation>,
     },
     /// ADR-054 §Stage 4 — a peer asked us for a single block by its
     /// hash. The application looks up the canonical chain first and
@@ -641,7 +648,17 @@ pub async fn start_libp2p(
                 }
                 event = rx.recv() => {
                     match event {
-                        Some(ev) => route_event(&ev, &validator_peer_ids, &inbound_tx),
+                        Some(ev) => {
+                            if let Some((ticket, verdict)) =
+                                route_event(&ev, &validator_peer_ids, &inbound_tx)
+                            {
+                                // Best effort: if the swarm task is gone the
+                                // frame is simply never forwarded.
+                                let _ = shutdown_handle
+                                    .report_gossip_validation(ticket, verdict)
+                                    .await;
+                            }
+                        }
                         None => {
                             warn!("libp2p swarm event channel closed");
                             return Ok(());
@@ -866,14 +883,29 @@ fn route_event(
     ev: &pqc_p2p::ViperSwarmEvent,
     validator_peer_ids: &HashSet<PeerId>,
     inbound_tx: &mpsc::UnboundedSender<InboundP2pEvent>,
-) {
+) -> Option<(pqc_p2p::GossipValidation, pqc_p2p::GossipVerdict)> {
+    use pqc_p2p::GossipVerdict;
+    // GossipSub holds every inbound frame until the application says what
+    // to do with it (`validate_messages`): forward it, drop it quietly, or
+    // drop it and hold the forwarding peer to account. Two stages. The
+    // structural one is here — right topic, payload that decodes — and a
+    // frame that fails it is refused at once. A block, a vote or a
+    // transaction that passes it travels on to the inbound consumer with
+    // its ticket (`deferred`): the verdict is given there, after the
+    // post-quantum signature inside the frame has been checked against
+    // chain state, so a frame with a forged signature is not relayed even
+    // once.
+    let mut gossip_verdict = None;
     match ev {
         pqc_p2p::ViperSwarmEvent::Message {
             msg: m,
             source,
             forwarded_by,
             topic,
+            validation,
         } => {
+            let mut verdict = GossipVerdict::Accept;
+            let mut deferred = false;
             // SPEC-P2P-002 §4.2 envelope↔topic binding (TASK-179).
             // Defense-in-depth: GossipSub is topic-scoped so a
             // mismatched frame should not reach us, but a buggy
@@ -890,7 +922,7 @@ fn route_event(
                     "libp2p: dropping envelope with msg_type≠topic \
                      (SPEC-P2P-002 §4.2)"
                 );
-                return;
+                return Some((validation.clone(), GossipVerdict::Reject));
             }
 
             // SPEC-P2P-002 §4.4 binding check on the Transaction topic.
@@ -898,6 +930,12 @@ fn route_event(
             // ValidatorUpdate binding follows once the M2 on-chain
             // registry gives us stake-weighted peer scoring (TASK-135
             // onwards).
+            // Gossip envelopes carry no author (R-14: no classical
+            // envelope signature), so the binding is on the peer that
+            // handed the frame to us — the directly connected,
+            // transport-authenticated one. For a validator behind its
+            // sentries that is exactly the set the allow-list names.
+            let source = &Some(*forwarded_by);
             if matches!(m.msg_type, MessageType::Transaction)
                 && !is_tx_admitted(source, validator_peer_ids)
             {
@@ -907,7 +945,9 @@ fn route_event(
                     allow_list_size = validator_peer_ids.len(),
                     "libp2p: dropping Transaction from unbound peer (ValidatorPeerId mismatch)"
                 );
-                return;
+                // Not ours to take, and not the peer's fault either: an
+                // allow-list is local policy. Dropped without a penalty.
+                return Some((validation.clone(), GossipVerdict::Ignore));
             }
 
             info!(
@@ -938,13 +978,24 @@ fn route_event(
                         // (those carry over to the full BFT multi-round
                         // finalizer scope, beyond the M2b scope).
                         if v.msg_type == MSG_TYPE_PRECOMMIT {
-                            let _ = inbound_tx.send(InboundP2pEvent::Precommit {
-                                source: *source,
-                                vote: v,
-                            });
+                            deferred = inbound_tx
+                                .send(InboundP2pEvent::Precommit {
+                                    source: *source,
+                                    vote: v,
+                                    validation: Some(validation.clone()),
+                                })
+                                .is_ok();
+                        } else {
+                            // No node publishes Propose / Prevote votes and
+                            // none consumes them: nothing to check them
+                            // against, so they are not relayed.
+                            verdict = GossipVerdict::Ignore;
                         }
                     }
-                    Err(e) => warn!(error = %e, "libp2p consensus vote decode failed"),
+                    Err(e) => {
+                        verdict = GossipVerdict::Reject;
+                        warn!(error = %e, "libp2p consensus vote decode failed");
+                    }
                 }
             }
             // TASK-172: Transaction gossip → mempool forwarder. The
@@ -960,10 +1011,13 @@ fn route_event(
             if matches!(m.msg_type, MessageType::Transaction) {
                 // Receiver is dropped only on shutdown; a send error at
                 // that point is benign — the node is tearing down.
-                let _ = inbound_tx.send(InboundP2pEvent::Transaction {
-                    source: *source,
-                    raw_tx: m.payload.clone(),
-                });
+                deferred = inbound_tx
+                    .send(InboundP2pEvent::Transaction {
+                        source: *source,
+                        raw_tx: m.payload.clone(),
+                        validation: Some(validation.clone()),
+                    })
+                    .is_ok();
             }
             // TASK-135 step 11: decode Block envelopes and forward to the
             // inbound consumer so it can do height-gap detection against
@@ -982,17 +1036,23 @@ fn route_event(
                             source: *source,
                             forwarded_by: Some(*forwarded_by),
                             block,
+                            validation: Some(validation.clone()),
                         };
                         // Receiver is dropped only on shutdown, at which
                         // point the swarm event loop is also tearing down
                         // — a send error here is benign.
-                        let _ = inbound_tx.send(InboundP2pEvent::Block(Box::new(inbound)));
+                        deferred = inbound_tx
+                            .send(InboundP2pEvent::Block(Box::new(inbound)))
+                            .is_ok();
                     }
-                    Err(e) => warn!(
-                        error = %e,
-                        payload_len = m.payload.len(),
-                        "libp2p block envelope decode failed"
-                    ),
+                    Err(e) => {
+                        verdict = GossipVerdict::Reject;
+                        warn!(
+                            error = %e,
+                            payload_len = m.payload.len(),
+                            "libp2p block envelope decode failed"
+                        );
+                    }
                 }
             }
             // SPEC-LIGHT-CLIENT-001 §5.2 — decode the LightClientAttestation
@@ -1017,6 +1077,7 @@ fn route_event(
                         });
                     }
                     Err(e) => {
+                        verdict = GossipVerdict::Reject;
                         P2P_ENVELOPE_MISMATCH_TOTAL.fetch_add(1, Ordering::Relaxed);
                         warn!(
                             error = e,
@@ -1025,6 +1086,12 @@ fn route_event(
                         );
                     }
                 }
+            }
+            // A deferred frame gets its verdict from the consumer. If the
+            // consumer is gone (shutdown) nobody answers and GossipSub
+            // lets the frame expire unforwarded.
+            if !deferred {
+                gossip_verdict = Some((validation.clone(), verdict));
             }
         }
         pqc_p2p::ViperSwarmEvent::PeerConnected(pid) => {
@@ -1140,6 +1207,7 @@ fn route_event(
             warn!(%peer, %reason, "libp2p block-fetch-by-hash failed");
         }
     }
+    gossip_verdict
 }
 
 #[cfg(test)]

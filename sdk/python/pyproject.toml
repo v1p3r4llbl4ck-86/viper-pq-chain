@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "viper-pqchain"
 version = "0.4.0"
-description = "Python client for the REST API of Viper PQ Chain nodes (post-quantum signatures: ML-DSA, SLH-DSA). 0.4.0 follows pqcd v0.4.0 and the viper-testnet-6 test network."
+description = "Python client for the REST API of Viper PQ Chain nodes (post-quantum signatures: ML-DSA, SLH-DSA). 0.4.0 follows the pqcd API from v0.4.0 on and the viper-testnet-7 test network."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"

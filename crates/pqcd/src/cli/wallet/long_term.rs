@@ -28,7 +28,8 @@ const LT_KEY_ADD_USAGE: &str = "Usage: pqcd wallet lt-key-add <keystore-path> --
 [--activate-in-blocks <n>] [--fee <venom>] [--wait-secs <n>]";
 
 const ATTEST_LT_USAGE: &str = "Usage: pqcd wallet attest-lt <keystore-path> --node <url> \
-(--file <path> | --fingerprint <hex>) [--hash sha3-384|sha-384|sha3-512|sha-512] \
+(--file <path> | --fingerprint <hex> | --batch <batch.json>) \
+[--hash sha3-384|sha-384|sha3-512|sha-512] \
 [--type <name|0xNNNN>] [--subject <hex32>] [--schema <hex32>] [--metadata-hash <hex32>] \
 [--expires-at <height>] [--fee <venom>] [--wait-secs <n>]";
 
@@ -43,7 +44,7 @@ const FEE_MARGIN_PERCENT: u64 = 15;
 
 // ── Node access ─────────────────────────────────────────────────────────────
 
-struct Node {
+pub(super) struct Node {
     base: String,
     http: reqwest::Client,
 }
@@ -62,14 +63,14 @@ struct AccountInfo {
 }
 
 impl Node {
-    fn new(url: &str) -> Self {
+    pub(super) fn new(url: &str) -> Self {
         Self {
             base: url.trim_end_matches('/').to_string(),
             http: reqwest::Client::new(),
         }
     }
 
-    async fn get_json(&self, path: &str) -> Result<Option<serde_json::Value>> {
+    pub(super) async fn get_json(&self, path: &str) -> Result<Option<serde_json::Value>> {
         let url = format!("{}{path}", self.base);
         let resp = self
             .http
@@ -89,7 +90,7 @@ impl Node {
     }
 
     /// `(chain_id, height, fork_digest)` from `/v1/status`.
-    async fn status(&self) -> Result<(Vec<u8>, u64, pqc_types::ForkDigest)> {
+    pub(super) async fn status(&self) -> Result<(Vec<u8>, u64, pqc_types::ForkDigest)> {
         let body = self
             .get_json("/v1/status")
             .await?
@@ -177,6 +178,17 @@ impl Node {
         Ok(pqc_crypto::shake256_32(signed_cbor))
     }
 
+    /// The node's idle heartbeat in seconds (`/v1/status`
+    /// `idle_block_interval_ms`), `None` when it builds a block at every tick
+    /// or is older than the setting.
+    async fn idle_block_interval_secs(&self) -> Result<Option<u64>> {
+        Ok(self
+            .get_json("/v1/status")
+            .await?
+            .and_then(|body| body["idle_block_interval_ms"].as_u64())
+            .map(|ms| ms.div_ceil(1_000)))
+    }
+
     /// Seconds since the block at `height` was produced, by the local clock.
     /// `None` when the node cannot serve the block.
     async fn block_age_secs(&self, height: u64) -> Result<Option<u64>> {
@@ -215,9 +227,16 @@ impl Node {
 /// halted): a height read from it is not the chain's height.
 const STALE_TIP_SECS: u64 = 120;
 
+/// Default of `--activate-in-blocks`: how many blocks after the node's tip a
+/// new key becomes active. The margin lets the transaction land first.
+const ACTIVATE_IN_BLOCKS: u64 = 10;
+/// The same on a network with an idle heartbeat.
+const ACTIVATE_IN_BLOCKS_IDLE_HEARTBEAT: u64 = 3;
+
 /// What to tell the user when the node's tip block is `age_secs` old, if anything.
-fn stale_tip_error(height: u64, age_secs: u64) -> Option<String> {
-    (age_secs > STALE_TIP_SECS).then(|| {
+/// `idle_secs` is the network's idle heartbeat: a tip that old is normal there.
+fn stale_tip_error(height: u64, age_secs: u64, idle_secs: u64) -> Option<String> {
+    (age_secs > STALE_TIP_SECS.saturating_add(idle_secs)).then(|| {
         format!(
             "the node's last block (height {height}) is {age_secs}s old: it is still catching \
              up with the chain, or the chain is halted. An activation height counted from it \
@@ -234,13 +253,13 @@ fn read_passphrase() -> Result<String> {
     rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")
 }
 
-fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {
+pub(super) fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {
     args.get(i + 1)
         .map(String::as_str)
         .with_context(|| format!("{flag} requires a value"))
 }
 
-fn parse_hex32(value: &str, flag: &str) -> Result<[u8; 32]> {
+pub(super) fn parse_hex32(value: &str, flag: &str) -> Result<[u8; 32]> {
     let bytes = hex::decode(value.trim_start_matches("0x"))
         .with_context(|| format!("{flag} must be hex"))?;
     <[u8; 32]>::try_from(bytes.as_slice())
@@ -298,7 +317,7 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
 
     let ks_path = args.get(3).context(LT_KEY_ADD_USAGE)?;
     let mut node_url: Option<String> = None;
-    let mut activate_in_blocks: u64 = 10;
+    let mut activate_in_blocks: Option<u64> = None;
     let mut fee_override: Option<u64> = None;
     let mut wait_secs: u64 = 60;
     let mut i = 4;
@@ -307,9 +326,11 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
         match flag {
             "--node" => node_url = Some(flag_value(args, i, flag)?.to_string()),
             "--activate-in-blocks" => {
-                activate_in_blocks = flag_value(args, i, flag)?
-                    .parse()
-                    .context("--activate-in-blocks must be a number of blocks")?;
+                activate_in_blocks = Some(
+                    flag_value(args, i, flag)?
+                        .parse()
+                        .context("--activate-in-blocks must be a number of blocks")?,
+                );
             }
             "--fee" => {
                 fee_override = Some(
@@ -328,6 +349,15 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
         i += 2;
     }
     let node = Node::new(&node_url.context("--node <url> is required")?);
+    // On a network with an idle heartbeat this transaction is built into the
+    // next block, and every block after it may be a heartbeat away: a short
+    // margin is enough and a long one is minutes of waiting.
+    let idle_secs = node.idle_block_interval_secs().await?;
+    let activate_in_blocks = activate_in_blocks.unwrap_or(if idle_secs.is_some() {
+        ACTIVATE_IN_BLOCKS_IDLE_HEARTBEAT
+    } else {
+        ACTIVATE_IN_BLOCKS
+    });
     if activate_in_blocks == 0 {
         bail!("--activate-in-blocks must be at least 1: a key cannot activate in the past");
     }
@@ -342,7 +372,7 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
     // The key activates `activate_in_blocks` after the height read here: a
     // node that is behind would put that height in the chain's past.
     if let Some(age) = node.block_age_secs(height).await? {
-        if let Some(msg) = stale_tip_error(height, age) {
+        if let Some(msg) = stale_tip_error(height, age, idle_secs.unwrap_or(0)) {
             bail!(msg);
         }
     }
@@ -461,7 +491,7 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
 
 // ── attest-lt ───────────────────────────────────────────────────────────────
 
-fn parse_fingerprint_alg(name: &str) -> Result<FingerprintAlg> {
+pub(super) fn parse_fingerprint_alg(name: &str) -> Result<FingerprintAlg> {
     match name {
         "sha3-384" => Ok(FingerprintAlg::Sha3_384),
         "sha-384" | "sha384" => Ok(FingerprintAlg::Sha384),
@@ -481,7 +511,7 @@ fn parse_attestation_type(value: &str) -> Result<u16> {
 }
 
 /// Hash a file with `alg`, streaming: the file may be larger than memory.
-fn fingerprint_file(path: &std::path::Path, alg: FingerprintAlg) -> Result<Vec<u8>> {
+pub(super) fn fingerprint_file(path: &std::path::Path, alg: FingerprintAlg) -> Result<Vec<u8>> {
     use sha2::Digest;
     use std::io::Read;
 
@@ -533,6 +563,9 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
     let mut node_url: Option<String> = None;
     let mut file: Option<String> = None;
     let mut fingerprint_hex: Option<String> = None;
+    let mut batch_path: Option<String> = None;
+    let mut hash_set = false;
+    let mut schema_set = false;
     let mut hash_name = "sha3-384".to_string();
     let mut type_name = "document_notarization".to_string();
     let mut subject: Option<[u8; 32]> = None;
@@ -549,10 +582,17 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
             "--node" => node_url = Some(value.to_string()),
             "--file" => file = Some(value.to_string()),
             "--fingerprint" => fingerprint_hex = Some(value.to_string()),
-            "--hash" => hash_name = value.to_string(),
+            "--batch" => batch_path = Some(value.to_string()),
+            "--hash" => {
+                hash_set = true;
+                hash_name = value.to_string();
+            }
             "--type" => type_name = value.to_string(),
             "--subject" => subject = Some(parse_hex32(value, flag)?),
-            "--schema" => schema_id = parse_hex32(value, flag)?,
+            "--schema" => {
+                schema_set = true;
+                schema_id = parse_hex32(value, flag)?;
+            }
             "--metadata-hash" => metadata_hash = Some(parse_hex32(value, flag)?),
             "--expires-at" => {
                 expires_at_height = Some(
@@ -574,7 +614,24 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
     let node = Node::new(&node_url.context("--node <url> is required")?);
     let fingerprint_alg = parse_fingerprint_alg(&hash_name)?;
     let attestation_type = parse_attestation_type(&type_name)?;
+    // A batch: the fingerprint is the root of the tree over its documents,
+    // recomputed here from the batch file, and the schema says so.
+    let batch = match &batch_path {
+        Some(path) => {
+            if file.is_some() || fingerprint_hex.is_some() || hash_set || schema_set {
+                bail!("--batch sets the fingerprint, its hash and the schema: do not combine it with --file, --fingerprint, --hash or --schema");
+            }
+            let loaded = super::batch::load_batch(std::path::Path::new(path))?;
+            if let Some(existing) = &loaded.already_anchored {
+                bail!("this batch is already anchored: attestation {existing}");
+            }
+            schema_id = pqc_types::batch::batch_schema_id();
+            Some(loaded)
+        }
+        None => None,
+    };
     let fingerprint = match (&file, &fingerprint_hex) {
+        _ if batch.is_some() => batch.as_ref().map(|b| b.root.to_vec()).unwrap_or_default(),
         (Some(path), None) => fingerprint_file(std::path::Path::new(path), fingerprint_alg)?,
         (None, Some(hexval)) => {
             let bytes = hex::decode(hexval.trim_start_matches("0x"))
@@ -589,7 +646,7 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
             }
             bytes
         }
-        _ => bail!("give exactly one of --file and --fingerprint\n{ATTEST_LT_USAGE}"),
+        _ => bail!("give exactly one of --file, --fingerprint and --batch\n{ATTEST_LT_USAGE}"),
     };
 
     let ks = Keystore::load(std::path::Path::new(ks_path))?;
@@ -683,7 +740,32 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
     );
     println!("fee: {}", tx.fee);
     println!("attestation_id: {}", hex::encode(tx_hash));
-    report_inclusion(&node, &tx_hash, wait_secs).await
+    let (Some(batch), Some(batch_path)) = (batch, batch_path) else {
+        return report_inclusion(&node, &tx_hash, wait_secs).await;
+    };
+
+    // A batch: once the attestation is in a block, name it in every proof,
+    // so a document's owner needs nothing but the document and its proof.
+    println!("documents in the batch: {}", batch.documents);
+    let chain_name = String::from_utf8_lossy(&tx.chain_id).into_owned();
+    let dir = std::path::Path::new(&batch_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    println!("tx_hash: {}", hex::encode(tx_hash));
+    if wait_secs > 0 && node.wait_for(&tx_hash, wait_secs).await? {
+        println!("included in a block");
+        let stamped = super::batch::stamp_batch(dir, &chain_name, &tx_hash)?;
+        println!("stamped: {stamped} proofs under {}", dir.display());
+    } else {
+        println!(
+            "not seen in a block yet. Once /v1/attestations/{} answers, run:\n  pqcd batch stamp {} --attestation {} --chain {chain_name}",
+            hex::encode(tx_hash),
+            dir.display(),
+            hex::encode(tx_hash)
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -778,9 +860,12 @@ mod tests {
     }
     #[test]
     fn a_fresh_tip_is_accepted_and_an_old_one_refused() {
-        assert!(stale_tip_error(100, 0).is_none());
-        assert!(stale_tip_error(100, STALE_TIP_SECS).is_none());
-        let msg = stale_tip_error(100, STALE_TIP_SECS + 1).expect("stale");
+        assert!(stale_tip_error(100, 0, 0).is_none());
+        assert!(stale_tip_error(100, STALE_TIP_SECS, 0).is_none());
+        // An idle heartbeat of 60 s makes a tip up to 60 s older normal.
+        assert!(stale_tip_error(100, STALE_TIP_SECS + 60, 60).is_none());
+        assert!(stale_tip_error(100, STALE_TIP_SECS + 61, 60).is_some());
+        let msg = stale_tip_error(100, STALE_TIP_SECS + 1, 0).expect("stale");
         assert!(msg.contains("height 100") && msg.contains("121s old"));
     }
 }

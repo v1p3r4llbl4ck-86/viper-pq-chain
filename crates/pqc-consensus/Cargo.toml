@@ -11,7 +11,7 @@ publish = false
 pqc-crypto  = { path = "../pqc-crypto", features = ["ml-dsa-backend"] }
 pqc-mempool = { path = "../pqc-mempool", default-features = false }
 pqc-tx      = { path = "../pqc-tx", default-features = false }
-pqc-types   = { path = "../pqc-types", default-features = false }
+pqc-types   = { path = "../pqc-types", default-features = false, features = ["serde"] }
 pqc-state   = { path = "../pqc-state", default-features = false }
 pqc-light-client = { path = "../pqc-light-client" }
 ciborium.workspace = true

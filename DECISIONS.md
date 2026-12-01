@@ -2683,3 +2683,66 @@ archival overlay, ADR-045).
 - Not addressed here: the Ed25519 GossipSub envelope (R-14), the single validator, the missing
   external audit, and legal value under eIDAS, which no cryptographic change provides — that
   needs a qualified trust service provider.
+
+---
+
+## ADR-075 - Rules Change At A Block Height; The Network Is Not Reset
+
+**Date:** 2026-12-01 · **Status:** Accepted · Ships with the genesis of `viper-testnet-7`
+
+### Context
+
+Every incompatible change so far was shipped as a new network: a new chain id, a new genesis,
+every balance and every attestation gone. Six test networks in three months. A chain whose
+purpose is to keep records for decades cannot work that way, and the earlier text that promised
+"activation by fork digest" (P-COMPAT-001) was never implemented: nothing in the code could
+switch rules at a height.
+
+### Decision
+
+1. **A rules version per height.** A network has an upgrade schedule (`pqc_types::upgrade`):
+   version 1 from block 0, then each later version from its activation height. Versions are
+   consecutive and heights strictly increasing.
+2. **The block says which rules it was built under.** `header_version`, already part of the
+   header and of the block hash, is the rules version. Assembly stamps the version the schedule
+   gives for that height; block import and proposal voting refuse any other. Votes are over block
+   hashes, so a validator cannot sign a block of the wrong version without the hash showing it.
+3. **The schedule of a public network is compiled in** (`BUILTIN_SCHEDULES`, keyed by chain id)
+   and cannot be changed from configuration. `devnet.upgrades` exists for private and test
+   networks. `UPGRADES.md` is the human-readable registry; a test fails when it and the compiled
+   schedule differ, so no release can carry an upgrade that is not written there.
+4. **A node that does not know a scheduled version stops.** It refuses the first block of the
+   version it cannot apply, keeps its state at the last block it understood, and tells the
+   operator to install a newer build. It neither follows nor forks off silently.
+5. **The fork digest does not change at an upgrade.** It identifies the chain (chain id and
+   genesis), and it is the signing domain of every transaction: changing it at a boundary would
+   invalidate transactions signed before it and split the peer-to-peer network at the handshake
+   instead of at the block. The rules version carries the "which rules" information instead.
+   This supersedes the P-COMPAT-001 wording.
+
+### Evidence
+
+- `crates/pqcd/tests/upgrade_boundary.rs`: a producer crosses a boundary, a late joiner replays
+  the chain through it, a node without the schedule stops at it.
+- `scripts/upgrade-rehearsal.py`, run on 2026-12-01 with two separately built binaries on a
+  private network: validator upgraded first, the node left on the old binary stopped at
+  boundary − 1 with the error above, was upgraded in place and caught up, a third node synced
+  from an empty disk across the boundary; the three state roots were equal.
+
+### Consequences
+
+- An upgrade is a release that (a) contains the new rules behind `rules_version >= N`, (b) adds
+  a line to `BUILTIN_SCHEDULES` and to `UPGRADES.md` with an activation height far enough ahead
+  for operators to install it. Validators that have not upgraded by that height stop; with fewer
+  than a quorum upgraded, the chain halts at the boundary until they do. There is no on-chain
+  vote: who decides an upgrade is, today, the author of the release.
+- Code that changes behaviour must branch on the rules version of the block being built or
+  replayed, and the old branch must stay forever: a node syncing from genesis replays old blocks
+  under old rules. The state crate does not see the rules version yet; the first real upgrade
+  has to thread it through `apply_*` and the recovery replay.
+- The first schedule entry that is not a test has not been written. Until one activates on a
+  running network, "the network is never reset" is a mechanism that has been rehearsed, not a
+  track record.
+- Changes that are not consensus rules do not need this: the idle heartbeat
+  (`devnet.idle_block_interval_ms`) and document batches (`specs/document-batch.md`) are node
+  policy and client convention respectively.

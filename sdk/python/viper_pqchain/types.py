@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 #: Chain id of the public test network.
-DEFAULT_CHAIN_ID: str = "viper-testnet-6"
+DEFAULT_CHAIN_ID: str = "viper-testnet-7"
 
 #: Hex encoding of the UTF-8 bytes of :data:`DEFAULT_CHAIN_ID`.
 DEFAULT_CHAIN_ID_HEX: str = "76697065722d746573746e65742d36"

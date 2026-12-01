@@ -315,16 +315,15 @@ async fn transaction_bytes_roundtrip_over_gossip_realistic_size() {
     handle_b.shutdown().await;
 }
 
-/// SPEC-P2P-002 §4.4 — gossipsub `MessageAuthenticity::Signed` MUST
-/// populate `ViperSwarmEvent::Message.source` with the publisher's
-/// libp2p PeerId. This is the plumbing the M1 ValidatorPeerId binding
-/// check relies on: without a `Some(source)`, pqcd cannot cross-check
-/// the publisher against its pinned validator allow-list (TASK-137
-/// part B). Regression guard — if someone flips back to `Anonymous`
-/// authenticity this test must fail before a silent binding bypass
-/// ships to devnet.
+/// R-14 — gossip envelopes carry no author and no classical signature
+/// (`MessageAuthenticity::Anonymous`, `ValidationMode::Anonymous`):
+/// `ViperSwarmEvent::Message.source` is `None`, and the peer a receiver
+/// can hold to account is the directly connected one, in `forwarded_by`.
+/// The transaction allow-list in pqcd binds on `forwarded_by`. Regression
+/// guard: if someone flips back to `Signed`, an Ed25519 signature is on
+/// the gossip path again and this test fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn gossipsub_message_source_is_publisher_peer_id() {
+async fn gossip_envelope_is_unsigned_and_names_the_forwarding_peer() {
     let _ = tracing_subscriber::fmt::try_init();
 
     let port_a = reserve_port(37900);
@@ -362,9 +361,15 @@ async fn gossipsub_message_source_is_publisher_peer_id() {
     let deadline = Duration::from_secs(20);
     let source_on_b = timeout(deadline, async {
         while let Some(ev) = rx_b.recv().await {
-            if let ViperSwarmEvent::Message { msg, source, .. } = ev {
+            if let ViperSwarmEvent::Message {
+                msg,
+                source,
+                forwarded_by,
+                ..
+            } = ev
+            {
                 if msg.msg_type == MessageType::Transaction {
-                    return source;
+                    return Some((source, forwarded_by));
                 }
             }
         }
@@ -374,11 +379,15 @@ async fn gossipsub_message_source_is_publisher_peer_id() {
     .ok()
     .flatten();
 
+    let (source, forwarded_by) = source_on_b.expect("B must receive A's transaction");
     assert_eq!(
-        source_on_b,
-        Some(peer_id_a),
-        "B must see A's PeerId as the gossip source — required for \
-         ValidatorPeerId binding (TASK-137)"
+        source, None,
+        "an unsigned envelope names no author (R-14: no Ed25519 on gossip)"
+    );
+    assert_eq!(
+        forwarded_by, peer_id_a,
+        "B must see A as the peer that handed the frame over — the \
+         ValidatorPeerId binding is on this field"
     );
 
     handle_a.shutdown().await;

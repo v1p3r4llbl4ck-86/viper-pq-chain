@@ -16,13 +16,13 @@
 #      with --systemd.
 #
 # THIS IS A TEST NETWORK. Its coins are test coins: no value, not for sale, free from the
-# faucet, wiped at every reset. It can be reset at any time (a reset means a new chain id
-# and a new genesis — re-run this script).
+# faucet. A release does not reset it: rules change at a block height (UPGRADES.md in the
+# repository), and a node on an old release stops at the boundary and says so.
 #
 # Options:
 #   --dir DIR        where config, data and the binary go (default: ~/.viper-testnet,
 #                    or /var/lib/viper-testnet with --systemd)
-#   --network NAME   network to join (default: viper-testnet-6)
+#   --network NAME   network to join (default: viper-testnet-7)
 #   --version vX.Y.Z release to download (default: latest)
 #   --systemd        install and start a systemd unit (root only)
 #   --api-public     bind the read API on 0.0.0.0 instead of 127.0.0.1
@@ -31,7 +31,7 @@
 set -euo pipefail
 
 REPO="v1p3r4llbl4ck-86/viper-pq-chain"
-NETWORK="viper-testnet-6"
+NETWORK="viper-testnet-7"
 DIR=""
 VERSION="latest"
 SYSTEMD=0

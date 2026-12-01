@@ -46,11 +46,12 @@ pub mod transport;
 
 pub use block_fetch::{
     BlockFetchRequest, BlockFetchRequestError, BlockFetchResponse, MAX_BLOCKS_PER_REQUEST,
+    MAX_BLOCK_FETCH_RESPONSE_BYTES,
 };
 pub use block_fetch_by_hash::{BlockFetchByHashRequest, BlockFetchByHashResponse};
 pub use config::{NodeRole, P2pConfig};
 pub use error::P2pError;
-pub use message::{GossipMessage, MessageType};
+pub use message::{GossipMessage, MessageType, MAX_BLOCK_TX_BYTES, MAX_GOSSIP_FRAME_BYTES};
 pub use peer::{validator_peer_id_matches, PeerInfo, ValidatorPeerId};
 pub use protocols::Protocols;
 pub use snapshot_fetch::{SnapshotFetchRequest, SnapshotFetchResponse};
@@ -63,6 +64,7 @@ pub use topics::Topics;
 pub use libp2p::{identity::Keypair, multiaddr::Protocol, Multiaddr, PeerId};
 #[cfg(feature = "libp2p-backend")]
 pub use swarm::{
-    spawn as spawn_swarm, BlockFetchByHashRequestId, BlockFetchRequestId, SnapshotFetchRequestId,
-    SwarmCommand, SwarmEventRx, SwarmHandle, ViperSwarmEvent,
+    spawn as spawn_swarm, BlockFetchByHashRequestId, BlockFetchRequestId, GossipValidation,
+    GossipVerdict, SnapshotFetchRequestId, SwarmCommand, SwarmEventRx, SwarmHandle,
+    ViperSwarmEvent,
 };

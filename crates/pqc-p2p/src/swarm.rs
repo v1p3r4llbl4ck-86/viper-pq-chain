@@ -68,10 +68,35 @@ pub type SnapshotFetchRequestId = u64;
 /// pattern as [`BlockFetchRequestId`]. ADR-054 §Stage 4.
 pub type BlockFetchByHashRequestId = u64;
 
+/// What the application decided about an inbound gossip frame. GossipSub
+/// holds every frame back until it hears one of these (`validate_messages`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GossipVerdict {
+    /// Valid: deliver and forward to the mesh.
+    Accept,
+    /// Invalid: do not forward, and count it against the forwarding peer's
+    /// score (P4, invalid message deliveries).
+    Reject,
+    /// Not forwarded, no penalty: nothing wrong with the frame, this node
+    /// simply does not relay it.
+    Ignore,
+}
+
+/// Handle on one inbound gossip frame awaiting a [`GossipVerdict`]. Opaque:
+/// it comes out of [`ViperSwarmEvent::Message`] and goes back through
+/// [`SwarmHandle::report_gossip_validation`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GossipValidation(Box<(gossipsub::MessageId, PeerId)>);
+
 /// Commands sent from the application to the swarm task.
 #[derive(Debug)]
 pub enum SwarmCommand {
     Publish(GossipMessage),
+    /// Verdict on an inbound gossip frame (see [`GossipVerdict`]).
+    ReportGossipValidation {
+        ticket: GossipValidation,
+        verdict: GossipVerdict,
+    },
     Dial(Multiaddr),
     /// Initiate a block-fetch request against a specific peer.
     /// TASK-135 step 12 — the application MUST have validated the
@@ -124,16 +149,12 @@ pub enum SwarmCommand {
 pub enum ViperSwarmEvent {
     /// A decoded gossip envelope from a subscribed topic.
     ///
-    /// `source` is the `PeerId` of the original publisher as reported by
-    /// gossipsub when `MessageAuthenticity::Signed` is in effect. It is
-    /// `None` for anonymous or unsigned flooding — those MUST be treated
-    /// as untrusted. The peer that *forwarded* us the message
+    /// `source` is always `None`: gossip envelopes carry no author and no
+    /// envelope signature (R-14). The peer that *forwarded* the message
     /// (`propagation_source`) is surfaced separately as `forwarded_by`:
-    /// binding checks (SPEC-P2P-002 §4.4 ValidatorPeerId) apply to the
-    /// publisher, never to the relay hop, but follow-up requests
-    /// (block-fetch) must go to `forwarded_by` — it is a peer we are
-    /// connected to, while the publisher may be a validator that sits
-    /// behind a sentry and cannot be dialled.
+    /// binding checks (SPEC-P2P-002 §4.4 ValidatorPeerId) and follow-up
+    /// requests (block-fetch) both go by `forwarded_by` — a peer we are
+    /// connected to and whose transport identity we have checked.
     ///
     /// `topic` is the GossipSub topic string the frame arrived on (the
     /// hash rendered back to its human form, e.g.
@@ -148,6 +169,9 @@ pub enum ViperSwarmEvent {
         source: Option<PeerId>,
         forwarded_by: PeerId,
         topic: String,
+        /// Ticket for the verdict this frame is waiting on. A frame nobody
+        /// reports on is never forwarded.
+        validation: GossipValidation,
     },
     /// First connection to `PeerId` established (further parallel
     /// connections — e.g. QUIC and TCP to the same peer — do not repeat it).
@@ -245,6 +269,19 @@ impl SwarmHandle {
     pub async fn publish(&self, msg: GossipMessage) -> Result<(), P2pError> {
         self.cmd_tx
             .send(SwarmCommand::Publish(msg))
+            .await
+            .map_err(|_| P2pError::Transport("swarm task stopped".into()))
+    }
+
+    /// Tell GossipSub what to do with an inbound frame: forward it, drop
+    /// it, or drop it and penalise the peer that forwarded it.
+    pub async fn report_gossip_validation(
+        &self,
+        ticket: GossipValidation,
+        verdict: GossipVerdict,
+    ) -> Result<(), P2pError> {
+        self.cmd_tx
+            .send(SwarmCommand::ReportGossipValidation { ticket, verdict })
             .await
             .map_err(|_| P2pError::Transport("swarm task stopped".into()))
     }
@@ -581,6 +618,20 @@ async fn run_loop(
                     SwarmCommand::Publish(msg) => {
                         publish_message(&mut swarm, msg, &subscribed_topics, &topics);
                     }
+                    SwarmCommand::ReportGossipValidation { ticket, verdict } => {
+                        let acceptance = match verdict {
+                            GossipVerdict::Accept => gossipsub::MessageAcceptance::Accept,
+                            GossipVerdict::Reject => gossipsub::MessageAcceptance::Reject,
+                            GossipVerdict::Ignore => gossipsub::MessageAcceptance::Ignore,
+                        };
+                        // `false` = the frame already left the message
+                        // cache (verdict arrived too late); nothing to do.
+                        let _ = swarm.behaviour_mut().gossipsub.report_message_validation_result(
+                            &ticket.0 .0,
+                            &ticket.0 .1,
+                            acceptance,
+                        );
+                    }
                     SwarmCommand::Dial(addr) => {
                         if let Err(e) = swarm.dial(addr.clone()) {
                             warn!("dial {addr}: {e}");
@@ -798,18 +849,17 @@ async fn handle_swarm_event(
     // sub-behaviour callbacks (e.g. `send_response` on block-fetch) can
     // still run, but we deliberately never hand the `&mut Swarm` out
     // past this function — that's what `pending_inbound` is for.
-    let _ = swarm; // suppress unused-param warning when arms don't touch it
     match event {
         SwarmEvent::Behaviour(bev) => match bev {
             ViperBehaviourEvent::Gossipsub(gossipsub::Event::Message {
                 propagation_source,
+                message_id,
                 message,
-                ..
             }) => {
-                // `message.source` is populated iff the publisher signed the
-                // envelope with its libp2p identity (MessageAuthenticity::Signed).
-                // The ValidatorPeerId binding check downstream treats `None`
-                // as untrusted regardless of payload content.
+                // Envelopes are unsigned and carry no author
+                // (ValidationMode::Anonymous, R-14), so `message.source` is
+                // always `None`. The peer a receiver can hold to account is
+                // `propagation_source`, surfaced as `forwarded_by`.
                 let source = message.source;
                 // Topic the frame arrived on. GossipSub drops the hash
                 // preimage before delivery (TopicHash is opaque) so this
@@ -830,10 +880,26 @@ async fn handle_swarm_event(
                                 source,
                                 forwarded_by: propagation_source,
                                 topic,
+                                validation: GossipValidation(Box::new((
+                                    message_id,
+                                    propagation_source,
+                                ))),
                             })
                             .await;
                     }
-                    Err(e) => warn!("gossip decode: {e}"),
+                    Err(e) => {
+                        // Not a Viper envelope at all: never forwarded, and
+                        // it counts against the peer that sent it.
+                        warn!("gossip decode: {e}");
+                        let _ = swarm
+                            .behaviour_mut()
+                            .gossipsub
+                            .report_message_validation_result(
+                                &message_id,
+                                &propagation_source,
+                                gossipsub::MessageAcceptance::Reject,
+                            );
+                    }
                 }
             }
             ViperBehaviourEvent::Gossipsub(ev) => {

@@ -20,10 +20,11 @@ chain can retire an algorithm without retiring its accounts.
 
 ## Status — public TEST network
 
-> **`viper-testnet-6` is a test network.** Its coins are test coins: they have no value, cannot be
-> bought or sold, are given out for free by the faucet and are wiped at every reset. Nothing here
-> is an offer of a crypto-asset or an investment. No guarantees: the network can be reset at any
-> time (a reset is a new chain id and a new genesis). Run a node, break it, open issues.
+> **`viper-testnet-7` is a test network.** Its coins are test coins: they have no value, cannot be
+> bought or sold and are given out for free by the faucet. Nothing here is an offer of a
+> crypto-asset or an investment. A release does not reset the network: rules change at a block
+> height, written in [UPGRADES.md](UPGRADES.md) before they ship. No guarantees beyond that: it is
+> run by one operator with one validator, and it can stop. Run a node, break it, open issues.
 
 **Try it — one command, Linux x86_64 with glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+):**
 
@@ -32,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/mai
 ```
 
 It needs [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/): it downloads the latest release, verifies the Sigstore signature that this repository's release workflow put on `SHA256SUMS`, checks the tarball, the genesis and a ready `full` node config
-against it (copies of [`genesis/viper-testnet-6/`](genesis/README.md)), generates the node's
+against it (copies of [`genesis/viper-testnet-7/`](genesis/README.md)), generates the node's
 secret identity salts and prints the start command (`--systemd` installs a unit instead). Read the
 script first — it is about 200 lines. Your node then shows up in the counter on the
 [status page](https://agwswebconsulting.it/en/viper-pq-chain/network/) (IT: [/it/viper-pq-chain/rete/](https://agwswebconsulting.it/it/viper-pq-chain/rete/)). Other ways in (container image, build from source, other roles) are in
@@ -57,8 +58,10 @@ Earlier networks — `viper-pq-1`, `viper-research-1`, an internal lab, `viper-t
 `viper-testnet-2` (2026-08-25 → 2026-09-23), `viper-testnet-3` (2026-11-16, reset the
 same day: its state could not be rebuilt from the published genesis, so no outside node could
 join — see CHANGELOG 0.2.3) `viper-testnet-4` (replaced by `viper-testnet-5` with release
-v0.3.0, which switched the test coins on) and `viper-testnet-5` (2026-11-28 → 2026-11-30, replaced
-with release v0.4.0, which is not compatible with it: see CHANGELOG 0.4.0) — are retired; what they taught is in
+v0.3.0, which switched the test coins on) `viper-testnet-5` (2026-11-28 → 2026-11-30, replaced
+with release v0.4.0, which is not compatible with it: see CHANGELOG 0.4.0) and `viper-testnet-6`
+(2026-11-30 → 2026-12-01, replaced with release v0.5.0: the last network replaced by a new genesis,
+see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 [KNOWN-ISSUES.md](KNOWN-ISSUES.md) and [ROADMAP.md](ROADMAP.md).
 
 ## What is in the repository
@@ -75,7 +78,7 @@ with release v0.4.0, which is not compatible with it: see CHANGELOG 0.4.0) — a
 | `specs/` | the normative protocol contract | CC BY 4.0 |
 | `charts/viper-pq-chain`, `deploy/ansible`, `docker/` | Kubernetes chart (one StatefulSet per role), systemd path, images | BUSL-1.1 |
 | `configs/` | reference `node.json` per role and the local devnet set | BUSL-1.1 |
-| `sdk/typescript`, `sdk/python` | client SDKs: read client, fee estimate, no signing. 0.4.0 follows the v0.4.0 API and is tested against `viper-testnet-6`; npm / PyPI still carry 0.3.0, which does not work against it — install from this repository | Apache-2.0 |
+| `sdk/typescript`, `sdk/python` | client SDKs: read client, fee estimate, no signing. 0.4.0 follows the API of v0.4.0 and later; npm / PyPI still carry 0.3.0, which does not work against it — install from this repository | Apache-2.0 |
 | `tests/acvp`, `fuzz/` | ACVP conformance vectors; cargo-fuzz targets | Apache-2.0 / BUSL-1.1 |
 | `vendor/` | patched `libp2p-tls`, `libp2p-quic` (post-quantum handshake), `slh-dsa` | upstream |
 
@@ -86,7 +89,7 @@ with release v0.4.0, which is not compatible with it: see CHANGELOG 0.4.0) — a
 | transactions, consensus | ML-DSA-65 (default), ML-DSA-87 | ML-DSA-44 allowed for transactions only (ADR-046) |
 | consensus fallback, archival overlay | SLH-DSA-SHAKE-192s, -256s | hash-based; priced ~60× higher per verification |
 | long-lived attestations | ML-DSA-65/87 **and** SLH-DSA-SHAKE-192s/256s, 384- or 512-bit fingerprint | two post-quantum signatures of different families, valid only if both verify; no classical algorithm (ADR-074) |
-| P2P transport | QUIC (primary) and TCP/TLS 1.3 (fallback) on libp2p, both with X25519MLKEM768 hybrid key exchange (`hybrid-kem-tls`); ML-KEM-768 sessions | the GossipSub envelope is still Ed25519 (R-14) |
+| P2P transport | QUIC (primary) and TCP/TLS 1.3 (fallback) on libp2p, both with X25519MLKEM768 hybrid key exchange (`hybrid-kem-tls`); ML-KEM-768 sessions | gossip frames carry no classical signature (v0.5.0); the libp2p peer identity is still Ed25519 (R-14) |
 | hashing | SHA3 / SHAKE with a hash registry | upgradable through governance, never by reset |
 | encoding | deterministic CBOR (RFC 8949) | `alg_id` and `key_version` are part of every signed object |
 | signing domain | a 4-byte fork digest per chain, derived from the genesis validator set | prefixed to everything signed; a signature for one network does not verify on another |

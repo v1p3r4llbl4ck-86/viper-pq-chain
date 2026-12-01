@@ -70,6 +70,10 @@ pub struct AssemblyConfig {
     pub fee_dist: FeeDistributionParams,
     /// Epoch configuration — controls epoch duration and unbonding period (ADR-042).
     pub epoch_config: EpochConfig,
+    /// Rules in force at each height (`pqc_types::upgrade`). A block states
+    /// the version it was built under in `header_version`; the default is a
+    /// network that never changed its rules.
+    pub upgrades: pqc_types::UpgradeSchedule,
     /// When set, every transaction taken from the pool is checked again for
     /// authorization (`pqc_tx::validate::authorize_tx`) against the state it is
     /// about to execute on, and dropped if the check fails. Admission verified
@@ -87,6 +91,7 @@ impl Default for AssemblyConfig {
             validator_pool: Vec::new(),
             fee_dist: FeeDistributionParams::default(),
             epoch_config: EpochConfig::default(),
+            upgrades: pqc_types::UpgradeSchedule::genesis_only(),
             tx_verifier: None,
         }
     }
@@ -318,11 +323,10 @@ pub fn assemble_block(
 
     let block = Block {
         header: BlockHeader {
-            // ADR-053 §T1.1 — every produced block at viper-pq-1 genesis
-            // onwards ships `header_version = HEADER_VERSION_V1` and an
-            // empty `extension_root`. Future P-COMPAT-001 upgrades bump
-            // the version or populate the extension map.
-            header_version: pqc_types::block::HEADER_VERSION_V1,
+            // The rules in force at this height, by the network's
+            // upgrade schedule. Receivers check it against their own
+            // schedule (`UpgradeSchedule::check_header`).
+            header_version: config.upgrades.rules_version_at(ctx.height),
             height: ctx.height,
             prev_hash: ctx.prev_hash.clone(),
             state_root: state_root.clone(),

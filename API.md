@@ -14,7 +14,7 @@ serves two HTTP routers on port 26657:
   data directory. It overlaps with the runtime router but is not
   identical.
 
-On the public test network `viper-testnet-6` the API of the author's full node is
+On the public test network `viper-testnet-7` the API of the author's full node is
 served at `https://pqchain.agwswebconsulting.it/v1/` (read routes are GET; `POST /v1/txs`
 submits a signed transaction; rate limited to 150 requests per 10 s per IP). Test coins come
 from the faucet at `https://pqchain.agwswebconsulting.it/faucet` (`GET` for info, `POST` with
@@ -479,7 +479,7 @@ The `data`/`meta` envelope below is the specified shape; the implemented routes 
 {
   "data": { },
   "meta": {
-    "network_id": "viper-testnet-6",
+    "network_id": "viper-testnet-7",
     "api_version": "v1",
     "height": 12345
   }
@@ -554,7 +554,7 @@ Returns network metadata and public health signal. Serves as the minimal status 
 
 ```json
 {
-  "network_id": "viper-testnet-6",
+  "network_id": "viper-testnet-7",
   "chain_id_hex": "76697065722d72657365617263682d31",
   "status": "live",
   "syncing": false,

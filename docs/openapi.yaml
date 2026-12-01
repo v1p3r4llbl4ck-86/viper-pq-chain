@@ -1,10 +1,10 @@
 openapi: "3.0.3"
 info:
   title: Viper Chain API
-  version: "0.4.3"
+  version: "0.5.0"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
-    L1. The current public network is `viper-testnet-6` (release v0.4.3,
+    L1. The current public network is `viper-testnet-7` (release v0.5.0,
     replacing the retired `viper-testnet-5`; a test network that may be
     reset, with test coins that have no monetary value). `chain_id_hex` is
     the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d36`. Not every documented route is served on
@@ -18,7 +18,7 @@ info:
 servers:
   - url: https://pqchain.agwswebconsulting.it
     description: >
-      Public API of viper-testnet-6, rate limited to 150 requests per 10 s per
+      Public API of viper-testnet-7, rate limited to 150 requests per 10 s per
       IP. Read routes are GET; the token-state routes (`/v1/accounts`,
       `/v1/fee-market`) and `POST /v1/txs` (submit a signed transaction) are
       served here. Routes under `/api/credentials`, `/api/proofs`,
@@ -96,7 +96,7 @@ paths:
                 $ref: "#/components/schemas/StatusResponse"
               example:
                 node_id: "validator-1"
-                chain_id: "viper-testnet-6"
+                chain_id: "viper-testnet-7"
                 height: 3462
                 tip_hash: "1c730e583768424c66b1312c70a062fadc41bf83670f94ca3f5604c236861a67"
                 state_root: "c69dce3dd8023da4a761e9cb1c5585910abbe906217e20ff070b0be62d2f80ea"
@@ -1122,7 +1122,7 @@ components:
       type: object
       description: >
         Returned by GET /v1/network. `chain_id` is the hex-encoded chain id
-        bytes (e.g. `viper-testnet-6` is `76697065722d746573746e65742d36`).
+        bytes (e.g. `viper-testnet-7` is `76697065722d746573746e65742d36`).
       properties:
         chain_id:
           type: string
@@ -1146,13 +1146,37 @@ components:
           type: string
         chain_id:
           type: string
-          description: Plain chain id string (e.g. `viper-testnet-6`)
+          description: Plain chain id string (e.g. `viper-testnet-7`)
         fork_digest:
           type: string
           description: >
             Signing-domain prefix of the chain, 4 bytes hex (e.g. `5b9eed9f`).
             Every signed transaction and consensus message is bound to it;
             `pqcd fork-digest <node-config.json>` computes it offline. Since v0.4.0.
+            It identifies the chain and does not change at a rule upgrade.
+        rules_version:
+          type: integer
+          description: >
+            Rules version the next block is built under (the `header_version`
+            it will state). See UPGRADES.md.
+        next_upgrade:
+          type: object
+          nullable: true
+          description: The next scheduled change of rules, or null when none is scheduled.
+          properties:
+            rules_version:
+              type: integer
+            activation_height:
+              type: integer
+        block_time_ms:
+          type: integer
+          description: Interval between blocks while transactions are waiting.
+        idle_block_interval_ms:
+          type: integer
+          nullable: true
+          description: Idle heartbeat. With an empty mempool the node builds a block only when the tip is this old. Null when it builds a block every block_time_ms regardless.
+              format: int64
+              description: First block built under `rules_version`.
         height:
           type: integer
           format: int64

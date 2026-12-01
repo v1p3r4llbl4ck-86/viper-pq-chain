@@ -38,10 +38,22 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
     let base_fee = guard.state.fee_market.compute.base_fee;
     let epoch_length_blocks = guard.config.devnet.epoch_duration;
     let epoch_number = pqc_consensus::epoch::epoch_for_height(height, epoch_length_blocks);
+    // Validated at startup; the fallback only keeps the endpoint total.
+    let schedule = guard.config.upgrade_schedule().unwrap_or_default();
+    let next_upgrade = schedule.next_after(height).map(|u| {
+        serde_json::json!({
+            "rules_version": u.rules_version,
+            "activation_height": u.activation_height,
+        })
+    });
     (
         StatusCode::OK,
         Json(serde_json::json!({
             "height": height,
+            // Rules the next block is built under, and the next scheduled
+            // change of rules if there is one (UPGRADES.md).
+            "rules_version": schedule.rules_version_at(height + 1),
+            "next_upgrade": next_upgrade,
             "chain_id": chain_id,
             // Signing-domain prefix of this chain (ADR-053 §T1.2): a client
             // needs it to sign anything this node will accept.
@@ -53,6 +65,11 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
             "base_fee": base_fee,
             "epoch_number": epoch_number,
             "epoch_length_blocks": epoch_length_blocks,
+            // Cadence: a block every `block_time_ms` while transactions
+            // wait; on an idle network one every `idle_block_interval_ms`
+            // (`null`: a block at every tick, transactions or not).
+            "block_time_ms": guard.config.devnet.block_time_ms,
+            "idle_block_interval_ms": guard.config.devnet.idle_block_interval_ms,
         })),
     )
         .into_response()

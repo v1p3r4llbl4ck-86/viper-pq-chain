@@ -389,7 +389,7 @@ async fn handle_info(State(f): State<Arc<Faucet>>) -> Response {
         "balance_venom": balance,
         "drip_venom": f.drip.to_string(),
         "cooldown_secs": f.cooldown.as_secs(),
-        "notice": "Test network coins: no value, not for sale, wiped at every reset.",
+        "notice": "Test network coins: no value, not for sale.",
     }))
     .into_response()
 }

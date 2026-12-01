@@ -285,6 +285,15 @@ pub struct DevnetConfig {
     pub sync_interval_ms: u64,
     #[serde(default = "default_block_time_ms")]
     pub block_time_ms: u64,
+    /// Heartbeat of an idle network, in milliseconds. Unset (the default):
+    /// a block every `block_time_ms`, transactions or not. Set: a proposer
+    /// with an empty mempool builds a block only when the chain's tip is
+    /// this old; with transactions waiting it builds on the next
+    /// `block_time_ms` tick as before. Not a consensus rule: no node checks
+    /// how far apart blocks are, so validators need not agree on it, though
+    /// they should. Must be at least `block_time_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_block_interval_ms: Option<u64>,
     #[serde(default)]
     pub proposer_address_hex: Option<String>,
     #[serde(default)]
@@ -309,6 +318,13 @@ pub struct DevnetConfig {
     /// Devnet default: 120 blocks (~60s). Mainnet: 3_628_800 (~21 days).
     #[serde(default = "default_unbonding_period")]
     pub unbonding_period: u64,
+    /// Rule upgrades of a private or test network: the first block built
+    /// under each rules version after 1. Ignored on a public network, whose
+    /// schedule is compiled in (`pqc_types::upgrade::BUILTIN_SCHEDULES`,
+    /// mirrored in `UPGRADES.md`). Every node of a network must carry the
+    /// same list: a node that disagrees stops at the first boundary.
+    #[serde(default)]
+    pub upgrades: Vec<ScheduledUpgrade>,
     /// Optional path to a keystore JSON file (D-06 / `pqcd::keystore`).
     ///
     /// When set, the producer merges this file's entries into its
@@ -479,12 +495,14 @@ impl Default for DevnetConfig {
             role: NodeRole::default(),
             sync_interval_ms: default_sync_interval_ms(),
             block_time_ms: default_block_time_ms(),
+            idle_block_interval_ms: None,
             proposer_address_hex: None,
             quorum_threshold: None,
             validators: Vec::new(),
             snapshot_source: None,
             epoch_duration: default_epoch_duration(),
             unbonding_period: default_unbonding_period(),
+            upgrades: Vec::new(),
             keystore_path: None,
             distributed_signing: false,
             distributed_signing_quorum_wait_ms: default_distributed_signing_quorum_wait_ms(),
@@ -1104,6 +1122,53 @@ pub(crate) fn load_node_config(config_path: &Path) -> Result<NodeConfig> {
 /// Reads a 32-byte consensus seed (hex, surrounding whitespace ignored) from
 /// `seed_file` and gives it to the `devnet.validators[]` entry whose
 /// `public_key_hex` it derives. The seed never has to be written in
+/// One entry of `devnet.upgrades`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledUpgrade {
+    pub rules_version: u16,
+    pub activation_height: u64,
+}
+
+impl NodeConfig {
+    /// The idle heartbeat (`devnet.idle_block_interval_ms`), validated:
+    /// `None` when the network builds a block at every tick.
+    pub fn idle_block_interval(&self) -> Result<Option<std::time::Duration>> {
+        match self.devnet.idle_block_interval_ms {
+            None => Ok(None),
+            Some(ms) if ms < self.devnet.block_time_ms => anyhow::bail!(
+                "devnet.idle_block_interval_ms ({ms}) is shorter than devnet.block_time_ms ({}): \
+                 the idle heartbeat cannot be faster than the block time",
+                self.devnet.block_time_ms
+            ),
+            Some(ms) => Ok(Some(std::time::Duration::from_millis(ms))),
+        }
+    }
+
+    /// The rules version in force at each height of this network: the
+    /// compiled-in schedule for a public network, `devnet.upgrades`
+    /// otherwise. Fails when the list is not a schedule or names rules this
+    /// build cannot apply — checked once at startup.
+    pub fn upgrade_schedule(&self) -> Result<pqc_types::UpgradeSchedule> {
+        let chain_id = hex::decode(&self.chain_id_hex)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+        if let Some(schedule) = pqc_types::builtin_schedule(&chain_id) {
+            return Ok(schedule);
+        }
+        let upgrades = self
+            .devnet
+            .upgrades
+            .iter()
+            .map(|u| pqc_types::Upgrade {
+                rules_version: u.rules_version,
+                activation_height: u.activation_height,
+            })
+            .collect();
+        pqc_types::UpgradeSchedule::new(upgrades).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+}
+
 /// node.json: the entry there can leave `commit_seed_hex` out.
 ///
 /// Fails when the file is unreadable or malformed, when the seed matches no

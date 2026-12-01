@@ -28,6 +28,12 @@ use serde::{Deserialize, Serialize};
 /// keeps tail-end retries cheap and bounds per-request latency.
 pub const MAX_BLOCKS_PER_REQUEST: u64 = 16;
 
+/// Byte budget of one block-fetch response. A responder stops adding
+/// blocks once the next one would cross it (the first block always goes),
+/// so a range of full blocks stays under the request-response codec's
+/// 10 MiB response limit; the requester asks again for the rest.
+pub const MAX_BLOCK_FETCH_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
 /// Fetch every block with height in `[from_height, to_height]` inclusive.
 ///
 /// `from_height <= to_height` and the range length MUST be
@@ -50,6 +56,7 @@ pub struct BlockFetchRequest {
 /// it is itself behind the requester or has pruned that range).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockFetchResponse {
+    #[serde(with = "pqc_types::cbor_bytes::list")]
     pub blocks: Vec<Vec<u8>>,
 }
 

@@ -484,6 +484,9 @@ pub(super) async fn block_inbound_loop(
             maybe_inbound = inbound_rx.recv() => {
                 match maybe_inbound {
                     Some(crate::p2p::InboundP2pEvent::Block(inbound)) => {
+                        // The verdict on a block is reported from inside
+                        // the handler, before import, so relaying does
+                        // not wait on execution.
                         handle_inbound_block(&state, *inbound).await;
                     }
                     Some(crate::p2p::InboundP2pEvent::BlockFetchRequest {
@@ -506,11 +509,21 @@ pub(super) async fn block_inbound_loop(
                     Some(crate::p2p::InboundP2pEvent::SnapshotFetchResponse { peer, response }) => {
                         handle_inbound_snapshot_response(&state, peer, response).await;
                     }
-                    Some(crate::p2p::InboundP2pEvent::Precommit { source, vote }) => {
-                        handle_inbound_precommit(&state, source, vote).await;
+                    Some(crate::p2p::InboundP2pEvent::Precommit {
+                        source,
+                        vote,
+                        validation,
+                    }) => {
+                        let verdict = handle_inbound_precommit(&state, source, vote).await;
+                        report_gossip_verdict(&state, validation, verdict).await;
                     }
-                    Some(crate::p2p::InboundP2pEvent::Transaction { source, raw_tx }) => {
-                        handle_inbound_transaction(&state, source, raw_tx).await;
+                    Some(crate::p2p::InboundP2pEvent::Transaction {
+                        source,
+                        raw_tx,
+                        validation,
+                    }) => {
+                        let verdict = handle_inbound_transaction(&state, source, raw_tx).await;
+                        report_gossip_verdict(&state, validation, verdict).await;
                     }
                     Some(crate::p2p::InboundP2pEvent::BlockFetchByHashRequest {
                         peer,
@@ -566,7 +579,7 @@ pub(super) async fn block_inbound_loop(
 /// ## What this loop does
 ///
 /// Every `STALE_TIP_PROBE_INTERVAL` it samples the local chain height.
-/// When the height has not advanced for `STALE_TIP_THRESHOLD` AND there
+/// When the height has not advanced for the stale-tip threshold AND there
 /// is at least one connected peer, it dispatches a single
 /// `BlockFetchRequest{from=local_tip+1,to=local_tip+1}` to one of the
 /// connected peers — exactly what the gossip path would have done if a
@@ -602,16 +615,22 @@ pub(super) async fn stale_tip_recovery_loop(
     const STALE_TIP_PROBE_INTERVAL: Duration = Duration::from_secs(10);
     /// Tip must be stuck this long before we issue a recovery fetch.
     /// Comfortably above block_time_ms × max_round_timeout.
-    const STALE_TIP_THRESHOLD: Duration = Duration::from_secs(30);
+    const STALE_TIP_BASE: Duration = Duration::from_secs(30);
     /// Cool-down between successive recovery fetches against the same
     /// peer for the same height. Avoids bombarding a peer if the
     /// response is in flight or got lost.
     const STALE_TIP_FETCH_COOLDOWN: Duration = Duration::from_secs(15);
 
-    // Snapshot we compare against on each tick.
-    let (mut last_height, mut last_seen) = {
+    // Snapshot we compare against on each tick. On a network with an idle
+    // heartbeat a tip that old is normal: the stall threshold sits above it.
+    let (mut last_height, mut last_seen, stale_tip_threshold) = {
         let guard = state.lock().await;
-        (guard.disk.height(), Instant::now())
+        let idle = guard.config.idle_block_interval().ok().flatten();
+        (
+            guard.disk.height(),
+            Instant::now(),
+            STALE_TIP_BASE + idle.unwrap_or_default(),
+        )
     };
     let mut last_fetch_at: Option<Instant> = None;
     let mut last_fetch_height: Option<u64> = None;
@@ -645,7 +664,7 @@ pub(super) async fn stale_tip_recovery_loop(
                 }
 
                 let stuck_for = last_seen.elapsed();
-                if stuck_for < STALE_TIP_THRESHOLD {
+                if stuck_for < stale_tip_threshold {
                     continue;
                 }
 
@@ -735,6 +754,12 @@ pub(super) async fn stale_tip_recovery_loop(
 ///   * voter address not in active validators  → no stake weight
 ///   * signature fails ML-DSA verify           → malformed or forged
 ///
+/// The returned verdict tells GossipSub whether to relay the vote: a valid
+/// signature from an active validator is relayed, a forged one is refused
+/// and costs the forwarding peer score, a vote this node cannot judge
+/// (stale, or from an address outside the active set it knows) is dropped
+/// without a penalty.
+///
 /// Gossipsub's best-effort delivery means duplicate votes for the same
 /// (height, block_hash, voter) are common; the inner HashMap keyed on
 /// voter address naturally dedups.
@@ -742,7 +767,8 @@ pub(super) async fn handle_inbound_precommit(
     state: &SharedLiveNodeState,
     source: Option<pqc_p2p::PeerId>,
     vote: pqc_types::SignedVote,
-) {
+) -> pqc_p2p::GossipVerdict {
+    use pqc_p2p::GossipVerdict;
     let mut guard = state.lock().await;
 
     // Drop votes at or below the tip — the block either already landed or
@@ -756,7 +782,7 @@ pub(super) async fn handle_inbound_precommit(
             block_hash = %hex::encode(vote.block_hash),
             "distributed-signing: drop stale precommit (at/below tip)"
         );
-        return;
+        return GossipVerdict::Ignore;
     }
 
     // Voter must be an Active validator so the producer knows their weight.
@@ -764,7 +790,7 @@ pub(super) async fn handle_inbound_precommit(
         Ok(a) => a,
         Err(_) => {
             tracing::warn!("distributed-signing: drop precommit with non-32B voter address");
-            return;
+            return GossipVerdict::Reject;
         }
     };
     let voter_addr = pqc_types::account::Address(voter_addr_bytes);
@@ -782,7 +808,7 @@ pub(super) async fn handle_inbound_precommit(
             block_hash = %hex::encode(vote.block_hash),
             "distributed-signing: drop precommit from non-active validator"
         );
-        return;
+        return GossipVerdict::Ignore;
     };
 
     // Verify ML-DSA signature on the §8.4 vote preimage. The preimage is
@@ -799,7 +825,7 @@ pub(super) async fn handle_inbound_precommit(
                 msg_type = format!("{:#04x}", other),
                 "distributed-signing: drop vote with unknown msg_type"
             );
-            return;
+            return GossipVerdict::Ignore;
         }
     };
     let fork_digest = guard.state.fork_digest();
@@ -827,7 +853,7 @@ pub(super) async fn handle_inbound_precommit(
             error = ?e,
             "distributed-signing: drop precommit with invalid signature"
         );
-        return;
+        return GossipVerdict::Reject;
     }
 
     let block_hash = BlockHash(vote.block_hash);
@@ -852,6 +878,7 @@ pub(super) async fn handle_inbound_precommit(
         replaced = had_existing,
         "distributed-signing: buffered precommit"
     );
+    GossipVerdict::Accept
 }
 
 /// ADR-051 / TASK-167 Step 4 — emit the block as a PROPOSAL before
@@ -973,6 +1000,23 @@ pub(super) async fn handle_non_proposer_proposal_if_applicable(
 
     // Guard against signing for already-finalized heights.
     if height <= guard.disk.height() {
+        return false;
+    }
+
+    // Never precommit a block built under the wrong rules for its height:
+    // a proposer that missed an upgrade (or ran ahead of one) gets no vote
+    // from this validator.
+    let header_ok = guard.config.upgrade_schedule().is_ok_and(|schedule| {
+        schedule
+            .check_header(height, block.block.header.header_version)
+            .is_ok()
+    });
+    if !header_ok {
+        tracing::warn!(
+            height,
+            header_version = block.block.header.header_version,
+            "distributed-signing: no precommit for a proposal with the wrong rules version"
+        );
         return false;
     }
 
@@ -1262,7 +1306,7 @@ pub(super) async fn handle_inbound_transaction(
     state: &SharedLiveNodeState,
     source: Option<pqc_p2p::PeerId>,
     raw_tx: Vec<u8>,
-) {
+) -> pqc_p2p::GossipVerdict {
     let mut guard = state.lock().await;
 
     // Structural decode (no crypto) to extract sender for the budget check.
@@ -1282,7 +1326,7 @@ pub(super) async fn handle_inbound_transaction(
                 payload_len = raw_tx.len(),
                 "gossip-tx: drop — per-sender admission budget exhausted"
             );
-            return;
+            return pqc_p2p::GossipVerdict::Ignore;
         }
     }
 
@@ -1342,6 +1386,144 @@ pub(super) async fn handle_inbound_transaction(
     // Guard drops at end of scope — there is no downstream I/O, so we
     // do not need the explicit `drop(guard)` dance that inject_tx uses
     // before its re-publish step.
+    gossip_tx_verdict(&result)
+}
+
+/// Hand GossipSub the verdict on an inbound frame. A frame that did not
+/// come over gossip carries no ticket and there is nothing to report.
+pub(super) async fn report_gossip_verdict(
+    state: &SharedLiveNodeState,
+    validation: Option<pqc_p2p::GossipValidation>,
+    verdict: pqc_p2p::GossipVerdict,
+) {
+    let Some(ticket) = validation else {
+        return;
+    };
+    let handle = state.lock().await.p2p_handle.clone();
+    if let Some(handle) = handle {
+        // Best effort: if the swarm task is gone the frame is simply
+        // never forwarded.
+        let _ = handle.report_gossip_validation(ticket, verdict).await;
+    }
+}
+
+/// Relay verdict for a gossiped transaction, from what mempool admission
+/// said about it.
+///
+/// Admitted: relay. Malformed, for another chain, or signed with a
+/// signature that does not verify: refuse, and the peer that forwarded it
+/// pays in score. Everything else — a duplicate, a nonce, fee or balance
+/// that does not fit the state this node sees, a version or algorithm this
+/// build does not know, a full budget — is this node's view, not proof of
+/// a fault: dropped without a penalty.
+pub(super) fn gossip_tx_verdict<T>(result: &Result<T, MempoolError>) -> pqc_p2p::GossipVerdict {
+    use pqc_p2p::GossipVerdict;
+    use pqc_tx::TxError;
+    match result {
+        Ok(_) => GossipVerdict::Accept,
+        Err(MempoolError::ValidationFailed(
+            TxError::EncodingInvalid
+            | TxError::ChainIdMismatch
+            | TxError::SignatureInvalid
+            | TxError::CosignatureInvalid
+            | TxError::LongTermPayloadInvalid(_)
+            | TxError::LongTermEnvelopeAlg(_)
+            | TxError::LongTermCosigAlg(_),
+        )) => GossipVerdict::Reject,
+        Err(_) => GossipVerdict::Ignore,
+    }
+}
+
+/// Relay verdict for a gossiped block, from its commit signatures checked
+/// against the validator set this node knows.
+///
+/// * `Next` (the block right after the tip — the set is the one that
+///   signed it): every signature valid and quorum reached, relay; every
+///   signature valid but below quorum, relay only under distributed
+///   signing, where that is a proposal collecting votes; no signature, a
+///   signer listed twice or a signature that does not verify, refuse. A
+///   signer outside the set is refused too: at tip + 1 the set is not in
+///   doubt.
+/// * `Gap` (further ahead): the set may have changed in between, so a
+///   block that verifies is relayed and one that does not is dropped
+///   without a penalty.
+/// * `Behind`: already here; not relayed again.
+pub(super) fn gossip_block_verdict(
+    class: crate::p2p::BlockInboundClass,
+    commit_check: Option<Result<(), pqc_consensus::CommitValidationError>>,
+    distributed_signing: bool,
+) -> pqc_p2p::GossipVerdict {
+    use crate::p2p::BlockInboundClass;
+    use pqc_consensus::CommitValidationError as E;
+    use pqc_p2p::GossipVerdict;
+    let next = match class {
+        BlockInboundClass::Behind => return GossipVerdict::Ignore,
+        BlockInboundClass::Next => true,
+        BlockInboundClass::Gap { .. } => false,
+    };
+    // No validator set yet (state before the genesis seed): nothing to
+    // check against, same as the import path.
+    let Some(check) = commit_check else {
+        return GossipVerdict::Accept;
+    };
+    match check {
+        Ok(()) => GossipVerdict::Accept,
+        Err(E::InsufficientQuorum { .. }) if distributed_signing => GossipVerdict::Accept,
+        Err(_) if !next => GossipVerdict::Ignore,
+        Err(
+            E::MissingCommitSignatures
+            | E::DuplicateSigner { .. }
+            | E::InvalidSignature { .. }
+            | E::UnauthorizedSigner { .. },
+        ) => GossipVerdict::Reject,
+        Err(_) => GossipVerdict::Ignore,
+    }
+}
+
+/// Check a gossiped block's signatures and tell GossipSub whether to relay
+/// it. Runs before import, so relaying does not wait on execution.
+async fn judge_gossip_block(
+    state: &SharedLiveNodeState,
+    inbound: &mut crate::p2p::InboundBlock,
+) -> pqc_p2p::GossipVerdict {
+    let verdict = {
+        let guard = state.lock().await;
+        let class =
+            crate::p2p::classify_inbound_height(guard.disk.height(), inbound.block.metadata.height);
+        let header_ok = guard.config.upgrade_schedule().is_ok_and(|schedule| {
+            schedule
+                .check_header(
+                    inbound.block.metadata.height,
+                    inbound.block.block.header.header_version,
+                )
+                .is_ok()
+        });
+        if !header_ok {
+            // Rules version this build does not expect at that height:
+            // either the proposer or this node missed an upgrade. Not
+            // relayed, and nobody is penalised for it.
+            pqc_p2p::GossipVerdict::Ignore
+        } else {
+            let distributed = guard.config.devnet.distributed_signing;
+            let check = match class {
+                crate::p2p::BlockInboundClass::Behind => None,
+                _ => pqc_consensus::CommitQuorumPolicy::from_state_store(&guard.state, None)
+                    .ok()
+                    .flatten()
+                    .map(|p| {
+                        if distributed {
+                            p.with_distributed_preimage(0)
+                        } else {
+                            p
+                        }
+                    })
+                    .map(|p| pqc_consensus::validate_block_commit_quorum(&inbound.block.block, &p)),
+            };
+            gossip_block_verdict(class, check, distributed)
+        }
+    };
+    report_gossip_verdict(state, inbound.validation.take(), verdict).await;
+    verdict
 }
 
 /// TASK-135 step 11 — Classify an inbound block envelope against the
@@ -1355,8 +1537,20 @@ pub(super) async fn handle_inbound_transaction(
 /// unit-testable. Ingest of the `Next` branch still lands in step 13.
 pub(super) async fn handle_inbound_block(
     state: &SharedLiveNodeState,
-    inbound: crate::p2p::InboundBlock,
+    mut inbound: crate::p2p::InboundBlock,
 ) {
+    // Verdict first: GossipSub is holding the frame back until it hears.
+    // A block refused here carries a missing, repeated or forged commit
+    // signature and would fail import too — nothing more to do with it.
+    if judge_gossip_block(state, &mut inbound).await == pqc_p2p::GossipVerdict::Reject {
+        tracing::warn!(
+            height = inbound.block.metadata.height,
+            block_hash = %hex::encode(inbound.block.metadata.block_hash.0),
+            forwarded_by = ?inbound.forwarded_by,
+            "libp2p: gossip block refused — commit signatures do not hold"
+        );
+        return;
+    }
     // Pull the tip + a SwarmHandle clone inside a single short guard so
     // the potential request_blocks dispatch below never holds the state
     // lock across an await point.
@@ -1537,9 +1731,19 @@ pub(super) async fn handle_inbound_block_fetch_request(
         let guard = state.lock().await;
         let handle = guard.p2p_handle.clone();
         let mut blocks: Vec<Vec<u8>> = Vec::new();
+        let mut response_bytes = 0usize;
         for h in request.from_height..=request.to_height {
             match guard.disk.export_block_bytes(h) {
-                Ok(Some(bytes)) => blocks.push(bytes),
+                Ok(Some(bytes)) => {
+                    response_bytes = response_bytes.saturating_add(bytes.len());
+                    if !blocks.is_empty()
+                        && response_bytes > pqc_p2p::MAX_BLOCK_FETCH_RESPONSE_BYTES
+                    {
+                        // Tail-truncate: the peer asks again for the rest.
+                        break;
+                    }
+                    blocks.push(bytes);
+                }
                 Ok(None) => break,
                 Err(e) => {
                     tracing::warn!(
@@ -2110,3 +2314,6 @@ pub(super) async fn emit_precommit_votes(
 
 #[cfg(test)]
 mod proposer_dispatch_tests;
+
+#[cfg(test)]
+mod gossip_verdict_tests;

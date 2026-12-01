@@ -1110,6 +1110,7 @@ pub(crate) struct HashIndexRecord {
 pub(crate) struct StoredBlockRecord {
     pub(crate) header: BlockHeaderRecord,
     pub(crate) tx_hashes: Vec<[u8; 32]>,
+    #[serde(with = "pqc_types::cbor_bytes::list")]
     pub(crate) tx_bodies: Vec<Vec<u8>>,
     pub(crate) metadata: BlockMetadataRecord,
 }
@@ -1127,6 +1128,7 @@ pub(crate) struct BlockHeaderRecord {
     pub(crate) state_root: [u8; 32],
     pub(crate) tx_root: [u8; 32],
     pub(crate) timestamp: u64,
+    #[serde(with = "pqc_types::cbor_bytes")]
     pub(crate) proposer: Vec<u8>,
     pub(crate) commit_signatures: Vec<CommitSigRecord>,
     /// ADR-053 §T1.1 — `extension_root` commits to a future
@@ -1141,8 +1143,10 @@ pub(crate) struct BlockHeaderRecord {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct CommitSigRecord {
+    #[serde(with = "pqc_types::cbor_bytes")]
     pub(crate) validator_address: Vec<u8>,
     pub(crate) sig_alg_id: u16,
+    #[serde(with = "pqc_types::cbor_bytes")]
     pub(crate) signature: Vec<u8>,
     /// BFT round (ADR-051 / TASK-171 / SPEC-CONSENSUS-001 §8.4 §10.1).
     /// `#[serde(default)]` so legacy blocks written before this field
@@ -1251,6 +1255,7 @@ pub(crate) struct ValidatorSnapshotRecord {
     operator: [u8; 32],
     node_id: String,
     consensus_alg_id: u16,
+    #[serde(with = "pqc_types::cbor_bytes")]
     consensus_pk: Vec<u8>,
     self_bond: u128,
     /// Encoded ValidatorStatus: 0=Candidate, 1=Active, 2=Jailed,
@@ -1276,6 +1281,7 @@ pub(crate) struct AccountRecord {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct KeyRecord {
     alg_id: u16,
+    #[serde(with = "pqc_types::cbor_bytes")]
     pk_bytes: Vec<u8>,
     key_version: u32,
     valid_from_height: u64,
@@ -1331,6 +1337,7 @@ pub(crate) struct AttestationRecord {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct LongTermEvidenceRecord {
     fingerprint_alg: u8,
+    #[serde(with = "pqc_types::cbor_bytes")]
     fingerprint: Vec<u8>,
     sig_alg_id: u16,
     sig_key_version: u32,

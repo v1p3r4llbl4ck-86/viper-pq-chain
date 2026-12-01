@@ -75,16 +75,20 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-6` (release v0.4.3, TEST network)
+## Now — `viper-testnet-7` (release v0.5.0, TEST network)
 
-`viper-testnet-6` replaces `viper-testnet-5` (2026-11-28 → 2026-11-30), which had replaced
-`viper-testnet-4` (live since 2026-11-16). v0.4.0 is not compatible with v0.3.0 on the wire or in
-state — per-chain fork digest, transaction signatures re-verified at inclusion and on block import,
-long-lived attestations with two post-quantum signatures (ADR-074) — hence the new network.
+`viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
+the last network born from a new genesis because of an incompatible release. v0.5.0 is not
+compatible with v0.4.x on the wire or on disk — gossip without a classical signature, nothing
+relayed before its post-quantum signature has been checked, byte-string block encoding — and it
+brings the mechanism that makes the next incompatibility a scheduled event instead of a reset:
+rules are versioned and change at a block height, registered in [UPGRADES.md](UPGRADES.md)
+(ADR-075). The mechanism has been rehearsed with two real binaries
+(`scripts/upgrade-rehearsal.py`); no real rule has changed on the live network yet.
 Since v0.3.0 the release build has the chain's test coins switched on
 (`token_economics` feature), so that anyone can try wallets, transfers, fees, opening accounts,
 validator registration with a bond and slashing; the faucet hands out the coins for free. They
-have no value and are wiped at every reset.
+have no value.
 
 One validator run by the author, one public seed reachable over **QUIC** (primary) and
 TCP/TLS 1.3, both with X25519MLKEM768; a full node serving the read API. Anyone can join
@@ -149,10 +153,10 @@ Open items with a reference; none is scheduled.
   `pqc-state::apply`, the transaction validation pipeline, the P2P
   layer and the TLV envelope, scoped in `specs/audit-scope.md`.
   Findings are triaged into `KNOWN-ISSUES.md`.
-- **Post-quantum GossipSub envelope** (R-14): replace the classical
-  Ed25519 message signature with an application-layer post-quantum
-  envelope; the natural moment is FIPS 206 (FN-DSA, ADR-067) or a
-  genesis.
+- **Gossip without a classical signature** (R-14): done in v0.5.0
+  — the Ed25519 envelope signature is removed and nothing is
+  forwarded before its post-quantum signature has been checked. Still
+  to do: a post-quantum libp2p peer identity when libp2p offers one.
 - **Formally verified primitives**: libcrux behind the `PqVerifier`
   dispatch (R-01), once the crypto-agility envelope has been audited.
 - **HSM-backed consensus signing**: cloud and hardware backends for the
@@ -181,7 +185,7 @@ Open items with a reference; none is scheduled.
 - bridge-heavy interoperability
 - retail payment optimisation
 - ecosystem grants and expansion programmes
-- any real-value coin: the test coins of `viper-testnet-6` have no value and no offering is
+- any real-value coin: the test coins of `viper-testnet-7` have no value and no offering is
   planned; a build without the `token_economics` feature stays supported.
 
 Last updated: 2026-11-30.

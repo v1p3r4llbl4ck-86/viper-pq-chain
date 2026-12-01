@@ -23,6 +23,18 @@ pub enum MessageType {
     LightClientAttestation = 0x05,
 }
 
+/// Largest gossip frame a node sends or accepts (GossipSub
+/// `max_transmit_size`). Sized for a block: [`MAX_BLOCK_TX_BYTES`] of
+/// transactions plus one commit signature per validator, which leaves room
+/// for about two hundred ML-DSA-65 signatures.
+pub const MAX_GOSSIP_FRAME_BYTES: usize = 1024 * 1024;
+
+/// Transaction bytes a proposer puts in one block. Not a consensus rule:
+/// it is the proposer's own limit, set so that the block it builds fits in
+/// one gossip frame ([`MAX_GOSSIP_FRAME_BYTES`]). Transactions over the
+/// budget stay in the mempool for the next block.
+pub const MAX_BLOCK_TX_BYTES: usize = 256 * 1024;
+
 /// A message propagated over GossipSub.
 ///
 /// The `payload` is CBOR-encoded and signed at the application layer.
@@ -34,7 +46,9 @@ pub struct GossipMessage {
     pub version: u8,
     /// Chain ID to prevent cross-network delivery (belt-and-suspenders with topics).
     pub chain_id: String,
-    /// CBOR-encoded payload (block, vote, tx, etc.).
+    /// CBOR-encoded payload (block, vote, tx, etc.), carried as one CBOR
+    /// byte string.
+    #[serde(with = "pqc_types::cbor_bytes")]
     pub payload: Vec<u8>,
 }
 
@@ -57,6 +71,35 @@ mod tests {
         let mut buf = Vec::new();
         ciborium::into_writer(msg, &mut buf).expect("encode");
         ciborium::from_reader(buf.as_slice()).expect("decode")
+    }
+
+    // The payload travels as one CBOR byte string: the frame is the payload
+    // plus a few dozen bytes. Written as an array of integers (serde's
+    // default for `Vec<u8>`) the same frame was almost twice as large, and
+    // a block with one long-lived attestation in it did not fit in a
+    // gossip frame at all.
+    #[test]
+    fn a_frame_costs_its_payload_plus_a_small_envelope() {
+        let payload = vec![0xFF; 100_000];
+        let msg = GossipMessage::new(MessageType::Block, "viper-testnet-7", payload.clone());
+        let mut frame = Vec::new();
+        ciborium::into_writer(&msg, &mut frame).expect("encode");
+        assert!(
+            frame.len() < payload.len() + 96,
+            "frame of {} bytes for a payload of {}",
+            frame.len(),
+            payload.len()
+        );
+        assert_eq!(roundtrip(&msg), msg);
+    }
+
+    // A block of `MAX_BLOCK_TX_BYTES` of transactions and a hundred
+    // ML-DSA-65 commit signatures still fits in one gossip frame.
+    #[test]
+    fn a_full_block_fits_in_one_gossip_frame() {
+        let commit_signatures = 100 * (3309 + 64);
+        let block = MAX_BLOCK_TX_BYTES + commit_signatures + 4096;
+        assert!(block < MAX_GOSSIP_FRAME_BYTES);
     }
 
     // SPEC-P2P-002 §10 T2 — wire-format round-trip. If this fails, two nodes

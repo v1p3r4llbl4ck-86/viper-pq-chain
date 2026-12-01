@@ -12,7 +12,7 @@ diffs reviewable independently of node-binary diffs.
 ## [0.4.0] - 2026-11-30
 
 Realigns both SDKs with the REST API of `pqcd` v0.4.0. Every method was run
-against the public test network `viper-testnet-6`. **Breaking**: 0.3.0 could
+against the public test network `viper-testnet-7`. **Breaking**: 0.3.0 could
 not talk to that network at all, so nothing was kept for compatibility.
 
 In this repository; not yet on npm / PyPI (0.3.0 is the last version there).
@@ -43,7 +43,7 @@ In this repository; not yet on npm / PyPI (0.3.0 is the last version there).
   with the 384/512-bit fingerprint and the two signature algorithms.
 - `Account.keyList` / `key_list`.
 - `ChainStatus.forkDigest` / `fork_digest`.
-- `TESTNET_API_URL`; `DEFAULT_CHAIN_ID` is now `viper-testnet-6`.
+- `TESTNET_API_URL`; `DEFAULT_CHAIN_ID` is now `viper-testnet-7`.
 - `normalizeHex32` / `normalize_hex32`: addresses, hashes and ids are
   validated before any request and accepted with `0x` or in uppercase.
 

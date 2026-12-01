@@ -1,6 +1,6 @@
 # Testing Strategy
 
-## Current stage (checked 2026-11-30, v0.4.3)
+## Current stage (checked 2026-12-01, v0.5.0)
 
 Full suite on the public-release branch:
 
@@ -55,10 +55,10 @@ authoritative one; it also includes doc-tests and macro-generated cases.
 | Crate | Test functions | Notes |
 |---|---|---|
 | pqc-state | 236 | apply paths, governance, quorum policy, slashing, store, fee market, Merkle state root |
-| pqcd | 251 | 190 sync + 61 async; 18 integration files (see below) |
+| pqcd | 277 | 211 sync + 66 async; 19 integration files (see below) |
 | pqc-consensus | 129 | round state machine, commit unification pins (20× variants), epochs, cold-sync replay gate |
-| pqc-types | 60 | protocol types, hashing domains, codecs |
-| pqc-p2p | 55 | 46 sync + 9 async; envelopes, peer scoring, hybrid TLS group offered on both ends |
+| pqc-types | 78 | protocol types, hashing domains, codecs, upgrade schedule, document batches |
+| pqc-p2p | 58 | 48 sync + 10 async; envelopes, peer scoring, relay verdicts, hybrid TLS group offered on both ends |
 | pqc-crypto | 54 | registry, envelope, sign/verify round trips, ACVP and timing (ignored) |
 | pqc-tx | 31 | canonical CBOR, validation pipeline, 6 proptest targets |
 | pqc-hsm | 21 | signer trait, canary self-test, local backend |
@@ -74,7 +74,8 @@ Integration files under `crates/pqcd/tests/`: `api_test`,
 `load_test`, `malicious_node`, `multi_node_devnet`, `observability`,
 `product_workflows`, `rate_limit`, `reqwest_pq_provider`,
 `scenario_runner`, `sender_budget`, `snapshot_sync`,
-`wallet_rotate_peer_id`.
+`upgrade_boundary` (needs `--features test-rules-v2`, on with
+`--all-features`), `wallet_rotate_peer_id`.
 
 ### Determinism discipline
 
@@ -246,7 +247,7 @@ aggregation is a reserved research item (ADR-061).
 | Storage and recovery | persisted restart recovery, trusted checkpoints, snapshot export/import, prune safety |
 | End-to-end trust workflows | attestations, proof anchors, key rotation, algorithm deprecation drills, archival records |
 
-## Quality gates for the public test network (`viper-testnet-6`)
+## Quality gates for the public test network (`viper-testnet-7`)
 
 - deterministic results across repeated runs and multiple nodes
 - key rotation and recovery flows exercised on the public chain
