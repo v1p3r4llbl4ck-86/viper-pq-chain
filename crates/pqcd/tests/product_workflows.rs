@@ -3352,10 +3352,56 @@ async fn gossip_frame_reaches(
     .unwrap_or(false)
 }
 
-/// One real node between two bare peers. The publisher sends the node a
-/// valid frame and a frame whose post-quantum signature does not verify;
-/// the watcher, connected to the node only, must get the first and never
-/// the second. Done for a transaction and for a consensus vote.
+/// Publish valid validator votes from `sender` (each on its own block hash,
+/// so each is a new frame) until one reaches `watcher` through the node:
+/// from then on a frame of `sender` that does not arrive was not relayed.
+/// Both links have to be up and the meshes formed first, and on a loaded
+/// machine that takes an unknown time.
+async fn prove_gossip_path(
+    sender: &GossipPeer,
+    watcher: &mut GossipPeer,
+    voter: &TestValidator,
+    height: u64,
+    tag: u8,
+) {
+    let deadline = Instant::now() + scaled(Duration::from_secs(90));
+    let mut probe: u8 = 0;
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no valid vote crossed sender → node → watcher: the mesh never formed"
+        );
+        probe += 1;
+        let mut block_hash = [probe; 32];
+        block_hash[0] = tag;
+        let vote = pqcd::p2p::build_signed_precommit(
+            &test_fork_digest(),
+            voter.sig_alg_id,
+            &voter.commit_seed,
+            voter.address,
+            height,
+            block_hash,
+        )
+        .expect("sign precommit");
+        let frame = pqcd::p2p::consensus_vote_envelope("", &vote);
+        let bytes = frame.payload.clone();
+        // A publish before the node has subscribed goes nowhere: try again.
+        let _ = sender.handle.publish(frame).await;
+        if gossip_frame_reaches(watcher, &bytes, sender.peer_id, Duration::from_secs(2)).await {
+            return;
+        }
+    }
+}
+
+/// One real node and four bare peers connected to it only. An honest peer
+/// sends a valid transaction and a valid vote: the watcher gets both. Two
+/// other peers send the same kind of frame with a post-quantum signature
+/// that does not verify: the watcher never gets them, although each of
+/// those peers had a working path through the node a moment before.
+///
+/// A peer per forged frame, on purpose: the node takes score from a peer
+/// that hands it a forged frame, so whatever that peer sends next proves
+/// nothing either way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
     let dir = TempDir::new("gossip-signature-verdict");
@@ -3375,9 +3421,10 @@ async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
         vfn_listen: None,
         public_listen: None,
         bootstrap_peers: vec![],
-        gossip_mesh_n: Some(2),
+        // Room in the mesh for all four bare peers.
+        gossip_mesh_n: Some(4),
         gossip_mesh_n_low: Some(1),
-        gossip_mesh_n_high: Some(2),
+        gossip_mesh_n_high: Some(8),
         external_addrs: vec![],
         quic_enabled: Some(false),
         tcp_tls_fallback: Some(true),
@@ -3390,61 +3437,55 @@ async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
         .await
         .context("the node must produce blocks")?;
 
-    let publisher = spawn_gossip_peer();
+    let honest = spawn_gossip_peer();
+    let forger_of_tx = spawn_gossip_peer();
+    let forger_of_vote = spawn_gossip_peer();
     let mut watcher = spawn_gossip_peer();
     let node_port = node_libp2p_addr.rsplit(':').next().expect("port");
     let dial: pqc_p2p::Multiaddr = format!("/ip4/127.0.0.1/tcp/{node_port}").parse()?;
-    publisher.handle.dial(dial.clone()).await?;
-    watcher.handle.dial(dial).await?;
-    let relay_wait = scaled(Duration::from_secs(20));
-    let silence = scaled(Duration::from_secs(5));
-    let publisher_id = publisher.peer_id;
-    let voter = &validators[1];
-
-    // The path publisher → node → watcher exists only once both links are
-    // up and the meshes have formed, and on a loaded machine that takes an
-    // unknown time. Probe it with valid validator votes (each on its own
-    // block hash, so each is a new frame) until one comes through: from
-    // then on a frame that does not arrive was not relayed.
-    let probe_height = node.snapshot().await.height + 200_000;
-    let path_deadline = Instant::now() + scaled(Duration::from_secs(90));
-    let mut probe: u8 = 0;
-    loop {
-        assert!(
-            Instant::now() < path_deadline,
-            "no valid vote crossed publisher → node → watcher: the mesh never formed"
-        );
-        probe += 1;
-        let vote = pqcd::p2p::build_signed_precommit(
-            &test_fork_digest(),
-            voter.sig_alg_id,
-            &voter.commit_seed,
-            voter.address,
-            probe_height,
-            [probe; 32],
-        )
-        .expect("sign precommit");
-        let frame = pqcd::p2p::consensus_vote_envelope("", &vote);
-        let bytes = frame.payload.clone();
-        // A publish before the node has subscribed goes nowhere: try again.
-        let _ = publisher.handle.publish(frame).await;
-        if gossip_frame_reaches(&mut watcher, &bytes, publisher_id, Duration::from_secs(2)).await {
-            break;
-        }
+    for peer in [&honest, &forger_of_tx, &forger_of_vote, &watcher] {
+        peer.handle.dial(dial.clone()).await?;
     }
 
-    // ── Transaction ──────────────────────────────────────────────────────
+    let relay_wait = scaled(Duration::from_secs(30));
+    let silence = scaled(Duration::from_secs(5));
+    let voter = &validators[1];
+    // Far above the tip, so the votes are not stale while the chain advances.
+    let vote_height = node.snapshot().await.height + 200_000;
+
+    prove_gossip_path(&honest, &mut watcher, voter, vote_height, 1).await;
+    prove_gossip_path(&forger_of_tx, &mut watcher, voter, vote_height, 2).await;
+    prove_gossip_path(&forger_of_vote, &mut watcher, voter, vote_height, 3).await;
+
+    // ── Valid frames from the honest peer ────────────────────────────────
     let (good_tx, _) = attestation_create_tx(sender_address(), 0, [0x51; 32]);
-    publisher
+    honest
         .handle
         .publish(pqcd::p2p::tx_envelope("", good_tx.clone()))
         .await?;
     assert!(
-        gossip_frame_reaches(&mut watcher, &good_tx, publisher_id, relay_wait).await,
+        gossip_frame_reaches(&mut watcher, &good_tx, honest.peer_id, relay_wait).await,
         "a valid transaction must be relayed by the node"
     );
 
-    // Same shape, next nonce, signature with one bit flipped.
+    let good_vote = pqcd::p2p::build_signed_precommit(
+        &test_fork_digest(),
+        voter.sig_alg_id,
+        &voter.commit_seed,
+        voter.address,
+        vote_height + 1,
+        [0x61; 32],
+    )
+    .expect("sign precommit");
+    let good_vote_frame = pqcd::p2p::consensus_vote_envelope("", &good_vote);
+    let good_vote_bytes = good_vote_frame.payload.clone();
+    honest.handle.publish(good_vote_frame).await?;
+    assert!(
+        gossip_frame_reaches(&mut watcher, &good_vote_bytes, honest.peer_id, relay_wait).await,
+        "a valid validator vote must be relayed by the node"
+    );
+
+    // ── A transaction with one bit of its signature flipped ──────────────
     let mut forged = Transaction {
         tx_version: 1,
         chain_id: vec![],
@@ -3462,43 +3503,29 @@ async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
     forged.signature = sign_tx(&forged);
     forged.signature[100] ^= 0x01;
     let forged_tx = encode_tx(&forged).expect("encode must succeed");
-    publisher
+    forger_of_tx
         .handle
         .publish(pqcd::p2p::tx_envelope("", forged_tx.clone()))
         .await?;
     assert!(
-        !gossip_frame_reaches(&mut watcher, &forged_tx, publisher_id, silence).await,
+        !gossip_frame_reaches(&mut watcher, &forged_tx, forger_of_tx.peer_id, silence).await,
         "a transaction with a forged signature was relayed"
     );
 
-    // ── Consensus vote ───────────────────────────────────────────────────
-    // Far above the tip, so the vote is not stale while the chain advances.
-    let vote_height = node.snapshot().await.height + 100_000;
-    let good_vote = pqcd::p2p::build_signed_precommit(
-        &test_fork_digest(),
-        voter.sig_alg_id,
-        &voter.commit_seed,
-        voter.address,
-        vote_height,
-        [0x61; 32],
-    )
-    .expect("sign precommit");
-    let good_vote_frame = pqcd::p2p::consensus_vote_envelope("", &good_vote);
-    let good_vote_bytes = good_vote_frame.payload.clone();
-    publisher.handle.publish(good_vote_frame).await?;
-    assert!(
-        gossip_frame_reaches(&mut watcher, &good_vote_bytes, publisher_id, relay_wait).await,
-        "a valid validator vote must be relayed by the node"
-    );
-
-    // A real validator's address on a vote it never signed.
+    // ── A real validator's address on a vote it never signed ─────────────
     let mut forged_vote = good_vote.clone();
     forged_vote.block_hash = [0x62; 32];
     let forged_vote_frame = pqcd::p2p::consensus_vote_envelope("", &forged_vote);
     let forged_vote_bytes = forged_vote_frame.payload.clone();
-    publisher.handle.publish(forged_vote_frame).await?;
+    forger_of_vote.handle.publish(forged_vote_frame).await?;
     assert!(
-        !gossip_frame_reaches(&mut watcher, &forged_vote_bytes, publisher_id, silence).await,
+        !gossip_frame_reaches(
+            &mut watcher,
+            &forged_vote_bytes,
+            forger_of_vote.peer_id,
+            silence
+        )
+        .await,
         "a vote with a forged signature was relayed"
     );
 
