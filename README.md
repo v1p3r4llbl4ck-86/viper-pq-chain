@@ -78,7 +78,7 @@ see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 | `specs/` | the normative protocol contract | CC BY 4.0 |
 | `charts/viper-pq-chain`, `deploy/ansible`, `docker/` | Kubernetes chart (one StatefulSet per role), systemd path, images | BUSL-1.1 |
 | `configs/` | reference `node.json` per role and the local devnet set | BUSL-1.1 |
-| `sdk/typescript`, `sdk/python` | client SDKs: read client, fee estimate, no signing. 0.4.0 follows the API of v0.4.0 and later; npm / PyPI still carry 0.3.0, which does not work against it — install from this repository | Apache-2.0 |
+| `sdk/typescript`, `sdk/python` | client SDKs: read client, fee estimate, no signing. 0.4.0 follows the API of v0.4.0 and later; on npm (`@v1p3r4llbl4ck/sdk`) and PyPI (`viper-pqchain`) | Apache-2.0 |
 | `tests/acvp`, `fuzz/` | ACVP conformance vectors; cargo-fuzz targets | Apache-2.0 / BUSL-1.1 |
 | `vendor/` | patched `libp2p-tls`, `libp2p-quic` (post-quantum handshake), `slh-dsa` | upstream |
 

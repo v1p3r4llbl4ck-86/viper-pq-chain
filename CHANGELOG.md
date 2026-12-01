@@ -8,6 +8,10 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### Docs
+
+- SDK 0.4.0 is on npm (`@v1p3r4llbl4ck/sdk`) and PyPI (`viper-pqchain`) since 2026-12-01: the READMEs install from the registries, the example account is the `viper-testnet-7` faucet, KNOWN-ISSUES V-05 closed.
+
 ### 0.5.1 — a node that joins late reaches the tip; compatible with 0.5.0 on `viper-testnet-7` (2026-12-01)
 
 The first release on a network that is not reset: nodes upgrade in place, no rule changes, nothing in `UPGRADES.md`.

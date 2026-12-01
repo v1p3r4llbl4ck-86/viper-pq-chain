@@ -2,10 +2,9 @@
 
 TypeScript client for the REST API of [Viper PQ Chain](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain) nodes.
 
-> **Status**: 0.4.0 follows the API of `pqcd` v0.4.0 and is tested against the public test
-> network `viper-testnet-7`. It is in this repository; the last version on npm is 0.3.0, which
-> targets a retired network and does not work against `viper-testnet-7`. Build from source
-> until 0.4.0 is on npm.
+> **Status**: 0.4.0 follows the API of `pqcd` from v0.4.0 on and is tested against the public
+> test network `viper-testnet-7`. On npm since 2026-12-01; 0.3.0 and earlier target a retired
+> network and do not work against it.
 >
 > `viper-testnet-7` is a test network: its coins (smallest unit: venom) have no value. A release does
 > not reset the network: rules change at a block height (`UPGRADES.md` in the repository).
@@ -15,9 +14,7 @@ Requires **Node.js 18+** (native `fetch`) or any environment with `fetch`. No ru
 ## Installation
 
 ```bash
-git clone https://github.com/v1p3r4llbl4ck-86/viper-pq-chain
-cd viper-pq-chain/sdk/typescript
-npm install && npm run build
+npm install @v1p3r4llbl4ck/sdk
 ```
 
 ## Quick start
@@ -36,7 +33,7 @@ for (const hash of block.txHashes) {
   console.log(tx.opType, tx.sender, tx.fee);
 }
 
-const account = await client.getAccount("91f7f529924ba7bfae3322d20e6b37f16732a08bc8be9e097f68080721070a97");
+const account = await client.getAccount("b3664357ede709aa181406a2aa70c9e9d6ad6aafe98f219b504cbfea206ade48");
 console.log(account.balance, account.keyList);
 ```
 

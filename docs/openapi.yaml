@@ -13,7 +13,7 @@ info:
     attestations / proofs / governance receipts, manage verifiable
     credentials, and anchor proofs.
     The SDKs under `sdk/` (TypeScript, Python) follow this document from
-    0.4.0; the 0.3.0 packages on npm / PyPI target a retired network.
+    0.4.0 (on npm and PyPI); 0.3.0 and earlier target a retired network.
 
 servers:
   - url: https://pqchain.agwswebconsulting.it

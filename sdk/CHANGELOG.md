@@ -15,7 +15,7 @@ Realigns both SDKs with the REST API of `pqcd` v0.4.0. Every method was run
 against the public test network `viper-testnet-7`. **Breaking**: 0.3.0 could
 not talk to that network at all, so nothing was kept for compatibility.
 
-In this repository; not yet on npm / PyPI (0.3.0 is the last version there).
+Published to npm and PyPI on 2026-12-01.
 
 ### Fixed
 

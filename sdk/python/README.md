@@ -2,10 +2,9 @@
 
 Python client for the REST API of [Viper PQ Chain](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain) nodes.
 
-> **Status**: 0.4.0 follows the API of `pqcd` v0.4.0 and is tested against the public test
-> network `viper-testnet-7`. It is in this repository; the last version on PyPI is 0.3.0, which
-> targets a retired network and does not work against `viper-testnet-7`. Install from source
-> until 0.4.0 is on PyPI.
+> **Status**: 0.4.0 follows the API of `pqcd` from v0.4.0 on and is tested against the public
+> test network `viper-testnet-7`. On PyPI since 2026-12-01; 0.3.0 and earlier target a retired
+> network and do not work against it.
 >
 > `viper-testnet-7` is a test network: its coins (smallest unit: venom) have no value. A release does
 > not reset the network: rules change at a block height (`UPGRADES.md` in the repository).
@@ -15,8 +14,7 @@ Requires **Python 3.9+**. No dependencies outside the standard library.
 ## Installation
 
 ```bash
-git clone https://github.com/v1p3r4llbl4ck-86/viper-pq-chain
-pip install ./viper-pq-chain/sdk/python
+pip install viper-pqchain
 ```
 
 ## Quick start
@@ -34,7 +32,7 @@ for tx_hash in block.tx_hashes:
     tx = client.get_transaction(tx_hash)
     print(tx.op_type, tx.sender, tx.fee)
 
-account = client.get_account("91f7f529924ba7bfae3322d20e6b37f16732a08bc8be9e097f68080721070a97")
+account = client.get_account("b3664357ede709aa181406a2aa70c9e9d6ad6aafe98f219b504cbfea206ade48")
 print(account.balance, [(k.alg_id, k.key_version, k.status) for k in account.key_list])
 ```
 
