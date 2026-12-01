@@ -1542,7 +1542,8 @@ pub(super) async fn handle_inbound_block(
     // Verdict first: GossipSub is holding the frame back until it hears.
     // A block refused here carries a missing, repeated or forged commit
     // signature and would fail import too — nothing more to do with it.
-    if judge_gossip_block(state, &mut inbound).await == pqc_p2p::GossipVerdict::Reject {
+    let verdict = judge_gossip_block(state, &mut inbound).await;
+    if verdict == pqc_p2p::GossipVerdict::Reject {
         tracing::warn!(
             height = inbound.block.metadata.height,
             block_hash = %hex::encode(inbound.block.metadata.block_hash.0),
@@ -1671,6 +1672,32 @@ pub(super) async fn handle_inbound_block(
             //   * the range would exceed MAX_BLOCKS_PER_REQUEST (we
             //     issue a single first-pass request; the next inbound
             //     block triggers a follow-up once we've ingested).
+            // Keep the block that revealed the gap. The range request
+            // below stops one height short of it, so without this the
+            // node would import everything up to its parent and then wait
+            // for the next block to learn about this one: a node that
+            // started one block behind stayed one block behind for good —
+            // six seconds on a busy chain, a whole heartbeat on an idle
+            // one. Parked in the orphan cache, it is linked as soon as its
+            // parent arrives (`drain_orphan_children` in the fetch
+            // handler). Only a block whose commit signatures verified
+            // against the set this node knows is parked.
+            if verdict == pqc_p2p::GossipVerdict::Accept {
+                let mut guard = state.lock().await;
+                match guard.import_remote_block(inbound.block.clone()) {
+                    Ok(ImportOutcome::OrphanedNeedsParent { .. }) => {}
+                    Ok(other) => tracing::debug!(
+                        received,
+                        outcome = ?other,
+                        "libp2p: block ahead of tip did not need parking"
+                    ),
+                    Err(e) => tracing::debug!(
+                        error = %e,
+                        received,
+                        "libp2p: block ahead of tip could not be parked"
+                    ),
+                }
+            }
             // Ask the peer that relayed the block (connected by
             // definition), falling back to the publisher.
             let fetch_peer = inbound.forwarded_by.or(inbound.source);

@@ -3283,6 +3283,107 @@ async fn external_validator_registers_and_participates_in_quorum() -> Result<()>
     Ok(())
 }
 
+// ── A node that joins late reaches the tip, not the block before it ──────────
+
+/// A full node that joins a running network over libp2p learns about the
+/// chain from the first gossiped block it sees, which is ahead of it: it
+/// fetches the heights in between. That block itself used to be dropped,
+/// so the node imported up to its parent and stayed one block behind for
+/// good — a whole heartbeat on an idle network. It is now kept and linked
+/// when its parent arrives: the late node shows the same height as the
+/// validator between two blocks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_that_joins_late_reaches_the_tip() -> Result<()> {
+    const IDLE_MS: u64 = 3_000;
+
+    let dir = TempDir::new("late-joiner");
+    let validators = test_validators();
+    let libp2p_port = |addr: &str| addr.rsplit(':').next().expect("port").to_owned();
+    let libp2p = |listen: &str, bootstrap: Vec<String>, validator: bool| Libp2pConfig {
+        enable: true,
+        validator_listen: validator.then(|| listen.to_owned()),
+        vfn_listen: None,
+        public_listen: (!validator).then(|| listen.to_owned()),
+        bootstrap_peers: bootstrap,
+        gossip_mesh_n: Some(2),
+        gossip_mesh_n_low: Some(1),
+        gossip_mesh_n_high: Some(2),
+        external_addrs: vec![],
+        quic_enabled: Some(false),
+        tcp_tls_fallback: Some(true),
+        max_peers_per_asn: Some(8),
+        validator_peer_ids: Vec::new(),
+    };
+
+    let producer_libp2p = reserve_local_addr();
+    let producer_cfg_path = dir.path().join("producer.json");
+    let mut producer_cfg = producer_config(
+        "producer",
+        &dir.path().join("producer"),
+        &reserve_local_addr(),
+        &validators,
+    );
+    producer_cfg.devnet.idle_block_interval_ms = Some(IDLE_MS);
+    producer_cfg.libp2p = Some(libp2p(&producer_libp2p, vec![], true));
+    write_config(&producer_cfg_path, &producer_cfg);
+    let producer = start_from_config_path(&producer_cfg_path).await?;
+    producer
+        .wait_for_height(3, scaled(Duration::from_millis(IDLE_MS * 6)))
+        .await
+        .context("the validator must be a few blocks in before the late node joins")?;
+
+    // libp2p only: no legacy HTTP peer to poll, the chain comes over gossip
+    // and block-fetch.
+    let late_cfg_path = dir.path().join("late.json");
+    let mut late_cfg = follower_config(
+        "late",
+        &dir.path().join("late"),
+        &reserve_local_addr(),
+        "unused",
+        &validators,
+    );
+    late_cfg.peers = Vec::new();
+    late_cfg.devnet.idle_block_interval_ms = Some(IDLE_MS);
+    late_cfg.libp2p = Some(libp2p(
+        &reserve_local_addr(),
+        vec![format!(
+            "/ip4/127.0.0.1/tcp/{}/p2p/{}",
+            libp2p_port(&producer_libp2p),
+            pqcd::p2p::deterministic_peer_id("producer", None)
+        )],
+        false,
+    ));
+    write_config(&late_cfg_path, &late_cfg);
+    let late = start_from_config_path(&late_cfg_path).await?;
+
+    // Between two heartbeat blocks the two nodes must show the same height.
+    // A node stuck one block behind never does.
+    let deadline = Instant::now() + scaled(Duration::from_millis(IDLE_MS * 12));
+    loop {
+        let (tip, seen) = (
+            producer.snapshot().await.height,
+            late.snapshot().await.height,
+        );
+        if seen == tip && producer.snapshot().await.height == tip {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the late node never reached the tip: validator at {tip}, late node at {seen}"
+        );
+        time::sleep(Duration::from_millis(100)).await;
+    }
+    let producer_snapshot = producer.snapshot().await;
+    let late_snapshot = late.snapshot().await;
+    if producer_snapshot.height == late_snapshot.height {
+        assert_eq!(producer_snapshot.state_root, late_snapshot.state_root);
+    }
+
+    late.shutdown().await?;
+    producer.shutdown().await?;
+    Ok(())
+}
+
 // ── R-14 follow-up: a forged signature is not relayed, not even once ─────────
 
 /// A bare libp2p peer for the relay test: no chain, no mempool, it only
