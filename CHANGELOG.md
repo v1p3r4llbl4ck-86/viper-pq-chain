@@ -8,6 +8,10 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.6.1 — `snow` 0.10.3 (RUSTSEC-2026-0626); same rules and schedule as 0.6.0 (2026-12-01)
+
+- **`snow` 0.10.0 → 0.10.3.** RUSTSEC-2026-0626, published the day 0.6.0 was tagged: the Noise handshake's error rollback did not restore the cipher state (unauthenticated denial of service). `snow` comes in through `libp2p-noise`; the node's transports are QUIC and TCP/TLS 1.3 and do not negotiate Noise, but the released binaries should not carry a known advisory. 0.6.0 is superseded: run 0.6.1.
+
 ### 0.6.0 — the first rule change at a block height: `viper-testnet-7` moves to rules version 2 at block 12 000
 
 Compatible with 0.5.x up to block 11 999. **Every node has to run 0.6.0 before block 12 000**; a node left on 0.5.x stops at 11 999 and says "install a newer pqcd". Nothing is reset.

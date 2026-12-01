@@ -20,7 +20,7 @@ registered in `UPGRADES.md`. The networks up to `viper-testnet-6` were rehearsal
 - A Kubernetes cluster for the author's nodes (k3s is enough) with an ingress controller
   (Traefik ships with k3s) — or Linux hosts with systemd for the Ansible path.
 - The release images on `ghcr.io/v1p3r4llbl4ck-86/{pqcd,viper-archival-sidecar}` at the
-  tag you are launching (`v0.6.0` at the time of writing), or a local build.
+  tag you are launching (`v0.6.1` at the time of writing), or a local build.
 - DNS you control for two names: the read API and the P2P seed.
 - The pre-genesis gaps in [KNOWN-ISSUES.md §2](../../KNOWN-ISSUES.md) closed or accepted.
 
@@ -31,7 +31,7 @@ pqcd ceremony \
   --chain-id viper-testnet-7 \
   --validators 1 \
   --block-time-ms 6000 \
-  --image-repository ghcr.io/v1p3r4llbl4ck-86 --image-tag v0.6.0 \
+  --image-repository ghcr.io/v1p3r4llbl4ck-86 --image-tag v0.6.1 \
   --release-name pqchain --namespace pqchain \
   --output values-viper-testnet-7.json --secrets-output secrets-viper-testnet-7.yaml
 ```

@@ -5,7 +5,7 @@ author knows to be **incomplete**, **deferred**, or **accepted as risk**
 in this repository at the time of the public release. It is written for
 an external reviewer: if a limitation is not here, it is not known.
 
-Status of the network: **`viper-testnet-7` (release v0.6.0) is the current public network — a TEST
+Status of the network: **`viper-testnet-7` (release v0.6.1) is the current public network — a TEST
 network** (test coins without value; a release does not reset it, rules change at a block height
 registered in `UPGRADES.md`): a single validator run by the author, one public seed
 (QUIC + TCP/TLS), a full node serving the read API and transaction submission (`POST /v1/txs`), and a faucet, on one cluster
@@ -16,7 +16,7 @@ single-validator lab) are retired; §5 records what they taught.
 Conventions: `R-nn` accepted risk, `G-nn` gap to close before genesis,
 `D-nn` deferred by design, `V-nn` development-only limitation.
 `ADR-nnn` refers to `DECISIONS.md`.
-Rows were last checked against the tree on 2026-12-01 (v0.6.0, Rust 1.92.0).
+Rows were last checked against the tree on 2026-12-01 (v0.6.1, Rust 1.92.0).
 
 ---
 
