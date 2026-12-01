@@ -243,7 +243,7 @@ async fn handle_latest_block(
         prev_hash: hex::encode(m.prev_hash.0),
         state_root: hex::encode(m.state_root.0),
         tx_root: hex::encode(m.tx_root.0),
-        timestamp: m.timestamp,
+        timestamp: pqc_types::upgrade::timestamp_unix_secs(m.timestamp),
         tx_count: m.included_count,
     }))
 }

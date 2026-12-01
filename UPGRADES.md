@@ -9,6 +9,7 @@ A network is born once, from its genesis. After that its rules do not change wit
 | Network | Rules version | From block | Minimum release | What changes |
 |---|---|---|---|---|
 | `viper-testnet-7` | 1 | 0 | v0.5.0 | Genesis rules. |
+| `viper-testnet-7` | 2 | 12000 | v0.6.0 | Block time as specified: `BlockHeader.timestamp` is Unix nanoseconds and strictly greater than the parent's. Until then nodes wrote Unix seconds and checked nothing (ADR-076). The read API keeps `timestamp` in seconds and adds `timestamp_ns`. |
 
 `viper-testnet-7` is live since 2026-12-01. Networks up to `viper-testnet-6` were replaced by a new genesis at each incompatible release and are listed in [`genesis/README.md`](genesis/README.md).
 

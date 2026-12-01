@@ -623,7 +623,12 @@ async fn block_response(state: &SharedLiveNodeState, height: Option<u64>) -> Res
                     "state_root": hex::encode(b.header.state_root.0),
                     "tx_root": hex::encode(b.header.tx_root.0),
                     "proposer": hex::encode(&b.header.proposer),
-                    "timestamp": b.header.timestamp,
+                    // Unix seconds, as always. Headers carry seconds under
+                    // rules version 1 and nanoseconds from version 2.
+                    "timestamp": pqc_types::upgrade::timestamp_unix_secs(b.header.timestamp),
+                    // The full reading; a string, because it does not fit
+                    // the integers a JSON client can hold exactly.
+                    "timestamp_ns": pqc_types::upgrade::timestamp_unix_nanos(b.header.timestamp).to_string(),
                     "tx_count": b.tx_hashes.len(),
                     "tx_hashes": b.tx_hashes.iter().map(|h| hex::encode(h.0)).collect::<Vec<_>>(),
                     "bytes_used": m.bytes_used,

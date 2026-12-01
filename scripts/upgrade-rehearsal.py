@@ -15,8 +15,10 @@ It runs the five steps of a real upgrade and prints what it sees:
 5. a new node joins from an empty disk and replays the chain across the
    boundary. The three state roots must be equal.
 
-Until a release carries real new rules, PQCD_NEW is a build with the test-only
-feature `test-rules-v2` (a rules version 2 that changes nothing else).
+The upgrade rehearsed is rules version 2 (block timestamps in nanoseconds,
+strictly increasing): PQCD_OLD is a release up to v0.5.x, which knows version 1
+only, and PQCD_NEW a release from v0.6.0. For a later version with no released
+rule yet, PQCD_NEW can be a build with the test-only feature `test-rules-v3`.
 Ports 46656-46677 on 127.0.0.1 must be free.
 """
 import json, os, re, signal, subprocess, sys, time, urllib.request

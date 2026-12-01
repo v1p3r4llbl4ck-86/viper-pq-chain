@@ -1,10 +1,10 @@
 openapi: "3.0.3"
 info:
   title: Viper Chain API
-  version: "0.5.1"
+  version: "0.6.0"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
-    L1. The current public network is `viper-testnet-7` (release v0.5.1,
+    L1. The current public network is `viper-testnet-7` (release v0.6.0,
     replacing the retired `viper-testnet-5`; a test network that may be
     reset, with test coins that have no monetary value). `chain_id_hex` is
     the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d36`. Not every documented route is served on
@@ -1217,10 +1217,15 @@ components:
           type: integer
           format: int64
           description: >
-            Block timestamp. ADR-053 §T1.1 defines on-chain timestamps
-            as uint64 nanoseconds UTC; the read API continues
-            to expose seconds for backwards compatibility, see
-            CHANGELOG.md.
+            Block timestamp in Unix seconds, on every block. On chain a
+            header carries seconds under rules version 1 and nanoseconds
+            from version 2 (ADR-076); `timestamp_ns` has the full reading.
+        timestamp_ns:
+          type: string
+          description: >
+            Block timestamp in Unix nanoseconds, as a decimal string (it
+            does not fit the integers a JSON client holds exactly). Since
+            v0.6.0. For a rules version 1 block it is `timestamp` × 10⁹.
         tx_count:
           type: integer
         tx_hashes:

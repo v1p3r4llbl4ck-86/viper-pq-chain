@@ -527,6 +527,16 @@ impl DevnetNodeHandle {
             .map(|block| block.header.header_version)
     }
 
+    /// `BlockHeader.timestamp` of the canonical block at `height`.
+    pub async fn block_timestamp_at(&self, height: u64) -> Option<u64> {
+        let guard = self.state.lock().await;
+        guard
+            .disk
+            .chain()
+            .get_block_by_height(height)
+            .map(|block| block.header.timestamp)
+    }
+
     /// Return true if an attestation with the given id exists in the live state.
     pub async fn attestation_exists(&self, id: &pqc_types::attestation::AttestationId) -> bool {
         let guard = self.state.lock().await;
@@ -759,6 +769,12 @@ impl LiveNodeState {
             )
             .map_err(|e| anyhow::anyhow!("upgrade schedule: {e}"))?;
 
+        // The timestamp rule of that height (none under version 1;
+        // nanoseconds strictly after the parent's from version 2). Checked
+        // when the parent is here; a block parked ahead of its parent comes
+        // back through this function when it is linked.
+        self.check_block_timestamp(&stored.block.header)?;
+
         let local_height = self.disk.height();
         let local_tip_meta = self
             .disk
@@ -823,6 +839,26 @@ impl LiveNodeState {
                 Ok(ImportOutcome::Imported)
             }
         }
+    }
+
+    /// The timestamp rule in force at `header.height`, against the parent
+    /// this node holds. `Ok` when the parent is not here yet: there is
+    /// nothing to compare with, and the block is not imported either.
+    fn check_block_timestamp(&self, header: &pqc_types::block::BlockHeader) -> Result<()> {
+        let rules_version = self
+            .config
+            .upgrade_schedule()?
+            .rules_version_at(header.height);
+        let parent_timestamp = if header.height <= 1 {
+            0
+        } else {
+            match self.disk.chain().get_metadata_by_height(header.height - 1) {
+                Some(parent) if parent.block_hash == header.prev_hash => parent.timestamp,
+                _ => return Ok(()),
+            }
+        };
+        pqc_types::upgrade::check_timestamp(rules_version, parent_timestamp, header.timestamp)
+            .map_err(|e| anyhow::anyhow!("block {}: {e}", header.height))
     }
 
     /// ADR-054 §Stage 4 — drain `orphan_cache.children_of(parent)` and
@@ -1420,9 +1456,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v2")]
+    #[cfg(feature = "test-rules-v3")]
     tracing::warn!(
-        "built with test-rules-v2: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v3: this binary applies a test-only rules version and is not a release build"
     );
     match upgrade_schedule.upgrades() {
         [] => tracing::info!("upgrade schedule: rules version 1 at every height"),

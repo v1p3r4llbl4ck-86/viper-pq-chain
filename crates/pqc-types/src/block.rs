@@ -78,14 +78,14 @@ pub const EXT_KEY_BUILDER_BID_COMMITMENT: &str = "builder_bid_commitment";
 ///
 /// ## `timestamp`
 ///
-/// **Unix nanoseconds** at viper-pq-1 onwards (ADR-053 §T1.1). The
-/// pre-viper-pq-1 convention of Unix *seconds* is retired — a `u64`
-/// in nanoseconds carries well beyond year 2554 (Bitcoin's uint32
-/// year-2106 problem reshapes), and the monotone-increase consensus
-/// rule remains the authoritative ordering.
+/// **Unix nanoseconds**, strictly greater than the parent's, from rules
+/// version 2 (ADR-053 §T1.1, ADR-076; `pqc_types::upgrade::check_timestamp`).
+/// A `u64` in nanoseconds carries well beyond year 2554. Under rules
+/// version 1 nodes wrote Unix *seconds* and nothing checked the value:
+/// the specification said nanoseconds and monotone increase, the code
+/// did neither, and version 2 is the upgrade that closes the gap.
 ///
-/// Monotone increase is enforced. The value is informational only;
-/// it never drives consensus ordering.
+/// The value never drives consensus ordering.
 ///
 /// ## `extension_root`
 ///

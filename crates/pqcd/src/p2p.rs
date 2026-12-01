@@ -155,6 +155,8 @@ pub enum InboundP2pEvent {
     LightClientAttestation {
         source: Option<PeerId>,
         attestation: pqc_consensus::light_client::LightClientAttestation,
+        /// Gossip frame awaiting the verdict of the signature check.
+        validation: Option<pqc_p2p::GossipValidation>,
     },
 }
 
@@ -889,8 +891,9 @@ fn route_event(
     // to do with it (`validate_messages`): forward it, drop it quietly, or
     // drop it and hold the forwarding peer to account. Two stages. The
     // structural one is here — right topic, payload that decodes — and a
-    // frame that fails it is refused at once. A block, a vote or a
-    // transaction that passes it travels on to the inbound consumer with
+    // frame that fails it is refused at once. A block, a vote, a
+    // transaction or a light-client attestation that passes it travels on
+    // to the inbound consumer with
     // its ticket (`deferred`): the verdict is given there, after the
     // post-quantum signature inside the frame has been checked against
     // chain state, so a frame with a forged signature is not relayed even
@@ -1071,10 +1074,13 @@ fn route_event(
                             source = ?source,
                             "libp2p light-client attestation decoded"
                         );
-                        let _ = inbound_tx.send(InboundP2pEvent::LightClientAttestation {
-                            source: *source,
-                            attestation: att,
-                        });
+                        deferred = inbound_tx
+                            .send(InboundP2pEvent::LightClientAttestation {
+                                source: *source,
+                                attestation: att,
+                                validation: Some(validation.clone()),
+                            })
+                            .is_ok();
                     }
                     Err(e) => {
                         verdict = GossipVerdict::Reject;

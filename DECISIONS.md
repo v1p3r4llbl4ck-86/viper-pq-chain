@@ -2746,3 +2746,46 @@ switch rules at a height.
 - Changes that are not consensus rules do not need this: the idle heartbeat
   (`devnet.idle_block_interval_ms`) and document batches (`specs/document-batch.md`) are node
   policy and client convention respectively.
+
+## ADR-076 - Rules Version 2: Block Time In Nanoseconds, Strictly Increasing
+
+**Date:** 2026-12-01 · **Status:** Accepted · Activates on `viper-testnet-7` at block 12 000 (release v0.6.0)
+
+### Context
+
+ADR-053 §T1.1 and the header documentation say `BlockHeader.timestamp` is Unix nanoseconds and
+that monotone increase is enforced. The code did neither: proposers wrote Unix seconds and no
+node compared a timestamp with anything. Consequences: a proposer could date a block anywhere;
+`activate_at_timestamp_ns` in governance compares nanoseconds with a seconds value and would
+never fire; two blocks produced in the same second carry the same timestamp. It is also the
+first candidate for a real rule change on a network that is not reset (ADR-075): small, checkable,
+and it has to be the same on every node from the same block.
+
+### Decision
+
+1. **Rules version 2** (`pqc_types::upgrade`): a header's `timestamp` is Unix nanoseconds
+   (not below 2020-01-01, so the unit can be checked) and strictly greater than its parent's.
+   Version 1 headers keep whatever they carry; nothing is re-validated below the boundary.
+2. **Proposer**: the clock in nanoseconds, pushed one past the parent if the clock is behind it.
+   A proposer whose clock stepped back still builds a valid block.
+3. **Import and vote**: a block that breaks the rule of its height is not imported and gets no
+   precommit. From version 2 a validator also withholds its precommit from a proposal dated more
+   than 10 s ahead of its own clock; that is the validator's caution, not a validity rule, so a
+   block the others finalise is imported all the same and replay stays deterministic.
+4. **Read API**: `timestamp` stays Unix seconds on every block (the unit clients have always
+   received); `timestamp_ns` is added, as a string.
+5. **Schedule**: `viper-testnet-7` switches at block 12 000, registered in `UPGRADES.md` and
+   compiled into `BUILTIN_SCHEDULES` in the same commit. A node on a release before v0.6.0
+   follows the chain to block 11 999 and stops with "install a newer pqcd".
+
+### Consequences
+
+- The first block of version 2 follows a parent dated in seconds; any nanosecond value is
+  greater, so the boundary needs no special case.
+- No upper bound on a timestamp is a validity rule: one that depended on the validator's clock
+  could not be replayed. A proposer can still date a block in the future; it cannot date it in
+  the past of the chain, and with more than one validator it needs the others' precommits.
+- The test-only rules version moves to 3 (`test-rules-v3`).
+- Tested: `upgrade_boundary` (seconds below the boundary, nanoseconds strictly increasing from
+  it, late node replays across it, node without the schedule stops) and
+  `scripts/upgrade-rehearsal.py` with the v0.5.1 release binary as the old node.

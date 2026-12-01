@@ -92,7 +92,7 @@ pub(super) async fn producer_loop(
                 if idle_tick(&state, &mut idle_pacer).await {
                     continue;
                 }
-                let timestamp = next_block_timestamp();
+                let timestamp = next_block_timestamp(&state).await;
 
                 // Phase 0: D-06 keystore reload — mtime-gated, so in the
                 // steady state this is a single stat() call per block.
@@ -375,7 +375,7 @@ pub(super) async fn consensus_loop(
         tokio::select! {
             _ = shutdown_rx.changed() => break,
             _ = ticker.tick() => {
-                let timestamp = next_block_timestamp();
+                let timestamp = next_block_timestamp(&state).await;
 
                 // TASK-219d / L3 — `attack_mode = "ReplayFinalizedBlock"` injection.
                 // Once per tick, if this node is malicious AND has at least

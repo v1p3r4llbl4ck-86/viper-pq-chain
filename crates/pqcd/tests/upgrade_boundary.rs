@@ -2,15 +2,18 @@
 //! A change of rules at a block height, end to end.
 //!
 //! One producer runs a network whose schedule activates rules version 2 at
-//! block 6 (`devnet.upgrades`; version 2 is the test-only no-op upgrade of
-//! the `test-rules-v2` feature). The test shows the three things a network
-//! that is never reset has to get right:
+//! block 6 (`devnet.upgrades`). Version 2 is a real change of rules: the
+//! block timestamp becomes Unix nanoseconds, strictly greater than the
+//! parent's; version 1 nodes wrote Unix seconds and checked nothing. The
+//! test shows the things a network that is never reset has to get right:
 //!
 //! 1. the producer switches at the scheduled block, not before, not after;
 //! 2. a node that joins later replays the chain from block 1 and crosses the
 //!    boundary exactly as the network did;
 //! 3. a node that did not get the schedule stops at the boundary and says
-//!    why — it does not follow, and it does not fork off quietly.
+//!    why — it does not follow, and it does not fork off quietly;
+//! 4. the rule itself holds on both sides: seconds before the boundary,
+//!    nanoseconds after it, never going back.
 
 use std::{
     env, fs, net::TcpListener as StdTcpListener, path::Path, time::SystemTime, time::UNIX_EPOCH,
@@ -205,6 +208,34 @@ async fn rules_change_at_the_scheduled_block_and_replay_crosses_it() {
             Some(2),
             "block {height} is from the upgrade on"
         );
+    }
+
+    // 4. The rule that changed. Before the boundary: Unix seconds (the
+    //    block time here is 200 ms, so consecutive blocks share a second —
+    //    nothing checked that). From the boundary: Unix nanoseconds, each
+    //    strictly after its parent, the first one after a parent in seconds.
+    let mut previous = 0u64;
+    for height in 1..=ACTIVATION_HEIGHT + 4 {
+        let timestamp = producer
+            .block_timestamp_at(height)
+            .await
+            .expect("block timestamp");
+        if height < ACTIVATION_HEIGHT {
+            assert!(
+                timestamp < 100_000_000_000,
+                "block {height} is under version 1: seconds, got {timestamp}"
+            );
+        } else {
+            assert!(
+                timestamp >= pqc_types::upgrade::MIN_TIMESTAMP_NS_V2,
+                "block {height} is under version 2: nanoseconds, got {timestamp}"
+            );
+            assert!(
+                timestamp > previous,
+                "block {height}: timestamp {timestamp} is not after its parent's {previous}"
+            );
+        }
+        previous = timestamp;
     }
 
     // 2. A node that joins now, with the schedule, replays from block 1 and

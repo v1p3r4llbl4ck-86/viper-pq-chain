@@ -438,22 +438,169 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
     }
 }
 
-/// SPEC-LIGHT-CLIENT-001 §5.2 receive-side handler — log + count for
-/// now (the verifier SDK milestone adds quorum aggregation, slashing-
-/// rule wiring for slots `0x0005` / `0x0006`, and persistence).
+/// How far ahead of this validator's clock a proposal's timestamp may be
+/// before the validator withholds its precommit (rules version 2 onward).
+const MAX_PROPOSAL_CLOCK_LEAD_NS: u64 = 10 * 1_000_000_000;
+
+/// How many blocks back from the tip an inbound light-client attestation
+/// is matched against. An attestation is published right after its block;
+/// a node a few blocks behind or ahead still recognises it.
+const LIGHT_CLIENT_ATTESTATION_LOOKBACK: u64 = 8;
+
+/// A committee member as the verifier needs it: consensus algorithm and
+/// public key, in committee order.
+pub(super) struct CommitteeKey {
+    pub(super) alg_id: pqc_crypto::AlgId,
+    pub(super) public_key: Vec<u8>,
+}
+
+/// Relay verdict for a gossiped light-client attestation
+/// (SPEC-LIGHT-CLIENT-001 §5.2), from the signatures it carries.
+///
+/// `known` is the compact header of a block this node holds whose
+/// `header_root` equals the attestation's, with the committee of that
+/// header; `None` when no recent local block matches. `at_tip` says
+/// whether that block is the tip, i.e. whether the committee was derived
+/// from the very state the signers saw.
+///
+/// * No local block with that root: this node cannot judge. Not relayed,
+///   no penalty.
+/// * Every signature verifies against the committee member at its index:
+///   relay.
+/// * An index outside the committee, an index listed twice, an
+///   aggregation proof this build does not know, an epoch that is not the
+///   header's, a signature that does not verify: refuse — but with a
+///   penalty only when the block is the tip. Further back the active set
+///   may have changed since, and a mismatch proves nothing.
+pub(super) fn light_client_attestation_verdict(
+    attestation: &pqc_consensus::light_client::LightClientAttestation,
+    known: Option<(&pqc_consensus::light_client::CompactHeader, &[CommitteeKey])>,
+    fork_digest: [u8; 4],
+    at_tip: bool,
+) -> pqc_p2p::GossipVerdict {
+    use pqc_crypto::sign::SignatureVerifier;
+    use pqc_p2p::GossipVerdict;
+
+    let Some((header, committee)) = known else {
+        return GossipVerdict::Ignore;
+    };
+    let refused = if at_tip {
+        GossipVerdict::Reject
+    } else {
+        GossipVerdict::Ignore
+    };
+    if attestation.epoch != header.epoch
+        || attestation.agg_proof.is_some()
+        || attestation.sigs.is_empty()
+    {
+        return refused;
+    }
+    let preimage = header.preimage(fork_digest);
+    let mut seen = std::collections::HashSet::new();
+    for (index, signature) in &attestation.sigs {
+        let Some(member) = committee.get(usize::from(*index)) else {
+            return refused;
+        };
+        if !seen.insert(*index) {
+            return refused;
+        }
+        let pk = pqc_crypto::PublicKey {
+            alg_id: member.alg_id,
+            bytes: member.public_key.clone(),
+        };
+        let sig = pqc_crypto::Signature {
+            alg_id: member.alg_id,
+            bytes: signature.clone(),
+        };
+        if pqc_crypto::PqVerifier.verify(&pk, &preimage, &sig).is_err() {
+            return refused;
+        }
+    }
+    GossipVerdict::Accept
+}
+
+/// SPEC-LIGHT-CLIENT-001 §5.2 receive-side handler. The attestation names
+/// a header by its root only: the node looks for a recent block of its own
+/// with that root, derives the sync committee of that header and checks
+/// every signature. The verdict decides whether the frame is relayed.
+/// Quorum aggregation and persistence land with the verifier SDK.
 pub(super) async fn handle_inbound_light_client_attestation(
-    _state: &SharedLiveNodeState,
+    state: &SharedLiveNodeState,
     source: Option<pqc_p2p::PeerId>,
     attestation: pqc_consensus::light_client::LightClientAttestation,
-) {
-    tracing::info!(
-        epoch = attestation.epoch,
-        sig_count = attestation.sigs.len(),
-        header_root = %hex::encode(attestation.header_root),
-        source = ?source,
-        "light-client attestation received (observation mode — \
-         aggregation + slashing land with verifier SDK)"
+) -> pqc_p2p::GossipVerdict {
+    use pqc_consensus::light_client::{select_committee, CompactHeader};
+
+    // Under the state lock: only find the block and collect the keys.
+    // The ML-DSA verification runs afterwards, off the lock and off the
+    // async runtime, so a burst of attestations does not hold up block
+    // production.
+    let (fork_digest, known) = {
+        let guard = state.lock().await;
+        let fork_digest = *guard.state.fork_digest().as_bytes();
+        let epoch_duration = guard.config.devnet.epoch_duration;
+        let tip = guard.disk.height();
+        let active = guard.state.active_validators();
+        let stakes: Vec<([u8; 32], u128)> =
+            active.iter().map(|v| (v.operator.0, v.self_bond)).collect();
+        let oldest = tip.saturating_sub(LIGHT_CLIENT_ATTESTATION_LOOKBACK).max(1);
+        let mut known = None;
+        for height in (oldest..=tip).rev() {
+            let Some(stored) = guard.disk.chain().get_stored_block_by_height(height) else {
+                continue;
+            };
+            let header = &stored.block.header;
+            let compact = CompactHeader {
+                header_version: header.header_version,
+                height: header.height,
+                prev_hash: header.prev_hash.0,
+                state_root: header.state_root.0,
+                tx_root: header.tx_root.0,
+                extension_root: header.extension_root,
+                epoch: pqc_consensus::epoch::epoch_for_height(height, epoch_duration),
+            };
+            if compact.header_root(fork_digest) != attestation.header_root {
+                continue;
+            }
+            let committee: Vec<CommitteeKey> =
+                select_committee(&compact.state_root, compact.epoch, &stakes)
+                    .into_iter()
+                    .filter_map(|i| active.get(i))
+                    .map(|v| CommitteeKey {
+                        alg_id: v.consensus_alg_id,
+                        public_key: v.consensus_pk.clone(),
+                    })
+                    .collect();
+            known = Some((compact, committee, height == tip));
+            break;
+        }
+        (fork_digest, known)
+    };
+    let (epoch, sig_count, header_root) = (
+        attestation.epoch,
+        attestation.sigs.len(),
+        attestation.header_root,
     );
+    let verdict = tokio::task::spawn_blocking(move || match &known {
+        Some((compact, committee, at_tip)) => light_client_attestation_verdict(
+            &attestation,
+            Some((compact, committee)),
+            fork_digest,
+            *at_tip,
+        ),
+        None => light_client_attestation_verdict(&attestation, None, fork_digest, false),
+    })
+    .await
+    .unwrap_or(pqc_p2p::GossipVerdict::Ignore);
+    tracing::info!(
+        epoch,
+        sig_count,
+        header_root = %hex::encode(header_root),
+        source = ?source,
+        verdict = ?verdict,
+        "light-client attestation received"
+    );
+    verdict
 }
 
 /// TASK-135 steps 11+12b — Single consumer loop for every inbound libp2p
@@ -548,8 +695,20 @@ pub(super) async fn block_inbound_loop(
                     Some(crate::p2p::InboundP2pEvent::LightClientAttestation {
                         source,
                         attestation,
+                        validation,
                     }) => {
-                        handle_inbound_light_client_attestation(&state, source, attestation).await;
+                        // Its own task: several signature checks must not
+                        // queue blocks, votes and transactions behind them.
+                        let state = state.clone();
+                        tokio::spawn(async move {
+                            let verdict = handle_inbound_light_client_attestation(
+                                &state,
+                                source,
+                                attestation,
+                            )
+                            .await;
+                            report_gossip_verdict(&state, validation, verdict).await;
+                        });
                     }
                     None => return Ok(()),
                 }
@@ -1018,6 +1177,30 @@ pub(super) async fn handle_non_proposer_proposal_if_applicable(
             "distributed-signing: no precommit for a proposal with the wrong rules version"
         );
         return false;
+    }
+
+    // Nor a block whose timestamp breaks the rule of its height, or (from
+    // rules version 2, where it is a clock reading in nanoseconds) one
+    // dated further ahead of this validator's clock than honest drift
+    // explains. The second is this validator's own caution, not a rule of
+    // the chain: a block the others finalise is imported all the same.
+    if let Err(e) = guard.check_block_timestamp(&block.block.header) {
+        tracing::warn!(height, error = %e, "distributed-signing: no precommit");
+        return false;
+    }
+    if block.block.header.header_version >= pqc_types::RULES_VERSION_V2 {
+        let now_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
+        if block.block.header.timestamp > now_ns.saturating_add(MAX_PROPOSAL_CLOCK_LEAD_NS) {
+            tracing::warn!(
+                height,
+                timestamp = block.block.header.timestamp,
+                now_ns,
+                "distributed-signing: no precommit for a proposal dated ahead of this node's clock"
+            );
+            return false;
+        }
     }
 
     // Threshold check: if the gossiped block already carries threshold

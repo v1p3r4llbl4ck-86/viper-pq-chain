@@ -169,3 +169,128 @@ fn with_no_validator_set_yet_a_block_is_relayed_as_before() {
         GossipVerdict::Accept
     );
 }
+
+// ── Light-client attestations ────────────────────────────────────────────────
+
+use pqc_consensus::light_client::{CompactHeader, LightClientAttestation};
+
+const LC_FORK_DIGEST: [u8; 4] = [0x49, 0xa4, 0x3d, 0xb8];
+const LC_SEEDS: [[u8; 32]; 3] = [[0x11; 32], [0x22; 32], [0x33; 32]];
+
+fn lc_header() -> CompactHeader {
+    CompactHeader {
+        header_version: 1,
+        height: 42,
+        prev_hash: [0x01; 32],
+        state_root: [0x02; 32],
+        tx_root: [0x03; 32],
+        extension_root: [0x04; 32],
+        epoch: 0,
+    }
+}
+
+fn lc_committee() -> Vec<CommitteeKey> {
+    LC_SEEDS
+        .iter()
+        .map(|seed| CommitteeKey {
+            alg_id: pqc_crypto::AlgId::MlDsa65,
+            public_key: pqc_crypto::ml_dsa_public_key_from_seed(pqc_crypto::AlgId::MlDsa65, seed)
+                .expect("public key"),
+        })
+        .collect()
+}
+
+/// An attestation of `header` signed by committee member `index` with `seed`.
+fn lc_attestation(header: &CompactHeader, index: u8, seed: &[u8; 32]) -> LightClientAttestation {
+    let signature = pqc_crypto::ml_dsa_sign_with_seed(
+        pqc_crypto::AlgId::MlDsa65,
+        seed,
+        &header.preimage(LC_FORK_DIGEST),
+    )
+    .expect("sign");
+    LightClientAttestation {
+        epoch: header.epoch,
+        header_root: header.header_root(LC_FORK_DIGEST),
+        sigs: vec![(index, signature)],
+        agg_proof: None,
+    }
+}
+
+fn lc_verdict(attestation: &LightClientAttestation, at_tip: bool) -> GossipVerdict {
+    let header = lc_header();
+    let committee = lc_committee();
+    light_client_attestation_verdict(
+        attestation,
+        Some((&header, &committee)),
+        LC_FORK_DIGEST,
+        at_tip,
+    )
+}
+
+#[test]
+fn an_attestation_signed_by_its_committee_member_is_relayed() {
+    let header = lc_header();
+    for (index, seed) in LC_SEEDS.iter().enumerate() {
+        let attestation = lc_attestation(&header, index as u8, seed);
+        assert_eq!(lc_verdict(&attestation, true), GossipVerdict::Accept);
+        assert_eq!(lc_verdict(&attestation, false), GossipVerdict::Accept);
+    }
+}
+
+#[test]
+fn an_attestation_for_a_header_this_node_does_not_hold_is_dropped_without_a_penalty() {
+    let attestation = lc_attestation(&lc_header(), 0, &LC_SEEDS[0]);
+    assert_eq!(
+        light_client_attestation_verdict(&attestation, None, LC_FORK_DIGEST, false),
+        GossipVerdict::Ignore
+    );
+}
+
+#[test]
+fn a_forged_attestation_on_the_tip_is_refused_with_a_penalty() {
+    let header = lc_header();
+
+    // Signed with another member's key: the signature does not match the
+    // committee member at that index.
+    let wrong_signer = lc_attestation(&header, 0, &LC_SEEDS[1]);
+    // One bit of a good signature flipped.
+    let mut tampered = lc_attestation(&header, 1, &LC_SEEDS[1]);
+    tampered.sigs[0].1[200] ^= 0x01;
+    // An index past the end of the committee.
+    let outside = lc_attestation(&header, 9, &LC_SEEDS[0]);
+    // The same member listed twice.
+    let mut twice = lc_attestation(&header, 2, &LC_SEEDS[2]);
+    twice.sigs.push(twice.sigs[0].clone());
+    // Another epoch than the header's.
+    let mut other_epoch = lc_attestation(&header, 0, &LC_SEEDS[0]);
+    other_epoch.epoch = 7;
+    // An aggregation proof this build does not know.
+    let mut aggregated = lc_attestation(&header, 0, &LC_SEEDS[0]);
+    aggregated.agg_proof = Some(vec![1, 2, 3]);
+    // No signature at all.
+    let mut empty = lc_attestation(&header, 0, &LC_SEEDS[0]);
+    empty.sigs.clear();
+    // Signed for another chain.
+    let mut other_chain = lc_attestation(&header, 0, &LC_SEEDS[0]);
+    other_chain.sigs[0].1 = pqc_crypto::ml_dsa_sign_with_seed(
+        pqc_crypto::AlgId::MlDsa65,
+        &LC_SEEDS[0],
+        &header.preimage([0xde, 0xad, 0xbe, 0xef]),
+    )
+    .expect("sign");
+
+    for forged in [
+        wrong_signer,
+        tampered,
+        outside,
+        twice,
+        other_epoch,
+        aggregated,
+        empty,
+        other_chain,
+    ] {
+        assert_eq!(lc_verdict(&forged, true), GossipVerdict::Reject);
+        // Behind the tip the active set may have changed: no penalty.
+        assert_eq!(lc_verdict(&forged, false), GossipVerdict::Ignore);
+    }
+}

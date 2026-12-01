@@ -55,7 +55,7 @@ pub use receipt::{compute_receipts_root, receipt_hash, Receipt};
 pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
     builtin_schedule, HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule,
-    MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1,
+    MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2,
 };
 pub use validator::{
     ValidatorRecord, ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_MAX_ACTIVE_SET_SIZE,

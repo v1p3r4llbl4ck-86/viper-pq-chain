@@ -8,6 +8,15 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.6.0 — the first rule change at a block height: `viper-testnet-7` moves to rules version 2 at block 12 000
+
+Compatible with 0.5.x up to block 11 999. **Every node has to run 0.6.0 before block 12 000**; a node left on 0.5.x stops at 11 999 and says "install a newer pqcd". Nothing is reset.
+
+- **Rules version 2: block time as specified (ADR-076).** `BlockHeader.timestamp` is Unix nanoseconds and strictly greater than the parent's. The specification always said so; nodes wrote Unix seconds and checked nothing, so a block could be dated anywhere and governance's `activate_at_timestamp_ns` could never fire. A proposer whose clock is behind the parent writes one nanosecond past it; a block that breaks the rule is not imported and gets no precommit; from version 2 a validator also withholds its precommit from a proposal dated more than 10 s ahead of its clock (its own caution, not a validity rule).
+- **Read API**: `timestamp` on a block stays Unix seconds, before and after the boundary; `timestamp_ns` (a string) is new.
+- **Light-client attestations are relayed only after their signatures verify.** The last frame type that travelled on its shape alone: the node finds the recent block the attestation names, derives the sync committee of that header and checks every signature. Forged on the tip: refused, and the forwarding peer loses score. Closes the residue of R-14 noted in 0.5.0.
+- The test-only rules version is now 3 (`test-rules-v3`); `upgrade_boundary` runs on every build and checks the real rule on both sides of the boundary.
+
 ### Docs
 
 - SDK 0.4.0 is on npm (`@v1p3r4llbl4ck/sdk`) and PyPI (`viper-pqchain`) since 2026-12-01: the READMEs install from the registries, the example account is the `viper-testnet-7` faucet, KNOWN-ISSUES V-05 closed.

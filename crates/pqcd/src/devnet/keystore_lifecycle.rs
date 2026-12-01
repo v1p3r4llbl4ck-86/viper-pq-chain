@@ -347,11 +347,33 @@ pub(super) fn local_commit_signer_from_config(
     })
 }
 
-pub(super) fn next_block_timestamp() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+/// Timestamp of the block this node is about to build on its tip, under
+/// the rules in force at that height (`pqc_types::upgrade`): Unix seconds
+/// under version 1, Unix nanoseconds strictly after the parent's from
+/// version 2.
+pub(super) async fn next_block_timestamp(state: &SharedLiveNodeState) -> u64 {
+    let now_ns = u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+    )
+    .unwrap_or(u64::MAX);
+    let guard = state.lock().await;
+    let height = guard.disk.height() + 1;
+    let parent_timestamp = guard
+        .disk
+        .chain()
+        .tip_hash()
+        .and_then(|h| guard.disk.chain().get_metadata_by_hash(h))
+        .map_or(0, |m| m.timestamp);
+    // A schedule that does not load stops the node at start-up; here the
+    // genesis rules are the only safe reading of one that somehow did not.
+    let rules_version = guard
+        .config
+        .upgrade_schedule()
+        .map_or(pqc_types::RULES_VERSION_V1, |s| s.rules_version_at(height));
+    pqc_types::upgrade::proposer_timestamp(rules_version, parent_timestamp, now_ns)
 }
 
 #[cfg(test)]

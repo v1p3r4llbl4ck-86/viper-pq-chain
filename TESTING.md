@@ -1,6 +1,6 @@
 # Testing Strategy
 
-## Current stage (checked 2026-12-01, v0.5.1)
+## Current stage (checked 2026-12-01, v0.6.0)
 
 Full suite on the public-release branch:
 
@@ -74,8 +74,7 @@ Integration files under `crates/pqcd/tests/`: `api_test`,
 `load_test`, `malicious_node`, `multi_node_devnet`, `observability`,
 `product_workflows`, `rate_limit`, `reqwest_pq_provider`,
 `scenario_runner`, `sender_budget`, `snapshot_sync`,
-`upgrade_boundary` (needs `--features test-rules-v2`, on with
-`--all-features`), `wallet_rotate_peer_id`.
+`upgrade_boundary`, `wallet_rotate_peer_id`.
 
 ### Determinism discipline
 

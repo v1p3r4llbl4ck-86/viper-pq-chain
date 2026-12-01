@@ -24,12 +24,107 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v2"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V1;
-/// With `test-rules-v2` the build also knows version 2, which changes
-/// nothing but the header version: it exists to exercise the boundary.
-#[cfg(feature = "test-rules-v2")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 2;
+#[cfg(not(feature = "test-rules-v3"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V2;
+/// With `test-rules-v3` the build also knows a version 3 that changes
+/// nothing but the header version: it exists to exercise a boundary this
+/// release has no real rule for yet (an old node meeting a newer network).
+#[cfg(feature = "test-rules-v3")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 3;
+
+/// Rules version 2 — block time as the specification has it (ADR-053
+/// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
+/// greater than the parent's. Version 1 nodes wrote Unix seconds and
+/// checked nothing.
+pub const RULES_VERSION_V2: u16 = 2;
+
+/// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
+/// in nanoseconds. A value below it is not a nanosecond clock reading (a
+/// seconds value is nine orders of magnitude smaller), so the unit is a
+/// rule a node can check, not a convention.
+pub const MIN_TIMESTAMP_NS_V2: u64 = 1_577_836_800 * 1_000_000_000;
+
+/// A header timestamp in Unix seconds, whichever rules wrote it: version 1
+/// headers carry seconds, later ones nanoseconds, and the two ranges do
+/// not overlap ([`MIN_TIMESTAMP_NS_V2`] in seconds is the year 5 × 10¹⁰).
+/// This is what the read API has always published as `timestamp`.
+pub fn timestamp_unix_secs(header_timestamp: u64) -> u64 {
+    if header_timestamp >= MIN_TIMESTAMP_NS_V2 {
+        header_timestamp / 1_000_000_000
+    } else {
+        header_timestamp
+    }
+}
+
+/// A header timestamp in Unix nanoseconds, whichever rules wrote it.
+pub fn timestamp_unix_nanos(header_timestamp: u64) -> u64 {
+    if header_timestamp >= MIN_TIMESTAMP_NS_V2 {
+        header_timestamp
+    } else {
+        header_timestamp.saturating_mul(1_000_000_000)
+    }
+}
+
+/// Why a header's timestamp is not valid under the rules of its height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimestampError {
+    /// Not a Unix-nanosecond reading (below [`MIN_TIMESTAMP_NS_V2`]).
+    NotNanoseconds { timestamp: u64 },
+    /// Not strictly greater than the parent's.
+    NotAfterParent { parent: u64, timestamp: u64 },
+}
+
+impl fmt::Display for TimestampError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotNanoseconds { timestamp } => write!(
+                f,
+                "block timestamp {timestamp} is not Unix nanoseconds (rules version 2)"
+            ),
+            Self::NotAfterParent { parent, timestamp } => write!(
+                f,
+                "block timestamp {timestamp} is not after its parent's {parent} (rules version 2)"
+            ),
+        }
+    }
+}
+
+/// The timestamp rule of `rules_version`. Version 1 has none. From version
+/// 2 a timestamp is Unix nanoseconds and strictly greater than the
+/// parent's (`parent_timestamp` is 0 for the first block).
+pub fn check_timestamp(
+    rules_version: u16,
+    parent_timestamp: u64,
+    timestamp: u64,
+) -> Result<(), TimestampError> {
+    if rules_version < RULES_VERSION_V2 {
+        return Ok(());
+    }
+    if timestamp < MIN_TIMESTAMP_NS_V2 {
+        return Err(TimestampError::NotNanoseconds { timestamp });
+    }
+    if timestamp <= parent_timestamp {
+        return Err(TimestampError::NotAfterParent {
+            parent: parent_timestamp,
+            timestamp,
+        });
+    }
+    Ok(())
+}
+
+/// The timestamp a proposer writes at `rules_version`, from its clock
+/// (`now_ns`, Unix nanoseconds) and the parent's timestamp. Version 1:
+/// Unix seconds, as those nodes always wrote. From version 2: the clock in
+/// nanoseconds, pushed just past the parent if the clock is behind it, so
+/// a proposer whose clock stepped back still builds a valid block.
+pub fn proposer_timestamp(rules_version: u16, parent_timestamp: u64, now_ns: u64) -> u64 {
+    if rules_version < RULES_VERSION_V2 {
+        return now_ns / 1_000_000_000;
+    }
+    now_ns
+        .max(MIN_TIMESTAMP_NS_V2)
+        .max(parent_timestamp.saturating_add(1))
+}
 
 /// One scheduled change of rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,7 +317,7 @@ impl UpgradeSchedule {
 /// human-readable mirror and a test fails when they differ.
 ///
 /// A network listed here ignores any schedule in the node configuration.
-pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[("viper-testnet-7", &[])];
+pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[("viper-testnet-7", &[(2, 12_000)])];
 
 /// The compiled-in schedule of `chain_id`, if it is a public network.
 pub fn builtin_schedule(chain_id: &str) -> Option<UpgradeSchedule> {
@@ -329,28 +424,28 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v2"))]
+    #[cfg(not(feature = "test-rules-v3"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
-            UpgradeSchedule::new(vec![up(2, 100)]),
+            UpgradeSchedule::new(vec![up(2, 100), up(3, 200)]),
             Err(ScheduleError::Unsupported {
-                rules_version: 2,
-                supported: 1
+                rules_version: 3,
+                supported: 2
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v2"))]
+    #[cfg(not(feature = "test-rules-v3"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 2),
+            s.check_header(50, 3),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 2,
-                supported: 1
+                found: 3,
+                supported: 2
             })
         );
         assert_eq!(
@@ -363,7 +458,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-rules-v2")]
     #[test]
     fn the_boundary_block_is_the_first_under_the_new_rules() {
         let s = UpgradeSchedule::new(vec![up(2, 100)]).unwrap();
@@ -393,5 +487,81 @@ mod tests {
                 found: 2
             })
         );
+    }
+
+    const T0: u64 = MIN_TIMESTAMP_NS_V2 + 1_000;
+
+    #[test]
+    fn the_read_api_sees_seconds_and_nanoseconds_under_either_rules() {
+        // A version 1 header (seconds) and the same instant under version 2.
+        assert_eq!(timestamp_unix_secs(1_796_145_390), 1_796_145_390);
+        assert_eq!(
+            timestamp_unix_secs(1_796_145_390_123_456_789),
+            1_796_145_390
+        );
+        assert_eq!(
+            timestamp_unix_nanos(1_796_145_390),
+            1_796_145_390_000_000_000
+        );
+        assert_eq!(
+            timestamp_unix_nanos(1_796_145_390_123_456_789),
+            1_796_145_390_123_456_789
+        );
+    }
+
+    #[test]
+    fn version_1_has_no_timestamp_rule() {
+        for (parent, timestamp) in [(0, 0), (1_796_145_390, 1_796_145_390), (10, 3)] {
+            assert_eq!(check_timestamp(1, parent, timestamp), Ok(()));
+        }
+    }
+
+    #[test]
+    fn version_2_wants_nanoseconds_strictly_after_the_parent() {
+        assert_eq!(check_timestamp(2, T0, T0 + 1), Ok(()));
+        // The first version 2 block follows a version 1 parent in seconds.
+        assert_eq!(check_timestamp(2, 1_796_145_390, T0), Ok(()));
+        assert_eq!(
+            check_timestamp(2, T0, T0),
+            Err(TimestampError::NotAfterParent {
+                parent: T0,
+                timestamp: T0
+            })
+        );
+        assert_eq!(
+            check_timestamp(2, T0, T0 - 1),
+            Err(TimestampError::NotAfterParent {
+                parent: T0,
+                timestamp: T0 - 1
+            })
+        );
+        // A seconds value, as version 1 nodes wrote.
+        assert_eq!(
+            check_timestamp(2, 0, 1_796_145_390),
+            Err(TimestampError::NotNanoseconds {
+                timestamp: 1_796_145_390
+            })
+        );
+    }
+
+    #[test]
+    fn a_proposer_always_writes_a_timestamp_its_own_rules_accept() {
+        // Version 1: seconds, untouched.
+        assert_eq!(
+            proposer_timestamp(1, 99, 1_796_145_390_123_456_789),
+            1_796_145_390
+        );
+        // Version 2: the clock when it is ahead of the parent.
+        assert_eq!(proposer_timestamp(2, T0, T0 + 500), T0 + 500);
+        // Clock behind the parent (stepped back, or two blocks in the same
+        // nanosecond): one past the parent.
+        assert_eq!(proposer_timestamp(2, T0 + 500, T0), T0 + 501);
+        assert_eq!(proposer_timestamp(2, T0, T0), T0 + 1);
+        // A clock that reads nonsense still yields a nanosecond value.
+        assert_eq!(proposer_timestamp(2, 0, 0), MIN_TIMESTAMP_NS_V2);
+        for (parent, now) in [(T0, T0 + 500), (T0 + 500, T0), (1_796_145_390, 0), (0, 0)] {
+            let timestamp = proposer_timestamp(2, parent, now);
+            assert_eq!(check_timestamp(2, parent, timestamp), Ok(()));
+        }
     }
 }
