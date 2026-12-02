@@ -656,6 +656,8 @@ pub(super) async fn block_inbound_loop(
                     Some(crate::p2p::InboundP2pEvent::SnapshotFetchResponse { peer, response }) => {
                         handle_inbound_snapshot_response(&state, peer, response).await;
                     }
+                    // Only the cold-start waits for this one.
+                    Some(crate::p2p::InboundP2pEvent::SnapshotFetchFailed { .. }) => {}
                     Some(crate::p2p::InboundP2pEvent::Precommit {
                         source,
                         vote,
@@ -977,6 +979,10 @@ pub(super) async fn handle_inbound_precommit(
     if !two_phase && vote.msg_type != pqc_types::MSG_TYPE_PRECOMMIT {
         return GossipVerdict::Ignore;
     }
+    // A round no honest validator can be in yet (see `round_is_plausible`).
+    if two_phase && !round_is_plausible(vote.round, guard.tip_timestamp(), wall_clock_ns()) {
+        return GossipVerdict::Ignore;
+    }
 
     // Voter must be an Active validator so the producer knows their weight.
     let voter_addr_bytes = match <[u8; 32]>::try_from(vote.validator_address.as_slice()) {
@@ -1051,6 +1057,17 @@ pub(super) async fn handle_inbound_precommit(
 
     if two_phase {
         guard.bft_seen.prune(tip);
+        // A second vote of the same validator for another block of the
+        // same round and step: it signed twice. The proof goes to disk for
+        // whoever submits it (`pqcd wallet submit-evidence`), and the vote
+        // is relayed, once, so that every node holds the pair; the
+        // agreement loop keeps the first and is not told.
+        if let Some(first) = guard.bft_seen.signed_twice(&vote) {
+            let data_dir = guard.config.data_dir.clone();
+            drop(guard);
+            keep_evidence_of_signing_twice(&data_dir, &first, &vote);
+            return GossipVerdict::Accept;
+        }
         // The first vote of a validator per round and type is the one
         // that counts. One that comes back after a while is its author
         // saying it again for a validator that was not there: relayed
@@ -1095,6 +1112,37 @@ pub(super) async fn handle_inbound_precommit(
         "distributed-signing: buffered precommit"
     );
     GossipVerdict::Accept
+}
+
+/// Write the proof that a validator signed two votes to the node's data
+/// directory and say where it is.
+fn keep_evidence_of_signing_twice(
+    data_dir: &std::path::Path,
+    first: &pqc_types::SignedVote,
+    second: &pqc_types::SignedVote,
+) {
+    let saved = crate::equivocation::evidence_from_votes(first, second)
+        .and_then(|e| crate::equivocation::save_evidence(data_dir, &e));
+    match saved {
+        Ok((path, _)) => tracing::warn!(
+            validator = %hex::encode(second.validator_address),
+            height = second.height,
+            round = second.round,
+            msg_type = format!("{:#04x}", second.msg_type),
+            first = %hex::encode(first.block_hash),
+            second = %hex::encode(second.block_hash),
+            evidence = %path.display(),
+            "EQUIVOCATION_DETECTED: a validator signed two votes for the same height, round and \
+             step — submit the evidence with `pqcd wallet submit-evidence`"
+        ),
+        Err(e) => tracing::warn!(
+            validator = %hex::encode(second.validator_address),
+            height = second.height,
+            round = second.round,
+            error = %format!("{e:#}"),
+            "EQUIVOCATION_DETECTED: a validator signed two votes, and the evidence could not be written"
+        ),
+    }
 }
 
 /// Time between two catch-up requests started by votes ahead of the tip.
@@ -1161,6 +1209,7 @@ pub(super) async fn handle_inbound_proposal(
         if proposal.height <= tip
             || proposal.height > tip.saturating_add(2)
             || !bft_rules_at(&guard.config, proposal.height)
+            || !round_is_plausible(proposal.round, guard.tip_timestamp(), wall_clock_ns())
         {
             return GossipVerdict::Ignore;
         }

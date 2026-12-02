@@ -119,6 +119,13 @@ pub struct CeremonyConfig {
     /// genesis nothing can create a funded account on a tokenless network:
     /// `vault_create` starts at balance 0 and transfers are compiled out.
     pub service_accounts: Vec<ServiceAccount>,
+    /// Where each validator will be reachable (`host[:port]`, in validator
+    /// order), when every validator runs as a node of its own
+    /// ([`build_validator_nodes`]). Empty: the chart layout, one validator
+    /// pod. With addresses, every `node.json` of the ceremony turns
+    /// distributed signing on: a block is then signed by validators that
+    /// do not share a process.
+    pub validator_addresses: Vec<String>,
 }
 
 /// An extra genesis account: label for the operator's records and the
@@ -496,7 +503,164 @@ fn build_node_json(
     if let Some(idle_ms) = cfg.idle_block_interval_ms {
         node["devnet"]["idle_block_interval_ms"] = idle_ms.into();
     }
+    // One node per validator: each signs its own vote and the block
+    // collects them over the network. Every node of the network has to
+    // read commits the same way, so the followers get the flag too.
+    if !cfg.validator_addresses.is_empty() {
+        node["devnet"]["distributed_signing"] = true.into();
+        node["devnet"]["distributed_signing_quorum_wait_ms"] = 3000u64.into();
+    }
     node
+}
+
+/// Default libp2p port of a validator address given without one.
+const DEFAULT_VALIDATOR_P2P_PORT: u16 = 26656;
+
+/// `host[:port]` of `--validator-address`: an IPv4 address, an IPv6
+/// address in brackets, or a DNS name.
+fn parse_validator_address(raw: &str) -> Result<(String, u16)> {
+    let raw = raw.trim();
+    let (host, port) = if let Some(rest) = raw.strip_prefix('[') {
+        // [v6] or [v6]:port
+        let (host, tail) = rest
+            .split_once(']')
+            .ok_or_else(|| anyhow::anyhow!("validator address {raw}: missing ']'"))?;
+        (host, tail.strip_prefix(':'))
+    } else if raw.matches(':').count() == 1 {
+        let (host, port) = raw.split_once(':').unwrap_or((raw, ""));
+        (host, Some(port))
+    } else {
+        (raw, None)
+    };
+    if host.is_empty() {
+        anyhow::bail!("validator address {raw}: empty host");
+    }
+    let port = match port {
+        Some(p) => p
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or_else(|| anyhow::anyhow!("validator address {raw}: bad port"))?,
+        None => DEFAULT_VALIDATOR_P2P_PORT,
+    };
+    Ok((host.to_string(), port))
+}
+
+/// The multiaddr prefix of a host: `/ip4/…`, `/ip6/…` or `/dns4/…`.
+fn host_multiaddr(host: &str) -> String {
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => format!("/ip4/{ip}"),
+        Ok(std::net::IpAddr::V6(ip)) => format!("/ip6/{ip}"),
+        Err(_) => format!("/dns4/{host}"),
+    }
+}
+
+/// One `node.json` per validator, for validators that run as nodes of
+/// their own — on their own hosts, each operator with its own key.
+///
+/// From rules version 3 a node votes as one validator (ADR-077): the
+/// chart layout of a ceremony with more than one validator, which puts
+/// every key in the validator pod, stops there. These files are the other
+/// layout. Each holds:
+///   * the genesis of the network — every validator's public key and
+///     account, the same in all of them;
+///   * the signing seed of its own validator and of no other;
+///   * identity salts of its own, so that its PeerId is known only to
+///     who has the file, and the addresses of the other validators as
+///     bootstrap peers (QUIC first, TCP as the fallback).
+///
+/// The file is a secret (mode 0600 is the caller's job). The API binds
+/// the loopback address: a validator serves no public API.
+///
+/// Returns `(node_id, node.json)` in validator order.
+pub fn build_validator_nodes(
+    cfg: &CeremonyConfig,
+    validators: &[ValidatorEntry],
+) -> Result<Vec<(String, serde_json::Value)>> {
+    if cfg.validator_addresses.len() != validators.len() {
+        anyhow::bail!(
+            "one --validator-address per validator: {} given for {} validators",
+            cfg.validator_addresses.len(),
+            validators.len()
+        );
+    }
+    let chain_id_hex = compute_chain_id_hex(&cfg.chain_id);
+    let service_accounts = derive_service_accounts(cfg, cfg.chain_id.as_bytes(), AlgId::MlDsa65)?;
+    let addresses = cfg
+        .validator_addresses
+        .iter()
+        .map(|a| parse_validator_address(a))
+        .collect::<Result<Vec<_>>>()?;
+    let n = u32::try_from(validators.len()).context("too many validators")?;
+    let salts = generate_seeds(2 * n);
+
+    // Where each validator is dialled, with its PeerId.
+    let dial: Vec<(String, String)> = validators
+        .iter()
+        .zip(&addresses)
+        .enumerate()
+        .map(|(i, (v, (host, port)))| {
+            let peer_id = crate::p2p::deterministic_peer_id(&v.node_id, Some(&salts[2 * i]));
+            let host = host_multiaddr(host);
+            (
+                format!("{host}/udp/{port}/quic-v1/p2p/{peer_id}"),
+                format!("{host}/tcp/{port}/p2p/{peer_id}"),
+            )
+        })
+        .collect();
+
+    let mut out = Vec::with_capacity(validators.len());
+    for (i, v) in validators.iter().enumerate() {
+        let (host, port) = &addresses[i];
+        let libp2p = Libp2pSection {
+            listen_field: NodeRole::Validator.libp2p_listen_field(),
+            listen_addr: format!("0.0.0.0:{port}"),
+            bootstrap_peers: dial
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .flat_map(|(_, (quic, tcp))| [quic.clone(), tcp.clone()])
+                .collect(),
+        };
+        let mut node = build_node_json(
+            cfg,
+            &chain_id_hex,
+            NodeRole::Validator,
+            &v.node_id,
+            validators,
+            &v.address_hex,
+            "127.0.0.1:26657",
+            "",
+            &libp2p,
+            &service_accounts,
+        );
+        node["_comment"] = format!(
+            "Generated by `pqcd ceremony --validator-nodes-dir`: {} of {}, with its own \
+             signing seed and no other. Keep this file secret.",
+            v.node_id, cfg.chain_id
+        )
+        .into();
+        // Its own seed, whatever the chart layout does with the first.
+        if let Some(entries) = node["devnet"]["validators"].as_array_mut() {
+            for (j, entry) in entries.iter_mut().enumerate() {
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.remove("commit_seed_hex");
+                    if j == i {
+                        obj.insert("commit_seed_hex".into(), v.commit_seed_hex.clone().into());
+                    }
+                }
+            }
+        }
+        node["devnet"]["libp2p_seed_salt_hex"] = hex::encode(salts[2 * i]).into();
+        node["devnet"]["kem_seed_salt_hex"] = hex::encode(salts[2 * i + 1]).into();
+        let host = host_multiaddr(host);
+        node["libp2p"]["external_addrs"] = serde_json::json!([
+            format!("{host}/udp/{port}/quic-v1"),
+            format!("{host}/tcp/{port}"),
+        ]);
+        out.push((v.node_id.clone(), node));
+    }
+    Ok(out)
 }
 
 /// Emit the genesis.json blob for the chart's `chain.genesis.inline`

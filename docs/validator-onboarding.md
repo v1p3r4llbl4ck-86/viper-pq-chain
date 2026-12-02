@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.7.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.8.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -339,8 +339,8 @@ Once admitted:
 
 ### 7.1 A validator under the two-phase agreement (rules version 3)
 
-On a network that has activated rules version 3 (ADR-077; none of the
-public ones has yet) a validator proposes, prevotes and precommits, and
+On a network that has activated rules version 3 (ADR-077;
+`viper-testnet-7` from block 2 500) a validator proposes, prevotes and precommits, and
 keeps a record of what it signed. Three things follow for the operator.
 
 - **One validator key per node.** A node that holds the keys of several
@@ -358,6 +358,29 @@ keeps a record of what it signed. Three things follow for the operator.
   node keeps following the chain and says so in the log at every block
   time). Repair or remove it only when you know what the validator last
   signed.
+
+- **Two votes for the same height, round and step cost the bond.** A
+  node that sees a validator sign two different votes writes the pair to
+  `equivocation-evidence/` in its data directory and logs
+  `EQUIVOCATION_DETECTED` with the file's path. Anybody with an account
+  puts it on the chain:
+
+  ```sh
+  pqcd wallet submit-evidence wallet.json \
+    --evidence <data_dir>/equivocation-evidence/<file>.cbor --node <url>
+  ```
+
+  The chain checks both signatures, takes 5% of the validator's bond and
+  removes the validator for good. The usual cause is not malice: it is
+  the same key running on two machines, or a data directory put back
+  from a backup.
+
+A network of several validators is generated with one node per
+validator — `pqcd ceremony --validators N --validator-nodes-dir DIR
+--validator-address HOST[:PORT]` (one address per validator, in order):
+each `DIR/validator-N/node.json` holds that validator's signing seed and
+no other. Set `data_dir`, keep the file secret, and start it with `pqcd
+devnet-serve`.
 
 A validator that is down does not stop the others as long as a quorum
 (`2n/3 + 1`) is up: when its turn to propose comes they wait about three

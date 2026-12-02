@@ -16,6 +16,13 @@ use anyhow::{bail, Context, Result};
 ///                   [--image-tag T] [--namespace NS] [--release-name R]
 ///                   [--deploy-token user:pass@registry] [--output FILE]
 ///                   [--secrets-output FILE]
+///                   [--validator-nodes-dir DIR --validator-address HOST[:PORT] ...]
+///
+/// One node per validator (needed from rules version 3, where a node votes
+/// as one validator): `--validator-nodes-dir DIR` with one
+/// `--validator-address` per validator, in order, writes
+/// `DIR/validator-N/node.json` — the network's genesis, that validator's
+/// signing seed and no other, the other validators as bootstrap peers.
 ///
 /// Defaults:
 ///     --chain-id           viper-pq-kind-test
@@ -51,6 +58,8 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
     let mut release_name = "viper-test".to_string();
     let mut deploy_token: Option<DeployToken> = None;
     let mut service_accounts: Vec<ServiceAccount> = Vec::new();
+    let mut validator_addresses: Vec<String> = Vec::new();
+    let mut validator_nodes_dir: Option<String> = None;
 
     let mut i = 2;
     while i < args.len() {
@@ -198,6 +207,24 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
                 });
                 i += 2;
             }
+            "--validator-address" => {
+                // host[:port] of a validator that runs as a node of its
+                // own, in validator order (repeatable, one per validator).
+                validator_addresses.push(
+                    args.get(i + 1)
+                        .context("--validator-address requires <host[:port]>")?
+                        .clone(),
+                );
+                i += 2;
+            }
+            "--validator-nodes-dir" => {
+                validator_nodes_dir = Some(
+                    args.get(i + 1)
+                        .context("--validator-nodes-dir requires a directory")?
+                        .clone(),
+                );
+                i += 2;
+            }
             other => bail!(
                 "unknown flag '{other}'. Run `pqcd ceremony --help` (or read the \
                  module doc at crates/pqcd/src/ceremony.rs) for the full flag list."
@@ -214,6 +241,19 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
         }
     }
 
+    if validator_nodes_dir.is_some() != !validator_addresses.is_empty() {
+        bail!(
+            "--validator-nodes-dir and --validator-address go together: the directory for the \
+             node.json of each validator, and one address per validator"
+        );
+    }
+    if !validator_addresses.is_empty() && validator_addresses.len() != validators as usize {
+        bail!(
+            "one --validator-address per validator: {} given for --validators {validators}",
+            validator_addresses.len()
+        );
+    }
+
     let cfg = CeremonyConfig {
         chain_id,
         validators,
@@ -226,6 +266,7 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
         namespace: namespace.clone(),
         deploy_token,
         service_accounts,
+        validator_addresses,
     };
     let (values, validator_entries, identity_salts) =
         generate_ceremony_values(&cfg).context("ceremony generation failed")?;
@@ -264,6 +305,28 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
         }
     }
 
+    if let Some(dir) = validator_nodes_dir.as_deref() {
+        let nodes = pqcd::ceremony::build_validator_nodes(&cfg, &validator_entries)
+            .context("failed to build the validators' node.json")?;
+        for (node_id, node) in &nodes {
+            let node_dir = std::path::Path::new(dir).join(node_id);
+            std::fs::create_dir_all(&node_dir)
+                .with_context(|| format!("failed to create {}", node_dir.display()))?;
+            let path = node_dir.join("node.json");
+            write_secret_file(&path, &serde_json::to_string_pretty(node)?)?;
+            eprintln!(
+                "# Wrote {} (mode 0600: it holds {node_id}'s signing seed)",
+                path.display()
+            );
+        }
+        eprintln!(
+            "# One node per validator: hand each directory to its operator and run\n\
+             #   pqcd devnet-serve <dir>/node.json\n\
+             # (set data_dir first). The chart values below then serve the other roles;\n\
+             # do not also run the chart's validator pod with these keys."
+        );
+    }
+
     let values_file = output_path.as_deref().unwrap_or("values-ceremony.json");
     let secrets_file = secrets_output_path
         .as_deref()
@@ -298,4 +361,29 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Write a file that holds a signing seed: created with mode 0600 on
+/// Unix, never world-readable even for an instant.
+fn write_secret_file(path: &std::path::Path, contents: &str) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("failed to open {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        // An existing file keeps its old mode through `open`.
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("failed to chmod {}", path.display()))?;
+    }
+    file.write_all(contents.as_bytes())
+        .with_context(|| format!("failed to write {}", path.display()))
 }

@@ -14,6 +14,7 @@ pub mod audit_log;
 pub mod ceremony;
 pub mod cold_storage;
 pub mod devnet;
+pub mod equivocation;
 pub mod keystore;
 pub mod log_metrics;
 pub mod node;

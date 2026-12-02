@@ -340,6 +340,18 @@ impl DevnetNodeHandle {
         guard.snapshot()
     }
 
+    /// Hand the node a vote as if it had come from the network: the same
+    /// checks, the same bookkeeping, the same hand-over to the agreement
+    /// loop. `true` when the node would relay it. For tests that need a
+    /// validator's vote to reach one node at a moment of their choosing.
+    #[doc(hidden)]
+    pub async fn receive_vote(&self, vote: pqc_types::SignedVote) -> bool {
+        matches!(
+            dispatch::handle_inbound_precommit(&self.state, None, vote).await,
+            pqc_p2p::GossipVerdict::Accept
+        )
+    }
+
     /// Submit a raw-encoded transaction to the node's mempool.
     ///
     /// Signature verification uses the verifier wired at node construction
@@ -1897,8 +1909,8 @@ use consensus_loops::{consensus_loop, producer_loop};
 
 mod bft_driver;
 use bft_driver::{
-    bft_loop, bft_owns_next_height, bft_rules_at, proposer_had_a_turn, BftEvent, BftSeen,
-    InboundProposal, Seen,
+    bft_loop, bft_owns_next_height, bft_rules_at, proposer_had_a_turn, round_is_plausible,
+    wall_clock_ns, BftEvent, BftSeen, InboundProposal, Seen,
 };
 
 mod p2p_internal;

@@ -9,7 +9,8 @@ A network is born once, from its genesis. After that its rules do not change wit
 | Network | Rules version | From block | Minimum release | What changes |
 |---|---|---|---|---|
 | `viper-testnet-7` | 1 | 0 | v0.5.0 | Genesis rules. |
-| `viper-testnet-7` | 2 | 12000 | v0.6.0 | Block time as specified: `BlockHeader.timestamp` is Unix nanoseconds and strictly greater than the parent's. Until then nodes wrote Unix seconds and checked nothing (ADR-076). The read API keeps `timestamp` in seconds and adds `timestamp_ns`. |
+| `viper-testnet-7` | 2 | 2400 | v0.8.0 | Block time as specified: `BlockHeader.timestamp` is Unix nanoseconds and strictly greater than the parent's. Until then nodes wrote Unix seconds and checked nothing (ADR-076). The read API keeps `timestamp` in seconds and adds `timestamp_ns`. First scheduled at block 12000 by v0.6.0; brought forward by v0.8.0 before the network reached it. |
+| `viper-testnet-7` | 3 | 2500 | v0.8.0 | Agreement in two voting phases with rounds: a block is final with the precommits of one round, built by a validator that had its turn; a validator executes a block before voting for it (ADR-077). A node votes as one validator. |
 
 `viper-testnet-7` is live since 2026-12-01. Networks up to `viper-testnet-6` were replaced by a new genesis at each incompatible release and are listed in [`genesis/README.md`](genesis/README.md).
 
@@ -41,3 +42,11 @@ binaries: `scripts/upgrade-rehearsal.py` (validator upgraded first, a node left 
 must stop one block before the boundary, then be upgraded in place; a new node must sync from an
 empty disk across the boundary; state roots must match). Design and limits: ADR-075 in
 [DECISIONS.md](DECISIONS.md).
+
+Rules version 3 lets a network of one validator take more. Before it was scheduled on
+`viper-testnet-7`, `scripts/validators-join-rehearsal.py` ran the whole path on a private network
+with the same layout: one validator behind a sentry enters version 3, three operators register
+through the faucet and the public API, each becomes active, and the chain goes on with any one of
+the four down. Between the first and the third registration the network has two, then three
+validators and needs every one of them: a validator that stops then stops the chain until it is
+back.

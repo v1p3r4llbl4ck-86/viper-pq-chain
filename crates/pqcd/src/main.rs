@@ -165,6 +165,7 @@ async fn main() -> Result<()> {
                 Some("vault-create") => cmd_wallet_vault_create(&args).await,
                 Some("archival-keygen") => cmd_wallet_archival_keygen(&args),
                 Some("archival-register") => cmd_wallet_archival_register(&args).await,
+                Some("submit-evidence") => cmd_wallet_submit_evidence(&args).await,
                 Some("register-validator") => cmd_wallet_register_validator(&args).await,
                 Some("rotate-consensus-key") => cmd_wallet_rotate_consensus_key(&args).await,
                 Some("rotate-peer-id") => cmd_wallet_rotate_peer_id(&args).await,
@@ -172,7 +173,7 @@ async fn main() -> Result<()> {
                 Some("attest-lt") => cmd_wallet_attest_lt(&args).await,
                 Some("kem-init") => cmd_wallet_kem_init(&args),
                 Some("libp2p-init") => cmd_wallet_libp2p_init(&args),
-                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|register-validator|rotate-consensus-key|rotate-peer-id|lt-key-add|attest-lt|kem-init|libp2p-init>"),
+                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|submit-evidence|register-validator|rotate-consensus-key|rotate-peer-id|lt-key-add|attest-lt|kem-init|libp2p-init>"),
             }
         }
         Some("version") | None => {

@@ -115,6 +115,9 @@ pub(super) enum Seen {
 pub(super) struct BftSeen {
     proposals: HashMap<(u64, u32), Instant>,
     votes: HashMap<(u64, u32, u8, ValidatorId), Instant>,
+    /// The first vote of each validator per height, round and type, to
+    /// know a second, different one for what it is; `true` once it was.
+    first_votes: HashMap<(u64, u32, u8, ValidatorId), (pqc_types::SignedVote, bool)>,
 }
 
 fn note<K: std::hash::Hash + Eq>(seen: &mut HashMap<K, Instant>, key: K, now: Instant) -> Seen {
@@ -139,6 +142,38 @@ impl BftSeen {
     pub(super) fn prune(&mut self, tip: u64) {
         self.proposals.retain(|(h, _), _| *h > tip);
         self.votes.retain(|(h, _, _, _), _| *h > tip);
+        self.first_votes.retain(|(h, _, _, _), _| *h > tip);
+    }
+
+    /// The vote `vote`'s author signed before for the same height, round
+    /// and type, when it was for a different block: the two together are
+    /// the proof that the validator signed twice. Given once per validator
+    /// and `(height, round, type)`. The caller has verified `vote`'s
+    /// signature; the vote kept is the first that passed that check.
+    pub(super) fn signed_twice(
+        &mut self,
+        vote: &pqc_types::SignedVote,
+    ) -> Option<pqc_types::SignedVote> {
+        let key = (
+            vote.height,
+            vote.round,
+            vote.msg_type,
+            vote.validator_address,
+        );
+        match self.first_votes.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert((vote.clone(), false));
+                None
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let (first, told) = slot.get_mut();
+                if *told || first.block_hash == vote.block_hash {
+                    return None;
+                }
+                *told = true;
+                Some(first.clone())
+            }
+        }
     }
 
     /// One proposal per `(height, round)`: the proposer's first.
@@ -157,6 +192,34 @@ impl BftSeen {
     ) -> Seen {
         note(&mut self.votes, (height, round, msg_type, validator), now)
     }
+}
+
+/// How far a node's reading of "time since the tip" may be off: its clock
+/// against the proposer's, and the time the tip took to be agreed on.
+const ROUND_WINDOW_SLACK_MS: u64 = 30_000;
+
+/// Can an honest validator be in `round` of the height after the tip yet?
+///
+/// A validator leaves a round when its precommit timeout fires, or when
+/// it sees validators already in a later one — and the first of those got
+/// there by its timeouts. So round `r` cannot start sooner than the sum of
+/// the precommit timeouts of the rounds before it. A proposal or a vote
+/// for a round beyond that is not relayed and not remembered: a validator
+/// cannot fill the network and the tables of the others with signed
+/// messages for rounds nobody is in. The message is ignored, not
+/// rejected: said again later (`SAY_AGAIN_AFTER_MS`), it passes.
+///
+/// The time since the tip is the wall clock against the tip's timestamp.
+/// A timestamp this function cannot read as nanoseconds near now (the
+/// genesis block, a tip of rules version 1) gives a wide window: the check
+/// then lets everything through, as before it existed.
+pub(super) fn round_is_plausible(round: u32, tip_timestamp_ns: u64, now_ns: u64) -> bool {
+    let since_tip_ms = now_ns.saturating_sub(tip_timestamp_ns) / 1_000_000;
+    let r = u64::from(round);
+    let earliest_ms = TIMEOUT_PRECOMMIT_MS
+        .saturating_mul(r)
+        .saturating_add(TIMEOUT_DELTA_MS.saturating_mul(r.saturating_mul(r.saturating_sub(1)) / 2));
+    earliest_ms <= since_tip_ms.saturating_add(ROUND_WINDOW_SLACK_MS)
 }
 
 /// Is the two-phase engine in charge of `height` on this node?
@@ -301,7 +364,24 @@ fn stored_from_proposal(proposal: &pqc_consensus::ProposedBlock) -> StoredBlock 
     }
 }
 
+/// The wall clock in Unix nanoseconds.
+pub(super) fn wall_clock_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
+}
+
 impl LiveNodeState {
+    /// The timestamp of the block at the tip, as its header has it; 0
+    /// before the first block.
+    pub(super) fn tip_timestamp(&self) -> u64 {
+        let chain = self.disk.chain();
+        chain
+            .tip_hash()
+            .and_then(|h| chain.get_metadata_by_hash(h))
+            .map_or(0, |m| m.timestamp)
+    }
+
     /// Would this node finalise `block` if the others agreed? The verdict
     /// a validator gives a proposal before it prevotes: the rules of the
     /// height, the clock, the parent, the proposer's turn, and the
@@ -1234,6 +1314,60 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_second_vote_for_another_block_is_told_apart_from_a_vote_said_again() {
+        let vote = |block: u8, sig: u8| pqc_types::SignedVote {
+            msg_type: pqc_types::MSG_TYPE_PREVOTE,
+            height: 9,
+            round: 1,
+            block_hash: [block; 32],
+            validator_address: [7u8; 32],
+            signature: vec![sig; 4],
+        };
+        let mut seen = BftSeen::default();
+        assert!(seen.signed_twice(&vote(1, 1)).is_none());
+        // Said again: a new signature over the same vote.
+        assert!(seen.signed_twice(&vote(1, 2)).is_none());
+        // Another block: the first vote comes back, once.
+        assert_eq!(seen.signed_twice(&vote(2, 3)), Some(vote(1, 1)));
+        assert!(seen.signed_twice(&vote(2, 3)).is_none());
+        assert!(seen.signed_twice(&vote(3, 4)).is_none());
+        // Another round, type or validator is another vote.
+        let mut other = vote(2, 5);
+        other.round = 2;
+        assert!(seen.signed_twice(&other).is_none());
+        let mut other = vote(2, 5);
+        other.msg_type = pqc_types::MSG_TYPE_PRECOMMIT;
+        assert!(seen.signed_twice(&other).is_none());
+        let mut other = vote(2, 5);
+        other.validator_address = [8u8; 32];
+        assert!(seen.signed_twice(&other).is_none());
+        // A closed height is forgotten.
+        seen.prune(9);
+        assert!(seen.signed_twice(&vote(2, 6)).is_none());
+    }
+
+    #[test]
+    fn a_round_nobody_can_be_in_yet_is_outside_the_window() {
+        let tip = 1_000_000_000_000_000_000u64;
+        let at = |ms: u64| tip + ms * 1_000_000;
+        // At once: the first rounds are inside the slack, a far one is not.
+        assert!(round_is_plausible(0, tip, at(0)));
+        assert!(round_is_plausible(9, tip, at(0)));
+        assert!(!round_is_plausible(10, tip, at(0)));
+        assert!(!round_is_plausible(1_000, tip, at(0)));
+        assert!(!round_is_plausible(u32::MAX, tip, at(0)));
+        // Time opens the window: round 20 starts 115 s after the tip.
+        assert!(!round_is_plausible(20, tip, at(80_000)));
+        assert!(round_is_plausible(20, tip, at(85_000)));
+        // A clock behind the tip's timestamp reads as "no time passed".
+        assert!(round_is_plausible(9, tip, tip - 5_000_000_000));
+        assert!(!round_is_plausible(10, tip, tip - 5_000_000_000));
+        // Genesis (0) or a timestamp in seconds: the window is wide open.
+        assert!(round_is_plausible(1_000, 0, at(0)));
+        assert!(round_is_plausible(1_000, 1_800_000_000, at(0)));
     }
 
     #[test]

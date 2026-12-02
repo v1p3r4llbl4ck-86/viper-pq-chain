@@ -2653,6 +2653,110 @@ async fn a_validator_back_behind_a_stopped_chain_catches_up_and_restarts_it() ->
 
 // ── TASK-181: 20× determinism harness over the 3-node distributed-signing test ──
 
+/// A validator signs two prevotes for the same height and round. The node
+/// that sees both writes the proof to its data directory; put on the chain
+/// by any account, it removes the validator, and the three that are left
+/// go on agreeing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_validator_that_votes_twice_is_proven_removed_and_the_chain_goes_on() -> Result<()> {
+    let dir = TempDir::new("four-node-double-vote");
+    let (handles, fork_digest, _) =
+        start_distributed_validators(&dir, 4, None, vec![sender_genesis()], two_phase_upgrades())
+            .await?;
+    let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+    wait_for_convergence_at(&all, TWO_PHASE_FROM + 2, scaled(Duration::from_secs(90))).await?;
+
+    // The fourth validator's key, as the fixture derives it.
+    let culprit = distributed_validator_address(3);
+    let culprit_seed = [0xAA + 0x11 * 3u8; 32];
+    // Two heights ahead of the tip: the node takes votes for that height
+    // already, and no real vote for it exists yet.
+    let height = handles[0].snapshot().await.height + 2;
+    let prevote = |block: u8| {
+        pqcd::p2p::build_signed_vote(
+            &fork_digest,
+            AlgId::MlDsa65,
+            &culprit_seed,
+            culprit,
+            height,
+            0,
+            pqc_consensus::VoteStep::Prevote,
+            [block; 32],
+        )
+        .expect("sign")
+    };
+    assert!(handles[0].receive_vote(prevote(0x51)).await);
+    // The same vote said again is not a second vote.
+    handles[0].receive_vote(prevote(0x51)).await;
+    let evidence_dir = dir
+        .path()
+        .join("validator-1")
+        .join(pqcd::equivocation::EVIDENCE_DIR);
+    assert!(
+        !evidence_dir.exists(),
+        "one vote, twice, is not evidence of anything"
+    );
+    assert!(
+        handles[0].receive_vote(prevote(0x52)).await,
+        "the second vote is relayed, so that every node holds the pair"
+    );
+    let file = evidence_dir.join(format!("{height}-0-prevote-{}.cbor", hex::encode(culprit)));
+    let payload =
+        std::fs::read(&file).with_context(|| format!("evidence at {}", file.display()))?;
+
+    // The chain takes evidence of a height it has reached.
+    handles[0]
+        .wait_for_height(height, scaled(Duration::from_secs(60)))
+        .await
+        .context("the height of the two votes")?;
+    assert_eq!(handles[1].active_validator_addresses().await.len(), 4);
+    let raw = pqcd::equivocation::build_signed_evidence_tx(
+        &[],
+        &fork_digest,
+        sender_address(),
+        AlgId::MlDsa65,
+        &SENDER_SEED,
+        payload,
+        0,
+    )?;
+    handles[1].inject_tx(raw).await?;
+    let deadline = Instant::now() + scaled(Duration::from_secs(60));
+    loop {
+        let active = handles[2].active_validator_addresses().await;
+        if !active.contains(&Address(culprit)) {
+            assert_eq!(active.len(), 3);
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the evidence must remove the validator that signed twice"
+        );
+        time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Three validators are left and all three are needed: they go on.
+    let honest: Vec<&DevnetNodeHandle> = handles[..3].iter().collect();
+    let removed_at = handles[2].snapshot().await.height;
+    wait_for_convergence_at(&honest, removed_at + 4, scaled(Duration::from_secs(90))).await?;
+    for height in removed_at + 2..=removed_at + 4 {
+        let commits = handles[0]
+            .block_commit_rounds_at(height)
+            .await
+            .expect("committed block");
+        assert!(
+            commits
+                .iter()
+                .all(|(v, _)| v.as_slice() != culprit.as_slice()),
+            "block {height} must not carry a signature of the removed validator"
+        );
+    }
+
+    for h in handles.into_iter() {
+        h.shutdown().await?;
+    }
+    Ok(())
+}
+
 /// TASK-181 Part A1 — extends the TASK-170 "20× determinism run" methodology
 /// to `three_node_distributed_signing_converges`.
 ///

@@ -1162,6 +1162,129 @@ pub async fn cmd_wallet_archival_register(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `pqcd wallet submit-evidence <keystore-path> --evidence <file> --node <url>`
+///
+/// Puts on the chain the proof that a validator signed two votes for the
+/// same height, round and step (`SubmitEquivocationEvidence`, MsgType
+/// 0x0403). The file is one a node wrote under
+/// `<data_dir>/equivocation-evidence/` when it saw the two votes. Any
+/// account can submit it and pays the fee of a transfer; the chain checks
+/// both signatures, takes 5% of the validator's bond and removes the
+/// validator for good.
+pub async fn cmd_wallet_submit_evidence(args: &[String]) -> Result<()> {
+    use pqcd::wallet::Keystore;
+
+    const USAGE: &str =
+        "Usage: pqcd wallet submit-evidence <keystore-path> --evidence <file> --node <url>";
+    let ks_path = args.get(3).context(USAGE)?;
+    let mut evidence_path: Option<String> = None;
+    let mut node_url: Option<String> = None;
+    let mut i = 4;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--evidence" => {
+                evidence_path = Some(
+                    args.get(i + 1)
+                        .context("--evidence requires a file")?
+                        .clone(),
+                );
+                i += 2;
+            }
+            "--node" => {
+                node_url = Some(args.get(i + 1).context("--node requires a URL")?.clone());
+                i += 2;
+            }
+            _ => bail!("unknown flag: {}\n{USAGE}", args[i]),
+        }
+    }
+    let evidence_path = evidence_path.context("--evidence <file> is required")?;
+    let node = node_url.context("--node <url> is required")?;
+
+    // Read it as the chain will: a file that does not decode, or that is
+    // not two different votes, is refused here and costs no fee.
+    let payload = std::fs::read(&evidence_path)
+        .with_context(|| format!("read evidence file {evidence_path}"))?;
+    let evidence = pqc_types::slashing::decode_equivocation_evidence(&payload)
+        .map_err(|e| anyhow::anyhow!("{evidence_path} is not an evidence file: {e}"))?;
+    if evidence.vote_a.block_hash == evidence.vote_b.block_hash {
+        bail!("{evidence_path}: the two votes are for the same block");
+    }
+
+    let ks = Keystore::load(std::path::Path::new(ks_path))?;
+    let sender_addr = ks.address()?;
+    let alg_id = ks.parsed_alg_id()?;
+    let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
+        p
+    } else {
+        rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")?
+    };
+
+    let client = reqwest::Client::new();
+    let base = node.trim_end_matches('/');
+    let nonce = client
+        .get(format!("{base}/v1/accounts/{}", hex::encode(sender_addr)))
+        .send()
+        .await
+        .context("failed to reach node")?
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|v| v.get("nonce").and_then(|x| x.as_u64()))
+        .unwrap_or(0);
+    let chain_id_str = client
+        .get(format!("{base}/v1/status"))
+        .send()
+        .await
+        .context("failed to reach node status endpoint")?
+        .json::<serde_json::Value>()
+        .await
+        .context("failed to parse node status")?["chain_id"]
+        .as_str()
+        .context("chain_id missing from node status")?
+        .to_string();
+
+    let mut seed = ks.decrypt_seed(&passphrase)?;
+    let signed_cbor = pqcd::equivocation::build_signed_evidence_tx(
+        chain_id_str.as_bytes(),
+        &fetch_fork_digest(&client, &node).await?,
+        pqc_types::account::Address(sender_addr),
+        alg_id,
+        &seed,
+        payload,
+        nonce,
+    );
+    use zeroize::Zeroize;
+    seed.zeroize();
+    let signed_cbor = signed_cbor?;
+
+    let tx_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &signed_cbor);
+    let submit_resp = client
+        .post(format!("{base}/v1/txs"))
+        .json(&serde_json::json!({ "encoding": "cbor-base64", "tx_bytes": tx_b64 }))
+        .send()
+        .await
+        .context("failed to submit the evidence to the node")?;
+    if !submit_resp.status().is_success() {
+        let status = submit_resp.status();
+        let body = submit_resp.text().await.unwrap_or_default();
+        bail!("evidence rejected by node (HTTP {status}): {body}");
+    }
+    println!(
+        "{}",
+        serde_json::json!({
+            "status":            "submitted",
+            "sender_address":    hex::encode(sender_addr),
+            "validator_address": hex::encode(evidence.validator_address),
+            "height":            evidence.height,
+            "round":             evidence.vote_a.round,
+            "step":              if evidence.vote_a.step == 0x01 { "prevote" } else { "precommit" },
+            "tx_hash":           hex::encode(pqc_crypto::shake256_32(&signed_cbor)),
+            "node":              node,
+        })
+    );
+    Ok(())
+}
+
 /// `pqcd wallet register-validator <keystore-path> --node <url> --node-id <name> --self-bond <venom> [--peer-id <hex|@file>] [--archival-pk <hex|@file>] [--chain-id <hex>] [--fee <venom>] [--gas-limit <N>]`
 ///
 /// Submit a `ValidatorRegister` (MsgType `0x0400`) transaction that binds the
@@ -1208,8 +1331,12 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
     let mut peer_id_arg: Option<String> = None;
     let mut archival_pk_arg: Option<String> = None;
     let mut chain_id_hex: Option<String> = None;
-    let mut fee: u64 = 20_000; // ValidatorRegister min-fee (heavy lane).
-    let mut gas_limit: u64 = 1_000_000;
+    // The registration uses 20 gas. With the old default limit of 1 000 000
+    // the fee a node asks for (gas limit × exec fee per gas) was over
+    // 10 000 000 venom, which the default fee never paid: the command
+    // could not succeed without both flags. These two go together.
+    let mut fee: u64 = 30_000;
+    let mut gas_limit: u64 = 200;
     let mut i = 4;
     while i < args.len() {
         match args[i].as_str() {

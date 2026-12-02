@@ -596,28 +596,145 @@ pub(super) async fn cold_start_from_snapshot(
     Ok(())
 }
 
-/// Phase 8 M1 cold-start via libp2p. Fetches the first bootstrap peer's
-/// latest trusted checkpoint via `/viper/<chain>/snapshot/1.0.0`, then
-/// hands off to `bootstrap_from_external_snapshot` with an empty tail
+/// A node with an empty disk that is asked for a snapshot says so at once.
+///
+/// While it waits for its own snapshot the node does not run its event
+/// loop yet, so a request that reached it stayed unanswered: two nodes
+/// started together on empty disks (a new network, a test) each waited the
+/// whole retry schedule — about 100 s — for the other. The empty reply is
+/// the truth (this function runs only on an empty disk), and the asker's
+/// answer to it is immediate: genesis.
+async fn tell_a_cold_peer_we_have_nothing(
+    handle: &pqc_p2p::SwarmHandle,
+    event: &crate::p2p::InboundP2pEvent,
+) {
+    if let crate::p2p::InboundP2pEvent::SnapshotFetchRequest {
+        peer, request_id, ..
+    } = event
+    {
+        crate::p2p::incr_snapshot_requests_received();
+        tracing::info!(%peer, "libp2p cold-start: asked for a snapshot while cold — replying empty");
+        if let Err(e) = handle
+            .reply_snapshot_fetch(*request_id, pqc_p2p::SnapshotFetchResponse::default())
+            .await
+        {
+            tracing::warn!(%peer, error = %e, "libp2p cold-start: empty snapshot reply failed");
+        }
+    }
+}
+
+/// Wait `for_how_long`, answering the snapshot requests that arrive
+/// meanwhile; every other event is dropped, as in the response wait.
+async fn wait_answering_cold_peers(
+    handle: &pqc_p2p::SwarmHandle,
+    inbound_rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::p2p::InboundP2pEvent>,
+    for_how_long: Duration,
+) {
+    let deadline = tokio::time::Instant::now() + for_how_long;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(remaining, inbound_rx.recv()).await {
+            Ok(Some(event)) => tell_a_cold_peer_we_have_nothing(handle, &event).await,
+            // Channel closed: nothing more can arrive, sit the time out.
+            Ok(None) => {
+                tokio::time::sleep(remaining).await;
+                return;
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+/// The bootstrap peers a cold start can ask, in the order of the
+/// configuration: the `/p2p/<peer_id>` of every multiaddr that has one.
+fn snapshot_candidates(bootstrap_peers: &[String]) -> Vec<pqc_p2p::PeerId> {
+    let mut out: Vec<pqc_p2p::PeerId> = Vec::new();
+    for addr in bootstrap_peers {
+        let Ok(ma) = addr.parse::<pqc_p2p::Multiaddr>() else {
+            tracing::warn!(bootstrap = %addr, "libp2p cold-start: bootstrap multiaddr does not parse");
+            continue;
+        };
+        let id = ma.iter().find_map(|p| match p {
+            pqc_p2p::Protocol::P2p(id) => Some(id),
+            _ => None,
+        });
+        match id {
+            Some(id) if !out.contains(&id) => out.push(id),
+            Some(_) => {}
+            None => {
+                tracing::warn!(bootstrap = %addr, "libp2p cold-start: bootstrap multiaddr missing /p2p/<peer_id>");
+            }
+        }
+    }
+    out
+}
+
+/// What one bootstrap peer did with a snapshot request.
+enum SnapshotAnswer {
+    /// A checkpoint: the node starts from it.
+    Snapshot(pqc_p2p::SnapshotFetchResponse),
+    /// The peer has none (a young chain, or a peer that is itself cold).
+    Empty,
+    /// The request did not reach the peer.
+    Unreachable,
+    /// Connected, perhaps, and silent for the whole wait.
+    Silent,
+}
+
+/// A peer that could not be reached this many times is not asked again.
+const UNREACHABLE_IS_DOWN_AFTER: u32 = 3;
+
+/// The peers left to ask after `peer` gave `answer`; `None` for a
+/// snapshot. An empty reply settles that peer, as does being unreachable
+/// `UNREACHABLE_IS_DOWN_AFTER` times: a single failed dial is often the
+/// race between this request and the connection being set up (TASK-234).
+fn after_answer(
+    candidates: &mut Vec<pqc_p2p::PeerId>,
+    unreachable: &mut HashMap<pqc_p2p::PeerId, u32>,
+    peer: pqc_p2p::PeerId,
+    answer: &SnapshotAnswer,
+) {
+    let settled = match answer {
+        SnapshotAnswer::Snapshot(_) | SnapshotAnswer::Silent => false,
+        SnapshotAnswer::Empty => true,
+        SnapshotAnswer::Unreachable => {
+            let n = unreachable.entry(peer).or_insert(0);
+            *n += 1;
+            *n >= UNREACHABLE_IS_DOWN_AFTER
+        }
+    };
+    if settled {
+        candidates.retain(|p| *p != peer);
+    }
+}
+
+/// Phase 8 M1 cold-start via libp2p. Asks the bootstrap peers, in turn,
+/// for their latest trusted checkpoint via `/viper/<chain>/snapshot/1.0.0`,
+/// then hands off to `bootstrap_from_external_snapshot` with an empty tail
 /// slice. Tail-block catch-up is deliberately NOT performed here: the
 /// steady-state gossip + block-fetch path (TASK-135 steps 11–13) closes
 /// the resulting gap incrementally once the node starts processing
 /// events, which keeps the cold-start critical section short and avoids
 /// competing with the main consumer loop for the `inbound_rx` channel.
 ///
-/// The responder's PeerId is extracted from the bootstrap multiaddr
-/// (the mandatory `/p2p/<peer_id>` suffix that libp2p requires for
-/// routing-aware dials). The initial dial is scheduled by
-/// `start_libp2p` via `bootstrap_peers`; the brief sleep below is to
-/// let the libp2p transport finish handshaking before we enqueue the
-/// request (without it, libp2p buffers the request but delivery blocks
-/// on connection establishment).
+/// How long it takes when there is no snapshot to be had:
+///   * every peer answers "none" (a young chain; peers that are cold
+///     themselves — see `tell_a_cold_peer_we_have_nothing`): the handshake
+///     grace, 5 s;
+///   * every peer is down: three turns of asking 3 s apart, about 11 s (it
+///     was the whole schedule, 93 s, when a failed dial was not reported
+///     here);
+///   * a peer is connected and silent: 8 s for each such attempt and 8 s
+///     before the next turn, six attempts at least, as before.
 ///
 /// Failure paths (all bailed with a descriptive error — the caller
 /// treats libp2p cold-start failures as non-fatal):
-///   * bootstrap multiaddr missing the `/p2p/<peer_id>` component
-///   * response timeout (no peer connected or peer unresponsive)
-///   * responder replied with an empty body (no checkpoint yet)
+///   * no bootstrap multiaddr with a `/p2p/<peer_id>` component
+///   * no peer left to ask: each one has no checkpoint or is unreachable
+///   * no answer after the last attempt
 ///   * `bootstrap_from_external_snapshot` rejected the bytes
 pub(super) async fn cold_start_from_libp2p_snapshot(
     disk: &mut RocksDbChainStore,
@@ -627,161 +744,212 @@ pub(super) async fn cold_start_from_libp2p_snapshot(
     chain_id: &[u8],
     fork_digest: pqc_types::ForkDigest,
 ) -> Result<()> {
-    let bootstrap_first = libp2p_cfg
-        .bootstrap_peers
-        .first()
-        .ok_or_else(|| anyhow!("libp2p cold-start: no bootstrap_peers configured"))?;
-    let ma: pqc_p2p::Multiaddr = bootstrap_first
-        .parse()
-        .with_context(|| format!("libp2p cold-start: parse {bootstrap_first}"))?;
-    let peer_id = ma
-        .iter()
-        .find_map(|p| match p {
-            pqc_p2p::Protocol::P2p(id) => Some(id),
-            _ => None,
-        })
-        .ok_or_else(|| {
-            anyhow!(
-                "libp2p cold-start: bootstrap multiaddr {bootstrap_first} missing /p2p/<peer_id>"
-            )
-        })?;
-
-    tracing::info!(
-        peer = %peer_id,
-        bootstrap = %bootstrap_first,
-        "libp2p cold-start: waiting for transport handshake"
-    );
-    // TASK-234 — retry-with-backoff. The request-response sub-behaviour
-    // returns `SnapshotFetchFailed("Failed to dial the requested peer")`
-    // immediately when the swarm has no established connection to the
-    // target PeerId yet — which is the common case at boot, since the
-    // bootstrap auto-dial is racing the request dispatch. The original
-    // single-shot path (1 s pre-sleep + 20 s response wait) failed
-    // every attempt during the 2026-05-05 kind smoke (`viper-libp2p`
-    // cluster) because the validator's libp2p TLS handshake had not
-    // completed within the first second. Retry with widening windows
-    // covers the race; libp2p's own redial loop (TASK-148, 15 s cadence)
-    // continues in parallel so by the second attempt the connection
-    // should be established.
-    //
-    // Retry schedule: 6 attempts, with `pre_sleep` waiting 5 s before
-    // attempt 1 (initial transport-handshake grace) and 8 s between
-    // each subsequent attempt. Each attempt waits up to 8 s for a
-    // SnapshotFetchResponse from `peer_id`. Non-target events are
-    // dropped on the floor (steady-state path re-observes them).
-    // Total worst-case time: 5 + 6×(8+8) = 101 s before falling back
-    // to genesis replay, comfortably above the libp2p auto-dial +
-    // TLS-handshake budget on a busy cluster.
-    const MAX_ATTEMPTS: u32 = 6;
+    let mut candidates = snapshot_candidates(&libp2p_cfg.bootstrap_peers);
+    if candidates.is_empty() {
+        anyhow::bail!("libp2p cold-start: no bootstrap peer with a /p2p/<peer_id> to ask");
+    }
+    // TASK-234 — the bootstrap auto-dial races the first request: wait for
+    // the transport handshake, and do not give a peer up on one failure.
     const INITIAL_HANDSHAKE_GRACE: Duration = Duration::from_secs(5);
     const RETRY_BACKOFF: Duration = Duration::from_secs(8);
+    // Between two turns in which no peer was silent: nothing to wait for
+    // but a connection being set up.
+    const UNREACHABLE_BACKOFF: Duration = Duration::from_secs(3);
     const PER_ATTEMPT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(8);
+    // Six attempts as before, and never fewer than it takes to find every
+    // peer down.
+    let max_attempts = u32::try_from(candidates.len())
+        .unwrap_or(u32::MAX)
+        .saturating_mul(UNREACHABLE_IS_DOWN_AFTER)
+        .max(6);
 
-    tokio::time::sleep(INITIAL_HANDSHAKE_GRACE).await;
+    tracing::info!(
+        peers = candidates.len(),
+        "libp2p cold-start: waiting for transport handshake"
+    );
+    wait_answering_cold_peers(handle, inbound_rx, INITIAL_HANDSHAKE_GRACE).await;
 
-    let mut last_err: Option<anyhow::Error> = None;
-    for attempt in 1..=MAX_ATTEMPTS {
-        // Drain any stale events from earlier failed attempts so the
-        // wait below sees only fresh response events.
-        while inbound_rx.try_recv().is_ok() {}
-
-        if let Err(e) = handle
+    let mut unreachable: HashMap<pqc_p2p::PeerId, u32> = HashMap::new();
+    // Position in the turn: a pause comes only after every peer left has
+    // been asked once.
+    let mut next = 0usize;
+    let mut silent_this_turn = false;
+    for attempt in 1..=max_attempts {
+        if next >= candidates.len() {
+            next = 0;
+            let pause = if silent_this_turn {
+                RETRY_BACKOFF
+            } else {
+                UNREACHABLE_BACKOFF
+            };
+            silent_this_turn = false;
+            wait_answering_cold_peers(handle, inbound_rx, pause).await;
+        }
+        let peer_id = candidates[next];
+        // Stale events from earlier attempts: answer the requests, drop
+        // the rest, so the wait below sees only what follows this request.
+        while let Ok(event) = inbound_rx.try_recv() {
+            tell_a_cold_peer_we_have_nothing(handle, &event).await;
+        }
+        let answer = match handle
             .request_snapshot(peer_id, pqc_p2p::SnapshotFetchRequest::default())
             .await
-            .context("libp2p cold-start: request_snapshot dispatch failed")
         {
-            last_err = Some(e);
-            tracing::warn!(
-                peer = %peer_id,
-                attempt,
-                max_attempts = MAX_ATTEMPTS,
-                "libp2p cold-start: dispatch failed, retrying after backoff"
-            );
-            if attempt < MAX_ATTEMPTS {
-                tokio::time::sleep(RETRY_BACKOFF).await;
+            Err(e) => {
+                tracing::warn!(peer = %peer_id, attempt, error = %e, "libp2p cold-start: request not dispatched");
+                SnapshotAnswer::Unreachable
             }
-            continue;
+            Ok(_) => {
+                crate::p2p::incr_snapshot_requests_sent();
+                tracing::info!(peer = %peer_id, attempt, max_attempts, "libp2p cold-start: snapshot request dispatched");
+                snapshot_answer_from(handle, inbound_rx, peer_id, PER_ATTEMPT_RESPONSE_TIMEOUT)
+                    .await
+            }
+        };
+        match &answer {
+            SnapshotAnswer::Snapshot(response) => {
+                tracing::info!(
+                    peer = %peer_id,
+                    snapshot_height = response.snapshot_height,
+                    snapshot_bytes_len = response.snapshot_bytes.len(),
+                    attempt,
+                    "libp2p cold-start: snapshot received — bootstrapping"
+                );
+                disk.bootstrap_from_external_snapshot(
+                    &response.snapshot_bytes,
+                    &[],
+                    chain_id,
+                    fork_digest,
+                )
+                .context("libp2p cold-start: bootstrap_from_external_snapshot failed")?;
+                tracing::info!(
+                    final_height = disk.height(),
+                    "libp2p cold-start: bootstrap complete; tail catch-up will follow via block-fetch"
+                );
+                return Ok(());
+            }
+            SnapshotAnswer::Empty => {
+                tracing::info!(peer = %peer_id, "libp2p cold-start: peer has no checkpoint");
+            }
+            SnapshotAnswer::Unreachable => {
+                tracing::info!(peer = %peer_id, attempt, "libp2p cold-start: peer not reachable");
+            }
+            SnapshotAnswer::Silent => {
+                tracing::warn!(peer = %peer_id, attempt, "libp2p cold-start: no response in {PER_ATTEMPT_RESPONSE_TIMEOUT:?}");
+            }
         }
-        crate::p2p::incr_snapshot_requests_sent();
-        tracing::info!(
-            peer = %peer_id,
-            attempt,
-            max_attempts = MAX_ATTEMPTS,
-            "libp2p cold-start: snapshot request dispatched"
+        let before = candidates.len();
+        after_answer(&mut candidates, &mut unreachable, peer_id, &answer);
+        if candidates.is_empty() {
+            anyhow::bail!(
+                "libp2p cold-start: no bootstrap peer has a checkpoint to give (none yet, or not reachable)"
+            );
+        }
+        if candidates.len() == before {
+            // The peer stays in the turn: move on to the next one.
+            next += 1;
+        }
+        if matches!(answer, SnapshotAnswer::Silent) {
+            silent_this_turn = true;
+        }
+    }
+    anyhow::bail!("libp2p cold-start: no snapshot after {max_attempts} attempts")
+}
+
+/// Wait up to `for_how_long` for `peer_id`'s answer to the request just
+/// sent. Requests from other cold nodes are answered meanwhile; every
+/// other event is dropped (the steady-state path sees them again).
+async fn snapshot_answer_from(
+    handle: &pqc_p2p::SwarmHandle,
+    inbound_rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::p2p::InboundP2pEvent>,
+    peer_id: pqc_p2p::PeerId,
+    for_how_long: Duration,
+) -> SnapshotAnswer {
+    let deadline = tokio::time::Instant::now() + for_how_long;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return SnapshotAnswer::Silent;
+        }
+        let Some(event) = tokio::time::timeout(remaining, inbound_rx.recv())
+            .await
+            .ok()
+            .flatten()
+        else {
+            return SnapshotAnswer::Silent;
+        };
+        match event {
+            crate::p2p::InboundP2pEvent::SnapshotFetchResponse { peer, response }
+                if peer == peer_id =>
+            {
+                crate::p2p::incr_snapshot_responses_received();
+                return if response.is_empty() {
+                    SnapshotAnswer::Empty
+                } else {
+                    SnapshotAnswer::Snapshot(response)
+                };
+            }
+            crate::p2p::InboundP2pEvent::SnapshotFetchFailed { peer } if peer == peer_id => {
+                return SnapshotAnswer::Unreachable;
+            }
+            other => tell_a_cold_peer_we_have_nothing(handle, &other).await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod cold_start_tests {
+    use super::*;
+
+    #[test]
+    fn candidates_are_the_peer_ids_of_the_bootstrap_list_once_each() {
+        let a = pqc_p2p::PeerId::random();
+        let b = pqc_p2p::PeerId::random();
+        let list = vec![
+            format!("/ip4/127.0.0.1/tcp/1000/p2p/{a}"),
+            "/ip4/127.0.0.1/tcp/1001".to_string(),
+            "not a multiaddr".to_string(),
+            format!("/ip4/127.0.0.1/tcp/1002/p2p/{b}"),
+            format!("/ip4/127.0.0.2/tcp/1000/p2p/{a}"),
+        ];
+        assert_eq!(snapshot_candidates(&list), vec![a, b]);
+        assert!(snapshot_candidates(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_peer_is_given_up_when_it_has_nothing_or_stays_unreachable() {
+        let a = pqc_p2p::PeerId::random();
+        let b = pqc_p2p::PeerId::random();
+        let c = pqc_p2p::PeerId::random();
+        let mut candidates = vec![a, b, c];
+        let mut unreachable = HashMap::new();
+        // Silence settles nothing; an empty answer settles the peer.
+        after_answer(
+            &mut candidates,
+            &mut unreachable,
+            a,
+            &SnapshotAnswer::Silent,
         );
-
-        let deadline = tokio::time::Instant::now() + PER_ATTEMPT_RESPONSE_TIMEOUT;
-        let mut got_response_this_attempt = false;
-        loop {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            let Some(event) = tokio::time::timeout(remaining, inbound_rx.recv())
-                .await
-                .ok()
-                .flatten()
-            else {
-                // Channel closed or per-attempt timeout — out of inner
-                // loop, into the retry.
-                break;
-            };
-            match event {
-                crate::p2p::InboundP2pEvent::SnapshotFetchResponse { peer, response }
-                    if peer == peer_id =>
-                {
-                    crate::p2p::incr_snapshot_responses_received();
-                    if response.is_empty() {
-                        anyhow::bail!(
-                            "libp2p cold-start: peer {peer_id} has no checkpoint (empty response)"
-                        );
-                    }
-                    tracing::info!(
-                        peer = %peer_id,
-                        snapshot_height = response.snapshot_height,
-                        snapshot_bytes_len = response.snapshot_bytes.len(),
-                        attempt,
-                        "libp2p cold-start: snapshot received — bootstrapping"
-                    );
-                    disk.bootstrap_from_external_snapshot(
-                        &response.snapshot_bytes,
-                        &[],
-                        chain_id,
-                        fork_digest,
-                    )
-                    .context("libp2p cold-start: bootstrap_from_external_snapshot failed")?;
-                    tracing::info!(
-                        final_height = disk.height(),
-                        "libp2p cold-start: bootstrap complete; tail catch-up will follow via block-fetch"
-                    );
-                    return Ok(());
-                }
-                _ => {
-                    // Non-target-peer or non-snapshot event: drop and
-                    // continue. Deliberate drop documented in the
-                    // function preamble.
-                    got_response_this_attempt = true;
-                }
-            }
-        }
-
-        if !got_response_this_attempt {
-            tracing::warn!(
-                peer = %peer_id,
-                attempt,
-                max_attempts = MAX_ATTEMPTS,
-                "libp2p cold-start: no response in {PER_ATTEMPT_RESPONSE_TIMEOUT:?}; retrying"
+        assert_eq!(candidates, vec![a, b, c]);
+        after_answer(&mut candidates, &mut unreachable, b, &SnapshotAnswer::Empty);
+        assert_eq!(candidates, vec![a, c]);
+        // One failed dial is the race with the connection; the third is a
+        // peer that is down.
+        for _ in 1..UNREACHABLE_IS_DOWN_AFTER {
+            after_answer(
+                &mut candidates,
+                &mut unreachable,
+                c,
+                &SnapshotAnswer::Unreachable,
             );
+            assert_eq!(candidates, vec![a, c]);
         }
-        if attempt < MAX_ATTEMPTS {
-            tokio::time::sleep(RETRY_BACKOFF).await;
-        }
+        after_answer(
+            &mut candidates,
+            &mut unreachable,
+            c,
+            &SnapshotAnswer::Unreachable,
+        );
+        assert_eq!(candidates, vec![a]);
     }
-
-    if let Some(e) = last_err {
-        return Err(e);
-    }
-    anyhow::bail!(
-        "libp2p cold-start: timed out after {MAX_ATTEMPTS} attempts waiting for snapshot from {peer_id}"
-    );
 }

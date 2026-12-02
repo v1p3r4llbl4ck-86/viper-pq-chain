@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-7` (release v0.7.0, TEST network)
+## Now — `viper-testnet-7` (release v0.8.0, TEST network)
 
 `viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
 the last network born from a new genesis because of an incompatible release. v0.5.0 is not
@@ -84,8 +84,9 @@ relayed before its post-quantum signature has been checked, byte-string block en
 brings the mechanism that makes the next incompatibility a scheduled event instead of a reset:
 rules are versioned and change at a block height, registered in [UPGRADES.md](UPGRADES.md)
 (ADR-075). The first real change is scheduled: rules version 2 (block time in nanoseconds,
-strictly increasing, ADR-076) at block 12 000, shipped in v0.6.0 and rehearsed with two real
-binaries (`scripts/upgrade-rehearsal.py`).
+strictly increasing, ADR-076), shipped in v0.6.0 for block 12 000 and brought forward to block
+2 400 by v0.8.0, which also schedules rules version 3 — agreement in two voting phases, ADR-077 —
+at block 2 500. Both were rehearsed with two real binaries (`scripts/upgrade-rehearsal.py`).
 Since v0.3.0 the release build has the chain's test coins switched on
 (`token_economics` feature), so that anyone can try wallets, transfers, fees, opening accounts,
 validator registration with a bond and slashing; the faucet hands out the coins for free. They

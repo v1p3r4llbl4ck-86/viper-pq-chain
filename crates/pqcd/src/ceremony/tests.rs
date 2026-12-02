@@ -77,6 +77,7 @@ fn ceremony_values_have_expected_top_level_keys() {
         namespace: "viper".into(),
         deploy_token: None,
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (values, validators, _) = generate_ceremony_values(&cfg).unwrap();
     assert_eq!(validators.len(), 3);
@@ -132,6 +133,7 @@ fn build_secrets_manifest_emits_validator_consensus_secret() {
         namespace: "viper".into(),
         deploy_token: None,
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (_values, validators, salts) = generate_ceremony_values(&cfg).unwrap();
     let yaml = build_secrets_manifest(&cfg, "viper", &validators, &salts).unwrap();
@@ -161,6 +163,7 @@ fn build_secrets_manifest_appends_dockerconfigjson_for_deploy_token() {
             password: "abc123token".into(),
         }),
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (_values, validators, salts) = generate_ceremony_values(&cfg).unwrap();
     let yaml = build_secrets_manifest(&cfg, "viper", &validators, &salts).unwrap();
@@ -199,6 +202,7 @@ fn libp2p_wires_validator_multiaddr_into_sentry_and_full_bootstrap_peers() {
         namespace: "beta".into(),
         deploy_token: None,
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (values, _, identity_salts) = generate_ceremony_values(&cfg).unwrap();
     // G-01: every role's node.json carries its own libp2p / KEM salts and the
@@ -369,6 +373,7 @@ fn deploy_token_emits_pull_secret_block() {
             password: "abc123token".into(),
         }),
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (values, _, _identity_salts) = generate_ceremony_values(&cfg).unwrap();
     let pull_secrets = values["image"]["pullSecrets"].as_array().unwrap();
@@ -398,6 +403,7 @@ fn build_secrets_manifest_emits_one_identity_secret_per_role() {
         namespace: "beta".into(),
         deploy_token: None,
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (_values, validators, salts) = generate_ceremony_values(&cfg).unwrap();
     assert_eq!(salts.len(), 6);
@@ -455,6 +461,7 @@ fn service_accounts_land_in_every_node_json_with_the_chain_derived_address() {
                 balance: Some(1_000_000_000_000_000),
             },
         ],
+        validator_addresses: Vec::new(),
     };
     let faucet_address = hex::encode(derive_address(
         b"viper-pq-ceremony-test",
@@ -530,6 +537,7 @@ fn a_service_account_with_a_malformed_public_key_is_rejected() {
             public_key_hex: "abcd".into(),
             balance: None,
         }],
+        validator_addresses: Vec::new(),
     };
     let err = generate_ceremony_values(&cfg).unwrap_err().to_string();
     assert!(err.contains("broken"), "{err}");
@@ -552,6 +560,7 @@ fn only_the_validator_node_json_carries_signing_seeds() {
         namespace: "beta".into(),
         deploy_token: None,
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (values, _, _) = generate_ceremony_values(&cfg).unwrap();
     for role in ["sentry", "full", "rpc", "archive", "bootnode"] {
@@ -598,6 +607,7 @@ fn ceremony_turns_notary_routes_off_on_every_role() {
         namespace: "viper".into(),
         deploy_token: None,
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (values, _, _) = generate_ceremony_values(&cfg).unwrap();
     let roles = values["chainNode"].as_object().unwrap();
@@ -639,6 +649,7 @@ fn idle_heartbeat_is_written_to_every_role_only_when_set() {
         namespace: "viper".into(),
         deploy_token: None,
         service_accounts: vec![],
+        validator_addresses: Vec::new(),
     };
     let (with, _, _) = generate_ceremony_values(&cfg).expect("ceremony");
     for role in ["validator", "sentry", "full"] {
@@ -658,4 +669,172 @@ fn idle_heartbeat_is_written_to_every_role_only_when_set() {
             "{role}"
         );
     }
+}
+
+fn per_validator_cfg(addresses: &[&str]) -> CeremonyConfig {
+    CeremonyConfig {
+        chain_id: "viper-pq-ceremony-test".into(),
+        validators: addresses.len() as u32,
+        block_time_ms: 500,
+        idle_block_interval_ms: None,
+        genesis_balance: 1_000_000_000,
+        image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
+        image_tag: "main".into(),
+        release_name: "viper-test".into(),
+        namespace: "viper".into(),
+        deploy_token: None,
+        service_accounts: vec![],
+        validator_addresses: addresses.iter().map(|a| a.to_string()).collect(),
+    }
+}
+
+/// One node per validator: each `node.json` holds its own signing seed and
+/// no other, the same genesis as the rest, and the others as bootstrap
+/// peers under the PeerId their own file gives them.
+#[test]
+fn each_validator_node_holds_its_own_seed_and_no_other() {
+    let cfg = per_validator_cfg(&[
+        "10.0.0.1",
+        "10.0.0.2:36656",
+        "val3.example.org",
+        "[2001:db8::4]:7000",
+    ]);
+    let (values, validators, _) = generate_ceremony_values(&cfg).unwrap();
+    let nodes = build_validator_nodes(&cfg, &validators).unwrap();
+    assert_eq!(nodes.len(), 4);
+
+    let mut peer_ids = Vec::new();
+    for (i, (node_id, node)) in nodes.iter().enumerate() {
+        assert_eq!(node_id, &format!("validator-{}", i + 1));
+        assert_eq!(node["node_id"], node_id.as_str());
+        let devnet = &node["devnet"];
+        assert_eq!(devnet["role"], "validator");
+        assert_eq!(
+            devnet["proposer_address_hex"],
+            validators[i].address_hex.as_str()
+        );
+        assert_eq!(devnet["distributed_signing"], true);
+        // Its own seed, and only its own.
+        let entries = devnet["validators"].as_array().unwrap();
+        assert_eq!(entries.len(), 4);
+        for (j, entry) in entries.iter().enumerate() {
+            assert_eq!(
+                entry["public_key_hex"],
+                validators[j].public_key_hex.as_str()
+            );
+            if j == i {
+                assert_eq!(
+                    entry["commit_seed_hex"],
+                    validators[i].commit_seed_hex.as_str()
+                );
+            } else {
+                assert!(
+                    entry.get("commit_seed_hex").is_none(),
+                    "{node_id} holds validator-{}'s seed",
+                    j + 1
+                );
+            }
+        }
+        let text = serde_json::to_string(node).unwrap();
+        for (j, other) in validators.iter().enumerate() {
+            assert_eq!(text.contains(&other.commit_seed_hex), j == i);
+        }
+        // The same genesis in every file.
+        assert_eq!(node["genesis_accounts"], nodes[0].1["genesis_accounts"]);
+        assert_eq!(node["chain_id_hex"], nodes[0].1["chain_id_hex"]);
+        // A validator serves no public API.
+        assert_eq!(node["api_listen_addr"], "127.0.0.1:26657");
+        // Its own identity: the PeerId the others dial it by.
+        let salt: [u8; 32] = hex::decode(devnet["libp2p_seed_salt_hex"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_ne!(devnet["libp2p_seed_salt_hex"], devnet["kem_seed_salt_hex"]);
+        peer_ids.push(crate::p2p::deterministic_peer_id(node_id, Some(&salt)).to_string());
+    }
+    let unique: std::collections::HashSet<&String> = peer_ids.iter().collect();
+    assert_eq!(unique.len(), 4);
+
+    let hosts = [
+        "/ip4/10.0.0.1",
+        "/ip4/10.0.0.2",
+        "/dns4/val3.example.org",
+        "/ip6/2001:db8::4",
+    ];
+    let ports = [26656u16, 36656, 26656, 7000];
+    for (i, (_, node)) in nodes.iter().enumerate() {
+        assert_eq!(
+            node["libp2p"]["validator_listen"],
+            format!("0.0.0.0:{}", ports[i])
+        );
+        assert_eq!(
+            node["libp2p"]["external_addrs"],
+            serde_json::json!([
+                format!("{}/udp/{}/quic-v1", hosts[i], ports[i]),
+                format!("{}/tcp/{}", hosts[i], ports[i]),
+            ])
+        );
+        let expected: Vec<String> = (0..4)
+            .filter(|j| *j != i)
+            .flat_map(|j| {
+                [
+                    format!("{}/udp/{}/quic-v1/p2p/{}", hosts[j], ports[j], peer_ids[j]),
+                    format!("{}/tcp/{}/p2p/{}", hosts[j], ports[j], peer_ids[j]),
+                ]
+            })
+            .collect();
+        assert_eq!(
+            node["libp2p"]["bootstrap_peers"],
+            serde_json::json!(expected)
+        );
+        for addr in &expected {
+            addr.parse::<pqc_p2p::Multiaddr>()
+                .expect("a multiaddr libp2p can dial");
+        }
+        // A node.json the binary loads.
+        let parsed: crate::node::NodeConfig =
+            serde_json::from_value(node.clone()).expect("NodeConfig");
+        assert_eq!(parsed.devnet.validators.len(), 4);
+    }
+
+    // The followers of the same ceremony read commits the same way.
+    let sentry: serde_json::Value = serde_json::from_str(
+        values["chainNode"]["sentry"]["config"]["nodeJson"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sentry["devnet"]["distributed_signing"], true);
+}
+
+#[test]
+fn validator_nodes_need_one_good_address_each() {
+    let cfg = per_validator_cfg(&["10.0.0.1", "10.0.0.2"]);
+    let (_, validators, _) = generate_ceremony_values(&cfg).unwrap();
+    let mut short = cfg.clone();
+    short.validator_addresses.pop();
+    assert!(build_validator_nodes(&short, &validators).is_err());
+    for bad in ["", ":26656", "10.0.0.1:0", "10.0.0.1:port", "[2001:db8::1"] {
+        let mut c = cfg.clone();
+        c.validator_addresses[1] = bad.to_string();
+        assert!(
+            build_validator_nodes(&c, &validators).is_err(),
+            "{bad:?} must be refused"
+        );
+    }
+    // Without addresses the chart layout is unchanged: no flag on its nodes.
+    let plain = per_validator_cfg(&[]);
+    let mut plain = CeremonyConfig {
+        validators: 2,
+        ..plain
+    };
+    plain.validator_addresses.clear();
+    let (values, _, _) = generate_ceremony_values(&plain).unwrap();
+    let sentry: serde_json::Value = serde_json::from_str(
+        values["chainNode"]["sentry"]["config"]["nodeJson"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(sentry["devnet"].get("distributed_signing").is_none());
 }

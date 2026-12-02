@@ -577,6 +577,10 @@ Every node MUST maintain a vote store indexed by `(validator_address, h, r, step
 
 Evidence collection MUST NOT require trusting a single peer. A node SHOULD only accept equivocation evidence it has directly observed or received from multiple independent sources.
 
+**As implemented (rules version 3).** A node keeps the first vote that passed signature verification per `(validator, height, round, step)` for the open heights. A second one with a different `block_hash` makes the pair: the node writes it to `<data_dir>/equivocation-evidence/` in the payload encoding of §13.3, logs `EQUIVOCATION_DETECTED`, and relays the second vote once, so that every node comes to hold the pair by its own observation. The agreement loop is not given the second vote. Two proposals for the same `(h, r)` are not evidence in this version: receivers keep the first.
+
+**Round window.** A vote or a proposal for round `r` of the height after the tip is ignored (not relayed, not kept) while `Σ_{k<r} timeoutPrecommit(k)` exceeds the time since the tip's timestamp plus 30 s: no honest validator can be in that round yet. The message passes when its author says it again later (§11.5).
+
 ### 13.3 On-Chain Slashing
 
 Equivocation evidence may be submitted as a `SlashEvidence` transaction (SPEC-VAL-001 §7). The transaction payload includes:

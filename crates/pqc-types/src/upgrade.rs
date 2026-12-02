@@ -323,7 +323,8 @@ impl UpgradeSchedule {
 /// human-readable mirror and a test fails when they differ.
 ///
 /// A network listed here ignores any schedule in the node configuration.
-pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[("viper-testnet-7", &[(2, 12_000)])];
+pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] =
+    &[("viper-testnet-7", &[(2, 2_400), (3, 2_500)])];
 
 /// The compiled-in schedule of `chain_id`, if it is a public network.
 pub fn builtin_schedule(chain_id: &str) -> Option<UpgradeSchedule> {

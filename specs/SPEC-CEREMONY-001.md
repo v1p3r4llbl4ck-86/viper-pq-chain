@@ -63,6 +63,7 @@ pqcd ceremony [--chain-id S] [--validators N] [--block-time-ms M]
               [--image-tag T] [--namespace NS] [--release-name R]
               [--deploy-token user:pass@registry] [--output FILE]
               [--secrets-output FILE]
+              [--validator-nodes-dir DIR --validator-address HOST[:PORT] ...]
 ```
 
 ### 3.2 Flag set and defaults
@@ -87,6 +88,10 @@ The subcommand produces exactly two on-disk artefacts (when `--output` is not `-
 
 1. **`values-ceremony.json`** — Helm values tree (§6) consumable by `helm install ./charts/viper-pq-chain -f values-ceremony.json`.
 2. **`secrets-ceremony.yaml`** — Kubernetes Secret manifests (§7) applied via `kubectl apply -n <namespace> -f secrets-ceremony.yaml` BEFORE `helm install`. File mode is tightened to `0600` best-effort (the file carries the validator's `consensus_seed` in stringData).
+
+With `--validator-nodes-dir DIR` (and one `--validator-address HOST[:PORT]` per validator, in validator order; the two flags go together, and the number of addresses MUST equal `--validators`) the subcommand also writes:
+
+3. **`DIR/validator-<n>/node.json`** — one per validator, for validators that run as nodes of their own (required from rules version 3, where a node votes as one validator; ADR-077). Each file is created with mode `0600` and holds: the same genesis as every other output of the ceremony (`chain_id_hex`, `devnet.validators[]` with every public key, `genesis_accounts`); `commit_seed_hex` on the entry of its own validator and on no other; `devnet.proposer_address_hex` of its own validator; `devnet.libp2p_seed_salt_hex` and `devnet.kem_seed_salt_hex` of its own; `libp2p.validator_listen = 0.0.0.0:<port>`; `libp2p.external_addrs` with its own address; `libp2p.bootstrap_peers` with the address of every other validator (QUIC first, then TCP), under the PeerId that validator's `node_id` and salt give; `api_listen_addr = 127.0.0.1:26657`. `HOST` is an IPv4 address, an IPv6 address in brackets, or a DNS name; the port defaults to 26656. With these flags every `node.json` of the ceremony, the chart roles included, carries `devnet.distributed_signing = true`, because every node of a network has to read commits the same way. The operator sets `data_dir` and starts the node with `pqcd devnet-serve`; the chart's validator pod MUST NOT also run with the same keys.
 
 A paste-friendly summary of the validator cohort (`node_id`, `address_hex`, first 16 bytes of `public_key_hex`) is emitted to stderr regardless of `--output`, so the operator's runbook entry is always populated even when stdout is piped.
 
@@ -395,7 +400,7 @@ Expected outcome: validator pod becomes `Ready` within ~30 s, sentry pods follow
 |---|------|--------|
 | O1 | Emit the full `alg_registry` / `hash_registry` / `auth_template_registry` / `slashing_verifier_registry` / `fee_market` / `storage_fund` / `light_client` blocks in `chain.genesis.inline` once `pqcd`'s genesis loader reads them at boot. Decorative until the loader lands. | TASK-tbd (post-launch) |
 | O2 | Compute and emit SPEC-GENESIS-001 §3 BIP340 double-tagged `genesis_hash` directly (mirror what `pqcd` will compute at first run) so the operator can pre-publish the value in advance of cluster deployment. | TASK-tbd |
-| O3 | Per-host seed distribution: only the producing host receives its own `commit_seed_hex`, sentries / full nodes receive the public material only. Requires ADR-051 N+2 operationalisation. | TASK-tbd |
+| O3 | Per-host seed distribution: **done for validators outside the chart** (`--validator-nodes-dir`, §3.3 item 3; sentries / full nodes never received seeds). Open: a chart release per validator. | TASK-tbd |
 | O4 | Chain-id collision guard at chart-install time (refuse `helm install` when an existing release in the namespace declares a conflicting chain id). | chart-side |
 | O5 | RFC 3161 TSA anchor over the values JSON's SHA-256 (matches the SPEC-COLD-STORAGE-001 §9 reservation pattern; would let the operator timestamp the ceremony output for audit). | TASK-tbd |
 

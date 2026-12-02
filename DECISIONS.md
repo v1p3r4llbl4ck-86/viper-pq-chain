@@ -2749,7 +2749,7 @@ switch rules at a height.
 
 ## ADR-076 - Rules Version 2: Block Time In Nanoseconds, Strictly Increasing
 
-**Date:** 2026-12-01 · **Status:** Accepted · Activates on `viper-testnet-7` at block 12 000 (release v0.6.0)
+**Date:** 2026-12-01 · **Status:** Accepted · Activates on `viper-testnet-7` at block 2 400 (release v0.8.0; first scheduled at block 12 000 by v0.6.0 and brought forward before the network reached it)
 
 ### Context
 
@@ -2777,6 +2777,11 @@ and it has to be the same on every node from the same block.
 5. **Schedule**: `viper-testnet-7` switches at block 12 000, registered in `UPGRADES.md` and
    compiled into `BUILTIN_SCHEDULES` in the same commit. A node on a release before v0.6.0
    follows the chain to block 11 999 and stops with "install a newer pqcd".
+   *Amended 2026-12-02 (v0.8.0):* the height is 2 400. The network was at block 1 500, a week
+   from 12 000 at its idle pace, and rules version 3 was ready to be tried on it with several
+   validators; every node known to the operator could be upgraded within hours. A node left on
+   v0.6.x or v0.7.x expects version 2 at block 12 000: it refuses block 2 400 and stops there.
+   Moving a scheduled height is possible only while no block has been built at either height.
 
 ### Consequences
 
@@ -2792,7 +2797,7 @@ and it has to be the same on every node from the same block.
 
 ## ADR-077 - Rules Version 3: Agreement In Two Voting Phases, With Rounds
 
-**Date:** 2026-12-02 · **Status:** Accepted · Not scheduled on a public network yet (private networks: `devnet.upgrades`)
+**Date:** 2026-12-02 · **Status:** Accepted · Activates on `viper-testnet-7` at block 2 500 (release v0.8.0)
 
 ### Context
 

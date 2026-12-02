@@ -103,6 +103,11 @@ pub enum InboundP2pEvent {
         peer: PeerId,
         response: SnapshotFetchResponse,
     },
+    /// A snapshot request this node sent did not get through: the peer
+    /// could not be dialled, or the connection went away. The cold-start
+    /// asks the next bootstrap peer instead of waiting for an answer that
+    /// will not come; after start-up nobody is waiting, and it is dropped.
+    SnapshotFetchFailed { peer: PeerId },
     /// A peer published a `SignedVote` (Precommit) over the consensus-vote
     /// gossip topic. The receiver inserts it into the per-block precommit
     /// buffer. This feeds the M2b/distributed-signing quorum-collection path
@@ -1248,6 +1253,7 @@ fn route_event(
         pqc_p2p::ViperSwarmEvent::SnapshotFetchFailed { peer, reason } => {
             P2P_SNAPSHOT_FAILURES.fetch_add(1, Ordering::Relaxed);
             warn!(%peer, %reason, "libp2p snapshot-fetch failed");
+            let _ = inbound_tx.send(InboundP2pEvent::SnapshotFetchFailed { peer: *peer });
         }
         // ADR-054 §Stage 4 — by-hash block-fetch ingress.
         pqc_p2p::ViperSwarmEvent::BlockFetchByHashRequestReceived {
