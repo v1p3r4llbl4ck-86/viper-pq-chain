@@ -21,6 +21,10 @@ pub enum MessageType {
     /// §5.2). Payload is the CBOR encoding of `pqc_consensus::
     /// light_client::LightClientAttestation`.
     LightClientAttestation = 0x05,
+    /// A block proposed for a round of the two-phase agreement (rules
+    /// version 3, ADR-077). Payload is `pqc_types::SignedProposal`; it
+    /// travels on the consensus-vote topic.
+    Proposal = 0x06,
 }
 
 /// Largest gossip frame a node sends or accepts (GossipSub
@@ -112,6 +116,7 @@ mod tests {
             MessageType::Transaction,
             MessageType::ValidatorUpdate,
             MessageType::LightClientAttestation,
+            MessageType::Proposal,
         ] {
             let original = GossipMessage::new(mt, "viper-devnet-2", vec![0xDE, 0xAD, 0xBE, 0xEF]);
             let decoded = roundtrip(&original);
@@ -160,6 +165,7 @@ mod tests {
             (MessageType::Transaction, 0x03u8),
             (MessageType::ValidatorUpdate, 0x04u8),
             (MessageType::LightClientAttestation, 0x05u8),
+            (MessageType::Proposal, 0x06u8),
         ];
         for (mt, want_byte) in cases {
             let mut buf = Vec::new();
@@ -183,13 +189,13 @@ mod tests {
     // Bump the probe byte when a new variant lands.
     #[test]
     fn message_type_rejects_unknown_discriminant() {
-        // CBOR uint 6 (one past the current max — 0x05 is
-        // LightClientAttestation) is a single byte 0x06.
-        let raw = [0x06u8];
+        // CBOR uint 7 (one past the current max — 0x06 is Proposal) is a
+        // single byte 0x07.
+        let raw = [0x07u8];
         let result: Result<MessageType, _> = ciborium::from_reader(raw.as_slice());
         assert!(
             result.is_err(),
-            "unknown discriminant 0x06 must not decode to a valid variant; got {result:?}",
+            "unknown discriminant 0x07 must not decode to a valid variant; got {result:?}",
         );
     }
 }

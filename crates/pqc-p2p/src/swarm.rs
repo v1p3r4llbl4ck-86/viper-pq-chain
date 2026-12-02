@@ -1151,6 +1151,7 @@ fn publish_message(
         MessageType::Transaction => &topics.transactions,
         MessageType::ValidatorUpdate => &topics.validator_updates,
         MessageType::LightClientAttestation => &topics.light_client_attestations,
+        MessageType::Proposal => &topics.consensus_votes,
     };
     let target_hash = IdentTopic::new(topic_str.as_str()).hash();
     let Some(topic) = subscribed_topics.iter().find(|t| t.hash() == target_hash) else {

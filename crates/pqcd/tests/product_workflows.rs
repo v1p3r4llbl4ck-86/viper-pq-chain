@@ -2052,21 +2052,47 @@ async fn start_three_distributed_validators(
     idle_block_interval_ms: Option<u64>,
     genesis_accounts: Vec<pqcd::node::GenesisAccountConfig>,
 ) -> Result<(Vec<DevnetNodeHandle>, pqc_types::ForkDigest)> {
+    let (handles, fork_digest, _) =
+        start_distributed_validators(dir, 3, idle_block_interval_ms, genesis_accounts, Vec::new())
+            .await?;
+    Ok((handles, fork_digest))
+}
+
+/// Address of validator `i` (0-based) of [`start_distributed_validators`].
+fn distributed_validator_address(i: usize) -> [u8; 32] {
+    [0xA1 + i as u8; 32]
+}
+
+/// `n` validators, each holding only its own seed, meshed over libp2p on
+/// loopback, with the rule upgrades given. Returns the running nodes, the
+/// fork digest of their chain, and the config file of each (to start one
+/// again on the same data directory).
+async fn start_distributed_validators(
+    dir: &TempDir,
+    n: usize,
+    idle_block_interval_ms: Option<u64>,
+    genesis_accounts: Vec<pqcd::node::GenesisAccountConfig>,
+    upgrades: Vec<pqcd::node::ScheduledUpgrade>,
+) -> Result<(
+    Vec<DevnetNodeHandle>,
+    pqc_types::ForkDigest,
+    Vec<std::path::PathBuf>,
+)> {
     // Real ML-DSA-65 keypairs — each validator's commit_seed derives
     // its consensus public key; the keystore + on-chain policy both
     // key on the operator address, which in this test is an arbitrary
     // 32-byte id (matching the existing fake-address convention).
-    let commit_seeds: [[u8; 32]; 3] = [[0xAA; 32], [0xBB; 32], [0xCC; 32]];
-    let addresses: [[u8; 32]; 3] = [[0xA1; 32], [0xA2; 32], [0xA3; 32]];
+    let commit_seeds: Vec<[u8; 32]> = (0..n).map(|i| [0xAA + 0x11 * i as u8; 32]).collect();
+    let addresses: Vec<[u8; 32]> = (0..n).map(distributed_validator_address).collect();
     let public_keys: Vec<Vec<u8>> = commit_seeds
         .iter()
         .map(|seed| ml_dsa_public_key_from_seed(AlgId::MlDsa65, seed).expect("pk derive"))
         .collect();
-    let node_ids = THREE_NODE_IDS;
+    let node_ids: Vec<String> = (1..=n).map(|i| format!("validator-{i}")).collect();
 
     // Reserve libp2p ports BEFORE deriving bootstrap multiaddrs; the
     // deterministic peer ids are derived from the node_id strings.
-    let libp2p_addrs: Vec<String> = (0..3)
+    let libp2p_addrs: Vec<String> = (0..n)
         .map(|_| {
             let l = StdTcpListener::bind("127.0.0.1:0").unwrap();
             let port = l.local_addr().unwrap().port();
@@ -2078,7 +2104,7 @@ async fn start_three_distributed_validators(
         .iter()
         .map(|nid| pqcd::p2p::deterministic_peer_id(nid, None).to_string())
         .collect();
-    let multiaddrs: Vec<String> = (0..3)
+    let multiaddrs: Vec<String> = (0..n)
         .map(|i| {
             let port = libp2p_addrs[i]
                 .rsplit(':')
@@ -2088,16 +2114,16 @@ async fn start_three_distributed_validators(
             format!("/ip4/127.0.0.1/tcp/{port}/p2p/{}", peer_ids[i])
         })
         .collect();
-    let p2p_http_addrs: Vec<String> = (0..3).map(|_| reserve_local_addr()).collect();
+    let p2p_http_addrs: Vec<String> = (0..n).map(|_| reserve_local_addr()).collect();
 
     // Per-node ValidatorConfig list. Every node's config carries all
     // three validators (genesis-identical across nodes), but ONLY that
     // node's row gets `commit_seed_hex` populated — so each node's
     // keystore is a single-seed keystore.
     let build_validators_for = |own_idx: usize| -> Vec<ValidatorConfig> {
-        (0..3)
+        (0..n)
             .map(|i| ValidatorConfig {
-                node_id: node_ids[i].to_owned(),
+                node_id: node_ids[i].clone(),
                 address_hex: hex::encode(addresses[i]),
                 sig_alg_id: AlgId::MlDsa65.as_u16(),
                 public_key_hex: hex::encode(&public_keys[i]),
@@ -2114,7 +2140,7 @@ async fn start_three_distributed_validators(
     // libp2p config for node `own_idx`: listens on its own addr,
     // bootstraps to the other two peers.
     let build_libp2p_for = |own_idx: usize| -> Libp2pConfig {
-        let bootstrap = (0..3)
+        let bootstrap = (0..n)
             .filter(|&i| i != own_idx)
             .map(|i| multiaddrs[i].clone())
             .collect();
@@ -2138,8 +2164,8 @@ async fn start_three_distributed_validators(
 
     let build_config = |own_idx: usize| -> NodeConfig {
         NodeConfig {
-            node_id: node_ids[own_idx].to_owned(),
-            data_dir: dir.path().join(node_ids[own_idx]),
+            node_id: node_ids[own_idx].clone(),
+            data_dir: dir.path().join(&node_ids[own_idx]),
             chain_id_hex: String::new(),
             anchor_prev_hash_hex: hex::encode(ANCHOR_PREV_HASH),
             fee_params: FeeParams::default(),
@@ -2164,7 +2190,7 @@ async fn start_three_distributed_validators(
                 libp2p_seed_salt_hex: None,
                 signer_kind: pqc_hsm::SignerKind::default(),
                 signer_config: pqc_hsm::SignerConfig::default(),
-                upgrades: Vec::new(),
+                upgrades: upgrades.clone(),
                 idle_block_interval_ms,
             },
             genesis_accounts: genesis_accounts.clone(),
@@ -2177,17 +2203,19 @@ async fn start_three_distributed_validators(
 
     // Write + start each node sequentially. Small grace window after
     // each start so its libp2p listener is up before the next dials.
-    let mut handles: Vec<DevnetNodeHandle> = Vec::with_capacity(3);
-    for i in 0..3 {
+    let mut handles: Vec<DevnetNodeHandle> = Vec::with_capacity(n);
+    let mut config_paths = Vec::with_capacity(n);
+    for i in 0..n {
         let cfg_path = dir.path().join(format!("{}.json", node_ids[i]));
         write_config(&cfg_path, &build_config(i));
         let h = start_from_config_path(&cfg_path).await?;
         handles.push(h);
+        config_paths.push(cfg_path);
         time::sleep(Duration::from_millis(300)).await;
     }
     let fork_digest =
         pqcd::node::fork_digest_for_validators(&build_validators_for(0)).expect("fork digest");
-    Ok((handles, fork_digest))
+    Ok((handles, fork_digest, config_paths))
 }
 
 /// ADR-051 / TASK-167 §Step 5 — 3-node BFT end-to-end.
@@ -2290,15 +2318,63 @@ async fn three_node_distributed_signing_converges() -> Result<()> {
 /// well before the next heartbeat, whoever the proposer of that height is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_validators_beat_slowly_and_a_transaction_wakes_them() -> Result<()> {
+    beat_slowly_and_wake("three-node-idle-heartbeat", 3, Vec::new(), 2).await
+}
+
+/// Rule upgrades that put a test network under rules version 3 — the
+/// two-phase agreement — from block [`TWO_PHASE_FROM`].
+fn two_phase_upgrades() -> Vec<pqcd::node::ScheduledUpgrade> {
+    vec![
+        pqcd::node::ScheduledUpgrade {
+            rules_version: 2,
+            activation_height: TWO_PHASE_FROM - 1,
+        },
+        pqcd::node::ScheduledUpgrade {
+            rules_version: 3,
+            activation_height: TWO_PHASE_FROM,
+        },
+    ]
+}
+
+const TWO_PHASE_FROM: u64 = 3;
+
+/// The same heartbeat under the two-phase agreement, with four validators.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn four_validators_in_two_phases_beat_slowly_and_a_transaction_wakes_them() -> Result<()> {
+    beat_slowly_and_wake(
+        "four-node-two-phase-heartbeat",
+        4,
+        two_phase_upgrades(),
+        TWO_PHASE_FROM + 1,
+    )
+    .await
+}
+
+/// `n` idle validators grow the chain by about a block per heartbeat, and
+/// a transaction handed to one of them is in a block well before the next
+/// heartbeat. Measured from `settled`, a height by which the mesh is up
+/// and the rules under test are in force.
+async fn beat_slowly_and_wake(
+    name: &str,
+    n: usize,
+    upgrades: Vec<pqcd::node::ScheduledUpgrade>,
+    settled: u64,
+) -> Result<()> {
     const IDLE_MS: u64 = 6_000;
 
-    let dir = TempDir::new("three-node-idle-heartbeat");
-    let (handles, fork_digest) =
-        start_three_distributed_validators(&dir, Some(IDLE_MS), vec![sender_genesis()]).await?;
+    let dir = TempDir::new(name);
+    let (handles, fork_digest, _) =
+        start_distributed_validators(&dir, n, Some(IDLE_MS), vec![sender_genesis()], upgrades)
+            .await?;
     let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
 
     // Mesh formation plus the first heartbeat blocks.
-    wait_for_convergence_at(&all, 2, scaled(Duration::from_millis(IDLE_MS * 8))).await?;
+    wait_for_convergence_at(
+        &all,
+        settled,
+        scaled(Duration::from_millis(IDLE_MS * (6 + settled))),
+    )
+    .await?;
 
     // Idle. A block takes about 2 s here (500 ms tick plus the quorum
     // wait), so without the heartbeat four intervals would add about
@@ -2309,7 +2385,7 @@ async fn three_validators_beat_slowly_and_a_transaction_wakes_them() -> Result<(
     let grown = handles[0].snapshot().await.height - before;
     assert!(
         (2..=5).contains(&grown),
-        "three idle validators must beat about once per heartbeat: {grown} blocks in four heartbeats"
+        "{n} idle validators must beat about once per heartbeat: {grown} blocks in four heartbeats"
     );
 
     // Right after a heartbeat block the next one is a full interval away.
@@ -2320,25 +2396,7 @@ async fn three_validators_beat_slowly_and_a_transaction_wakes_them() -> Result<(
         .wait_for_height(tip + 1, scaled(Duration::from_millis(IDLE_MS * 2)))
         .await
         .context("next heartbeat")?;
-    let mut tx = Transaction {
-        tx_version: 1,
-        chain_id: vec![],
-        msg_type: MsgType::AttestationCreate,
-        sender: sender_address(),
-        nonce: 0,
-        fee: 500,
-        fee_tip: 0,
-        gas_limit: 100_000,
-        payload: attestation_create_payload([0x71; 32]),
-        sig_alg_id: AlgId::MlDsa65,
-        sig_key_version: 1,
-        signature: vec![],
-    };
-    let preimage = build_preimage(&fork_digest, &tx).expect("preimage must build");
-    tx.signature = ml_dsa_sign_with_seed(AlgId::MlDsa65, &SENDER_SEED, &preimage)
-        .expect("signing must succeed");
-    let raw = encode_tx(&tx).expect("encode must succeed");
-
+    let raw = signed_attestation_create(&fork_digest, 0, [0x71; 32]);
     let attestation_id = AttestationId(compute_tx_hash(&raw));
     let injected = Instant::now();
     handles[1].inject_tx(raw).await?;
@@ -2361,6 +2419,231 @@ async fn three_validators_beat_slowly_and_a_transaction_wakes_them() -> Result<(
         scaled(Duration::from_millis(IDLE_MS * 3)),
     )
     .await?;
+
+    for h in handles.into_iter() {
+        h.shutdown().await?;
+    }
+    Ok(())
+}
+
+/// An `AttestationCreate` of the test sender, signed for the chain.
+fn signed_attestation_create(
+    fork_digest: &pqc_types::ForkDigest,
+    nonce: u64,
+    content: [u8; 32],
+) -> Vec<u8> {
+    let mut tx = Transaction {
+        tx_version: 1,
+        chain_id: vec![],
+        msg_type: MsgType::AttestationCreate,
+        sender: sender_address(),
+        nonce,
+        fee: 500,
+        fee_tip: 0,
+        gas_limit: 100_000,
+        payload: attestation_create_payload(content),
+        sig_alg_id: AlgId::MlDsa65,
+        sig_key_version: 1,
+        signature: vec![],
+    };
+    let preimage = build_preimage(fork_digest, &tx).expect("preimage must build");
+    tx.signature = ml_dsa_sign_with_seed(AlgId::MlDsa65, &SENDER_SEED, &preimage)
+        .expect("signing must succeed");
+    encode_tx(&tx).expect("encode must succeed")
+}
+
+/// Rules version 3 with four validators, each with its own key: blocks are
+/// final with the precommits of one round, built by the validator whose
+/// turn it is, and a transaction handed to one validator ends up in a
+/// block all four hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn four_validators_agree_in_two_phases() -> Result<()> {
+    let dir = TempDir::new("four-node-two-phase");
+    let (handles, fork_digest, _) =
+        start_distributed_validators(&dir, 4, None, vec![sender_genesis()], two_phase_upgrades())
+            .await?;
+    let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+    let target = TWO_PHASE_FROM + 6;
+    wait_for_convergence_at(&all, target, scaled(Duration::from_secs(90))).await?;
+
+    let validators: Vec<[u8; 32]> = (0..4).map(distributed_validator_address).collect();
+    let mut proposers = std::collections::HashSet::new();
+    for height in TWO_PHASE_FROM..=target {
+        assert_eq!(
+            handles[0].block_header_version_at(height).await,
+            Some(3),
+            "block {height} must be built under rules version 3"
+        );
+        let commits = handles[0]
+            .block_commit_rounds_at(height)
+            .await
+            .expect("committed block");
+        assert!(
+            commits.len() >= 3,
+            "block {height}: {} precommits, a quorum of four is three",
+            commits.len()
+        );
+        let round = commits[0].1;
+        assert!(
+            commits.iter().all(|(_, r)| *r == round),
+            "block {height}: precommits of one round"
+        );
+        let proposer = handles[0]
+            .block_proposer_at(height)
+            .await
+            .expect("proposer");
+        if round == 0 {
+            assert_eq!(
+                proposer,
+                pqc_consensus::bft::proposer_of(&validators, height, 0).to_vec(),
+                "block {height} decided in round 0 is its proposer's"
+            );
+        }
+        proposers.insert(proposer);
+    }
+    assert!(
+        proposers.len() >= 3,
+        "the turn must pass from validator to validator: {} proposers in {} blocks",
+        proposers.len(),
+        target - TWO_PHASE_FROM + 1
+    );
+
+    let raw = signed_attestation_create(&fork_digest, 0, [0x72; 32]);
+    let attestation_id = AttestationId(compute_tx_hash(&raw));
+    handles[1].inject_tx(raw).await?;
+    let injected = Instant::now();
+    while !handles[3].attestation_exists(&attestation_id).await {
+        assert!(
+            injected.elapsed() < scaled(Duration::from_secs(20)),
+            "the transaction must be finalised by the four validators"
+        );
+        time::sleep(Duration::from_millis(50)).await;
+    }
+
+    for h in handles.into_iter() {
+        h.shutdown().await?;
+    }
+    Ok(())
+}
+
+/// One validator of four stops. The other three are a quorum: when it is
+/// the absent validator's turn they wait for its proposal, time out, and
+/// the next in turn proposes in round 1. When the validator comes back on
+/// its own data directory it catches up and the four agree again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_chain_goes_on_without_one_of_four_validators_and_takes_it_back() -> Result<()> {
+    let dir = TempDir::new("four-node-two-phase-one-down");
+    let (mut handles, _fork_digest, config_paths) =
+        start_distributed_validators(&dir, 4, None, Vec::new(), two_phase_upgrades()).await?;
+    {
+        let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+        wait_for_convergence_at(&all, TWO_PHASE_FROM + 1, scaled(Duration::from_secs(90))).await?;
+    }
+
+    // Validator 4 stops.
+    let absent = distributed_validator_address(3);
+    handles.pop().expect("four handles").shutdown().await?;
+    let stopped_at = handles[0].snapshot().await.height;
+
+    // Six more heights: at least one of them is the absent validator's
+    // turn in round 0.
+    let target = stopped_at + 6;
+    {
+        let three: Vec<&DevnetNodeHandle> = handles.iter().collect();
+        wait_for_convergence_at(&three, target, scaled(Duration::from_secs(120))).await?;
+    }
+    let mut later_rounds = 0;
+    for height in (stopped_at + 2)..=target {
+        let commits = handles[0]
+            .block_commit_rounds_at(height)
+            .await
+            .expect("committed block");
+        assert!(
+            commits
+                .iter()
+                .all(|(validator, _)| *validator != absent.to_vec()),
+            "block {height} cannot carry a precommit of the stopped validator"
+        );
+        assert_eq!(commits.len(), 3, "block {height}: the three that are left");
+        let proposer = handles[0]
+            .block_proposer_at(height)
+            .await
+            .expect("proposer");
+        assert_ne!(
+            proposer,
+            absent.to_vec(),
+            "block {height} cannot be the stopped validator's"
+        );
+        if commits[0].1 > 0 {
+            later_rounds += 1;
+        }
+    }
+    assert!(
+        later_rounds >= 1,
+        "the stopped validator's turn must have cost a round"
+    );
+
+    // It comes back.
+    handles.push(start_from_config_path(&config_paths[3]).await?);
+    let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+    wait_for_convergence_at(&all, target + 4, scaled(Duration::from_secs(120))).await?;
+
+    for h in handles.into_iter() {
+        h.shutdown().await?;
+    }
+    Ok(())
+}
+
+/// Two of four validators are down, one after the other: the chain goes
+/// on with three, then stops with two — below a quorum nothing is
+/// decided. The first one comes back several blocks behind a chain that
+/// is no longer producing blocks to tell it so. It learns it from the
+/// votes of the two still waiting, fetches what it missed, and the three
+/// of them start the chain again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_validator_back_behind_a_stopped_chain_catches_up_and_restarts_it() -> Result<()> {
+    let dir = TempDir::new("four-node-two-phase-halt-and-return");
+    let (mut handles, _fork_digest, config_paths) =
+        start_distributed_validators(&dir, 4, None, Vec::new(), two_phase_upgrades()).await?;
+    {
+        let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+        wait_for_convergence_at(&all, TWO_PHASE_FROM + 1, scaled(Duration::from_secs(90))).await?;
+    }
+
+    // Validator 3 stops; the other three go on for a few blocks.
+    let third = handles.remove(2);
+    third.shutdown().await?;
+    let without_third = handles[0].snapshot().await.height;
+    {
+        let three: Vec<&DevnetNodeHandle> = handles.iter().collect();
+        wait_for_convergence_at(&three, without_third + 5, scaled(Duration::from_secs(120)))
+            .await?;
+    }
+
+    // Validator 4 stops too: two of four are not a quorum.
+    handles.pop().expect("validator 4").shutdown().await?;
+    time::sleep(Duration::from_secs(3)).await;
+    let stopped_at = handles[0].snapshot().await.height;
+    time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(
+        handles[0].snapshot().await.height,
+        stopped_at,
+        "two validators of four must not finalise anything"
+    );
+
+    // Validator 3 comes back, at least five blocks behind.
+    let back = Instant::now();
+    handles.push(start_from_config_path(&config_paths[2]).await?);
+    let rejoined = Instant::now();
+    let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+    wait_for_convergence_at(&all, stopped_at + 3, scaled(Duration::from_secs(60))).await?;
+    // Without the catch-up started by the votes it would fetch one block
+    // per stale-tip threshold (30 s here): minutes.
+    eprintln!(
+        "[info] chain restarted {:?} after the validator was up ({:?} after it was started)",
+        rejoined.elapsed(),
+        back.elapsed()
+    );
 
     for h in handles.into_iter() {
         h.shutdown().await?;

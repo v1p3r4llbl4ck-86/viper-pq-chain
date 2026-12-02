@@ -440,7 +440,7 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
 
 /// How far ahead of this validator's clock a proposal's timestamp may be
 /// before the validator withholds its precommit (rules version 2 onward).
-const MAX_PROPOSAL_CLOCK_LEAD_NS: u64 = 10 * 1_000_000_000;
+pub(super) const MAX_PROPOSAL_CLOCK_LEAD_NS: u64 = 10 * 1_000_000_000;
 
 /// How many blocks back from the tip an inbound light-client attestation
 /// is matched against. An attestation is published right after its block;
@@ -664,6 +664,10 @@ pub(super) async fn block_inbound_loop(
                         let verdict = handle_inbound_precommit(&state, source, vote).await;
                         report_gossip_verdict(&state, validation, verdict).await;
                     }
+                    Some(crate::p2p::InboundP2pEvent::Proposal { proposal, validation }) => {
+                        let verdict = handle_inbound_proposal(&state, *proposal).await;
+                        report_gossip_verdict(&state, validation, verdict).await;
+                    }
                     Some(crate::p2p::InboundP2pEvent::Transaction {
                         source,
                         raw_tx,
@@ -861,10 +865,15 @@ pub(super) async fn stale_tip_recovery_loop(
                     // nothing useful to do. Skip this tick.
                     continue;
                 }
+                // A whole batch, not one block: a node that comes back
+                // several blocks behind a chain that has stopped waiting
+                // for it would otherwise need one stale-tip threshold per
+                // block. The peer answers with what it has; a full batch
+                // makes the response handler ask for the next.
                 let target_height = current_tip + 1;
                 let request = pqc_p2p::BlockFetchRequest {
                     from_height: target_height,
-                    to_height: target_height,
+                    to_height: current_tip + pqc_p2p::MAX_BLOCKS_PER_REQUEST,
                 };
                 if request.validate().is_err() {
                     // BlockFetchRequest validation only fails on empty/
@@ -943,6 +952,31 @@ pub(super) async fn handle_inbound_precommit(
         );
         return GossipVerdict::Ignore;
     }
+    // Rules version 3: prevotes and precommits of the two-phase agreement.
+    // The loop keeps what arrives for the next height and the one after;
+    // further ahead this node has no validator set to check a vote
+    // against. Before rules version 3 only precommits exist.
+    let two_phase = bft_rules_at(&guard.config, vote.height);
+    if two_phase && vote.height > tip.saturating_add(2) {
+        // The others are voting on a height this node is not near: it is
+        // behind. On a chain that has stopped — waiting, perhaps, for this
+        // very validator — no new block will come to say so, so the vote
+        // is the signal. It is not verified (this node has no validator
+        // set for that height) and it moves nothing by itself: it only
+        // makes the node ask the peer for the blocks after its tip.
+        let catch_up = catch_up_request_after_hint(&mut guard, source, tip);
+        drop(guard);
+        if let Some((handle, peer, request)) = catch_up {
+            crate::p2p::incr_block_fetch_requests_sent();
+            if let Err(e) = handle.request_blocks(peer, request).await {
+                tracing::debug!(error = %e, %peer, "catch-up after a vote ahead: dispatch failed");
+            }
+        }
+        return GossipVerdict::Ignore;
+    }
+    if !two_phase && vote.msg_type != pqc_types::MSG_TYPE_PRECOMMIT {
+        return GossipVerdict::Ignore;
+    }
 
     // Voter must be an Active validator so the producer knows their weight.
     let voter_addr_bytes = match <[u8; 32]>::try_from(vote.validator_address.as_slice()) {
@@ -1015,6 +1049,29 @@ pub(super) async fn handle_inbound_precommit(
         return GossipVerdict::Reject;
     }
 
+    if two_phase {
+        guard.bft_seen.prune(tip);
+        // The first vote of a validator per round and type is the one
+        // that counts. One that comes back after a while is its author
+        // saying it again for a validator that was not there: relayed
+        // once more, and the agreement loop, which keeps the first, is
+        // none the worse for hearing it twice.
+        let seen = guard.bft_seen.note_vote(
+            vote.height,
+            vote.round,
+            vote.msg_type,
+            voter_addr_bytes,
+            Instant::now(),
+        );
+        if seen == Seen::JustNow {
+            return GossipVerdict::Ignore;
+        }
+        if let Some(tx) = guard.bft_tx.as_ref() {
+            let _ = tx.send(BftEvent::Vote(vote));
+        }
+        return GossipVerdict::Accept;
+    }
+
     let block_hash = BlockHash(vote.block_hash);
     let key = (vote.height, block_hash);
     // G-02 / TASK-241: both vote maps are height-scoped resources. Evict
@@ -1037,6 +1094,147 @@ pub(super) async fn handle_inbound_precommit(
         replaced = had_existing,
         "distributed-signing: buffered precommit"
     );
+    GossipVerdict::Accept
+}
+
+/// Time between two catch-up requests started by votes ahead of the tip.
+const CATCH_UP_HINT_COOLDOWN: Duration = Duration::from_secs(5);
+
+/// A vote for a height well past the tip arrived from `peer`: the request
+/// for the blocks after the tip to send it, unless one went out a moment
+/// ago or the tip moved since (a catch-up is already under way).
+fn catch_up_request_after_hint(
+    node: &mut LiveNodeState,
+    peer: Option<pqc_p2p::PeerId>,
+    tip: u64,
+) -> Option<(
+    pqc_p2p::SwarmHandle,
+    pqc_p2p::PeerId,
+    pqc_p2p::BlockFetchRequest,
+)> {
+    let peer = peer?;
+    let handle = node.p2p_handle.clone()?;
+    let now = Instant::now();
+    if node.last_catch_up_hint.is_some_and(|(at, at_tip)| {
+        at_tip == tip && now.duration_since(at) < CATCH_UP_HINT_COOLDOWN
+    }) {
+        return None;
+    }
+    let request = pqc_p2p::BlockFetchRequest {
+        from_height: tip + 1,
+        to_height: tip + pqc_p2p::MAX_BLOCKS_PER_REQUEST,
+    };
+    request.validate().ok()?;
+    node.last_catch_up_hint = Some((now, tip));
+    tracing::info!(
+        local_tip = tip,
+        %peer,
+        "votes for a height ahead of the tip: asking for the blocks in between"
+    );
+    Some((handle, peer, request))
+}
+
+/// A proposal of the two-phase agreement from the network (rules version
+/// 3): is it the proposer's turn, is the signature the proposer's, is the
+/// block the one the proposal names. Relayed on a yes, and handed to the
+/// agreement loop, which executes the block before this validator votes
+/// for it.
+pub(super) async fn handle_inbound_proposal(
+    state: &SharedLiveNodeState,
+    proposal: pqc_types::SignedProposal,
+) -> pqc_p2p::GossipVerdict {
+    use pqc_p2p::GossipVerdict;
+    // The block the proposal carries: it must be the block it names, of
+    // the height it names, and not yet signed by anybody.
+    let Ok(block) = RocksDbChainStore::decode_block_bytes(&proposal.block) else {
+        return GossipVerdict::Reject;
+    };
+    if block.metadata.block_hash.0 != proposal.block_hash
+        || block.metadata.height != proposal.height
+        || !block.block.commit_signatures.is_empty()
+    {
+        return GossipVerdict::Reject;
+    }
+    let (record, fork_digest) = {
+        let guard = state.lock().await;
+        let tip = guard.disk.height();
+        if proposal.height <= tip
+            || proposal.height > tip.saturating_add(2)
+            || !bft_rules_at(&guard.config, proposal.height)
+        {
+            return GossipVerdict::Ignore;
+        }
+        let active = guard.state.active_validators();
+        // For the next height this node knows the validator set, so it
+        // knows whose turn the round is. One height further the set is
+        // not final yet: the loop checks the turn when it gets there.
+        if proposal.height == tip.saturating_add(1) {
+            let validators: Vec<[u8; 32]> = active.iter().map(|v| v.operator.0).collect();
+            if validators.is_empty()
+                || pqc_consensus::bft::proposer_of(&validators, proposal.height, proposal.round)
+                    != proposal.proposer
+            {
+                return GossipVerdict::Reject;
+            }
+        }
+        let Some(record) = active
+            .iter()
+            .find(|v| v.operator.0 == proposal.proposer)
+            .map(|v| (*v).clone())
+        else {
+            return GossipVerdict::Ignore;
+        };
+        (record, guard.state.fork_digest())
+    };
+    let preimage = pqc_consensus::proposal_preimage(
+        &fork_digest,
+        proposal.height,
+        proposal.round,
+        proposal
+            .valid_round
+            .map_or(-1, |r| i32::try_from(r).unwrap_or(i32::MAX)),
+        &proposal.block_hash,
+    );
+    let pk = pqc_crypto::PublicKey {
+        alg_id: record.consensus_alg_id,
+        bytes: record.consensus_pk.clone(),
+    };
+    let sig = pqc_crypto::Signature {
+        alg_id: record.consensus_alg_id,
+        bytes: proposal.signature.clone(),
+    };
+    use pqc_crypto::sign::SignatureVerifier;
+    if let Err(e) = pqc_crypto::PqVerifier.verify(&pk, &preimage, &sig) {
+        tracing::warn!(
+            height = proposal.height,
+            round = proposal.round,
+            proposer = %hex::encode(proposal.proposer),
+            error = ?e,
+            "two-phase agreement: proposal with an invalid signature"
+        );
+        return GossipVerdict::Reject;
+    }
+    let mut guard = state.lock().await;
+    let tip = guard.disk.height();
+    if proposal.height <= tip {
+        return GossipVerdict::Ignore;
+    }
+    guard.bft_seen.prune(tip);
+    // One proposal per round: the proposer's first; repeated after a
+    // while, it is relayed again (see `handle_inbound_precommit`).
+    if guard
+        .bft_seen
+        .note_proposal(proposal.height, proposal.round, Instant::now())
+        == Seen::JustNow
+    {
+        return GossipVerdict::Ignore;
+    }
+    if let Some(tx) = guard.bft_tx.as_ref() {
+        let _ = tx.send(BftEvent::Proposal(Box::new(InboundProposal {
+            proposal,
+            block,
+        })));
+    }
     GossipVerdict::Accept
 }
 
@@ -1156,6 +1354,13 @@ pub(super) async fn handle_non_proposer_proposal_if_applicable(
     let block = &inbound.block;
     let height = block.metadata.height;
     let block_hash = block.metadata.block_hash.clone();
+
+    // From rules version 3 a validator votes on proposals, in the
+    // two-phase agreement loop, and a block on the block topic is final or
+    // it is nothing.
+    if bft_rules_at(&guard.config, height) {
+        return false;
+    }
 
     // Guard against signing for already-finalized heights.
     if height <= guard.disk.height() {
@@ -1687,7 +1892,8 @@ async fn judge_gossip_block(
             // relayed, and nobody is penalised for it.
             pqc_p2p::GossipVerdict::Ignore
         } else {
-            let distributed = guard.config.devnet.distributed_signing;
+            let two_phase = bft_rules_at(&guard.config, inbound.block.metadata.height);
+            let distributed = guard.config.devnet.distributed_signing || two_phase;
             let check = match class {
                 crate::p2p::BlockInboundClass::Behind => None,
                 _ => pqc_consensus::CommitQuorumPolicy::from_state_store(&guard.state, None)
@@ -1702,7 +1908,11 @@ async fn judge_gossip_block(
                     })
                     .map(|p| pqc_consensus::validate_block_commit_quorum(&inbound.block.block, &p)),
             };
-            gossip_block_verdict(class, check, distributed)
+            // Before rules version 3 a `distributed_signing` proposer
+            // gossips its block with its own signature only, to collect
+            // the others'. From version 3 proposals have their own
+            // message and a block short of a quorum is not relayed.
+            gossip_block_verdict(class, check, distributed && !two_phase)
         }
     };
     report_gossip_verdict(state, inbound.validation.take(), verdict).await;

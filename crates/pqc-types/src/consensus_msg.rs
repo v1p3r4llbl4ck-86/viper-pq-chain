@@ -289,3 +289,164 @@ pub fn decode_signed_vote(payload: &[u8]) -> Result<SignedVote, SignedVoteDecode
 
 #[cfg(test)]
 mod tests;
+
+// ── Proposal (two-phase consensus, rules version 3) ──────────────────────────
+
+/// Proposal discriminator (SPEC-CONSENSUS-001 §8.1).
+pub const MSG_TYPE_PROPOSAL: u8 = 0xC1;
+
+/// A block proposed for `(height, round)` by the proposer of that round.
+///
+/// CBOR map, integer keys in ascending order:
+/// - 1: `height` (uint)
+/// - 2: `round` (uint / u32)
+/// - 3: `valid_round` (uint / u32, or null): the round in which the
+///   proposer saw a quorum of prevotes for this block, when it proposes
+///   one again
+/// - 4: `block_hash` (bstr, 32 bytes)
+/// - 5: `proposer` (bstr, 32 bytes; operator address)
+/// - 6: `signature` (bstr) over the proposal preimage of `(height, round,
+///   valid_round, block_hash)`
+/// - 7: `block` (bstr): the encoded block, without commit signatures
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedProposal {
+    pub height: u64,
+    pub round: u32,
+    pub valid_round: Option<u32>,
+    pub block_hash: [u8; 32],
+    pub proposer: [u8; 32],
+    pub signature: Vec<u8>,
+    pub block: Vec<u8>,
+}
+
+/// Why a `SignedProposal` payload does not decode.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SignedProposalDecodeError(pub String);
+
+impl std::fmt::Display for SignedProposalDecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "INVALID_PROPOSAL_FORMAT: {}", self.0)
+    }
+}
+
+impl std::error::Error for SignedProposalDecodeError {}
+
+/// Canonical CBOR bytes of a proposal.
+pub fn encode_signed_proposal_bytes(proposal: &SignedProposal) -> Vec<u8> {
+    let key = |k: u64| Value::Integer(k.into());
+    let value = Value::Map(vec![
+        (key(1), Value::Integer(proposal.height.into())),
+        (key(2), Value::Integer(proposal.round.into())),
+        (
+            key(3),
+            proposal
+                .valid_round
+                .map_or(Value::Null, |r| Value::Integer(r.into())),
+        ),
+        (key(4), Value::Bytes(proposal.block_hash.to_vec())),
+        (key(5), Value::Bytes(proposal.proposer.to_vec())),
+        (key(6), Value::Bytes(proposal.signature.clone())),
+        (key(7), Value::Bytes(proposal.block.clone())),
+    ]);
+    let mut buf = Vec::new();
+    ciborium::ser::into_writer(&value, &mut buf)
+        .expect("CBOR encode is infallible for in-memory Vec writer");
+    buf
+}
+
+/// Strict decode: exactly the seven keys, in order, with the right types.
+pub fn decode_signed_proposal(payload: &[u8]) -> Result<SignedProposal, SignedProposalDecodeError> {
+    let err = |what: &str| SignedProposalDecodeError(what.to_owned());
+    let value: Value =
+        ciborium::de::from_reader(payload).map_err(|e| err(&format!("CBOR parse error: {e}")))?;
+    let Value::Map(entries) = value else {
+        return Err(err("not a map"));
+    };
+    if entries.len() != 7 {
+        return Err(err("expected exactly 7 fields"));
+    }
+    for (index, (k, _)) in entries.iter().enumerate() {
+        if *k != Value::Integer((index as u64 + 1).into()) {
+            return Err(err("keys must be 1..=7 in ascending order"));
+        }
+    }
+    let uint = |v: &Value, what: &str| -> Result<u64, SignedProposalDecodeError> {
+        match v {
+            Value::Integer(i) => u64::try_from(*i).map_err(|_| err(what)),
+            _ => Err(err(what)),
+        }
+    };
+    let hash = |v: &Value, what: &str| -> Result<[u8; 32], SignedProposalDecodeError> {
+        match v {
+            Value::Bytes(b) => <[u8; 32]>::try_from(b.as_slice()).map_err(|_| err(what)),
+            _ => Err(err(what)),
+        }
+    };
+    let bytes = |v: &Value, what: &str| -> Result<Vec<u8>, SignedProposalDecodeError> {
+        match v {
+            Value::Bytes(b) if !b.is_empty() => Ok(b.clone()),
+            _ => Err(err(what)),
+        }
+    };
+    let round = u32::try_from(uint(&entries[1].1, "round")?).map_err(|_| err("round"))?;
+    let valid_round = match &entries[2].1 {
+        Value::Null => None,
+        v => Some(u32::try_from(uint(v, "valid_round")?).map_err(|_| err("valid_round"))?),
+    };
+    if valid_round.is_some_and(|vr| vr >= round) {
+        return Err(err("valid_round must be below round"));
+    }
+    Ok(SignedProposal {
+        height: uint(&entries[0].1, "height")?,
+        round,
+        valid_round,
+        block_hash: hash(&entries[3].1, "block_hash must be 32 bytes")?,
+        proposer: hash(&entries[4].1, "proposer must be 32 bytes")?,
+        signature: bytes(&entries[5].1, "signature")?,
+        block: bytes(&entries[6].1, "block")?,
+    })
+}
+
+#[cfg(test)]
+mod proposal_tests {
+    use super::*;
+
+    fn sample(valid_round: Option<u32>) -> SignedProposal {
+        SignedProposal {
+            height: 12_345,
+            round: 3,
+            valid_round,
+            block_hash: [0xAB; 32],
+            proposer: [0xA1; 32],
+            signature: vec![0x55; 3309],
+            block: vec![0x77; 5000],
+        }
+    }
+
+    #[test]
+    fn a_proposal_round_trips_with_and_without_a_valid_round() {
+        for valid_round in [None, Some(0), Some(2)] {
+            let proposal = sample(valid_round);
+            let bytes = encode_signed_proposal_bytes(&proposal);
+            assert_eq!(decode_signed_proposal(&bytes), Ok(proposal));
+            // Byte strings, not integer arrays: a few bytes of envelope.
+            assert!(bytes.len() < 3309 + 5000 + 32 + 32 + 64);
+        }
+    }
+
+    #[test]
+    fn a_malformed_proposal_is_refused() {
+        // valid_round not below round.
+        let bytes = encode_signed_proposal_bytes(&sample(Some(3)));
+        assert!(decode_signed_proposal(&bytes).is_err());
+        // Truncated, empty, not a map.
+        let good = encode_signed_proposal_bytes(&sample(None));
+        assert!(decode_signed_proposal(&good[..good.len() - 1]).is_err());
+        assert!(decode_signed_proposal(&[]).is_err());
+        assert!(decode_signed_proposal(&[0x01]).is_err());
+        // Empty signature or block.
+        let mut empty = sample(None);
+        empty.signature.clear();
+        assert!(decode_signed_proposal(&encode_signed_proposal_bytes(&empty)).is_err());
+    }
+}

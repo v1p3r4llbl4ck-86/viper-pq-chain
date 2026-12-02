@@ -433,7 +433,7 @@ A validator that is locked on `B` at round `r` MUST NOT issue a Precommit for an
 
 A block `B` at height `h` is committed when the node collects ≥2/3+1 valid `Precommit(h, *, block_hash(B))` messages, where the signers are distinct active validators whose combined voting power exceeds the quorum threshold.
 
-The round at which the precommits were collected is the **commit round**. Precommits from different rounds MAY be combined if they all reference the same `block_hash(B)`.
+The round at which the precommits were collected is the **commit round**. Up to rules version 2, precommits from different rounds MAY be combined if they all reference the same `block_hash(B)`. **From rules version 3 (ADR-077, §11.5) they MUST all be of the commit round**: precommits of different rounds are not a quorum of any round and prove no decision.
 
 ### 10.2 Irreversibility
 
@@ -507,6 +507,23 @@ The wait is bounded by §14.1 round timeouts: the precommit timeout dominates, s
 A block built by a Distributed-mode proposer carries one signature per signer in `block.commit_signatures`, each tagged with that signer's `round`, all signing the §8.4 Precommit preimage. A node verifying that block under `CommitQuorumPolicy::with_distributed_preimage(...)` rebuilds the matching per-sig preimage and checks each ML-DSA signature in turn. The §10.1 quorum check is unchanged.
 
 A node that lags into Legacy mode by misconfiguration MUST refuse to verify Distributed-mode commit material and vice versa: the two preimages are byte-distinct (`legacy_and_distributed_produce_different_preimages` test).
+
+### 11.5 Rules version 3: the round state machine in force (ADR-077)
+
+§11.1–§11.3 describe how multi-validator networks finalised up to rules version 2: one phase, round always 0, the proposer collecting precommits. From the height at which a network activates **rules version 3** (`UPGRADES.md`; `devnet.upgrades` on a private network) the round state machine of §7–§9 runs as written, and §11.1–§11.3 no longer apply:
+
+1. Implementation: `pqc_consensus::bft` (Tendermint, Algorithm 1 of Buchman–Kwon–Milosevic 2018, as a pure state machine) driven by `pqcd::devnet::bft_driver`.
+2. The proposal is its own message (§8.1), `pqc_types::SignedProposal`, sent as `MessageType::Proposal` (`0x06`) on the consensus-vote topic. It carries the block without commit signatures. `pol_round` is `valid_round` (absent on a new block).
+3. Before prevoting a block a validator verifies the proposer's turn (§6: validator `(h + r) mod n` of the active set sorted by address) and signature, the rules version and timestamp of the header, the parent, and executes the block: it MUST yield the state root it states. Otherwise the validator prevotes nil.
+4. Validity of a block, checked by every node at import:
+   - every `CommitSig` is a precommit (§8.4) and all carry the same `round`;
+   - `BlockHeader.proposer` is the proposer of that round or of an earlier round of the height.
+   Commit signatures are precommits on every network from this version, independently of `distributed_signing`.
+5. Timers are the defaults of §14.1 (not yet governance-mutable in code). `max_rounds_per_height` is not enforced: a height has as many rounds as it needs.
+6. A validator records `(height, round, step, block)` and its lock on disk before every signature and, after a restart, re-enters the height one round above the last it signed in, with its lock (`bft-signed.json` in the data directory).
+7. Pace: a height starts `block_time_ms` after the tip was seen; on an idle network at `idle_block_interval_ms`, or as soon as a proposal or vote for the height arrives.
+8. A node votes as one validator.
+9. A validator whose height has not moved for 5 s publishes again its proposal and votes of its current round (same content, new signature); a node relays again a proposal or vote it has already relayed when it comes back after 2 s. A vote for a height more than two past a node's tip makes it request the blocks after its tip from the relaying peer.
 
 ---
 

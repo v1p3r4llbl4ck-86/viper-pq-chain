@@ -89,6 +89,11 @@ pub(super) async fn producer_loop(
         tokio::select! {
             _ = shutdown_rx.changed() => break,
             _ = ticker.tick() => {
+                // From rules version 3 the two-phase agreement builds the
+                // chain (`bft_driver`).
+                if bft_owns_next_height(&state).await {
+                    continue;
+                }
                 if idle_tick(&state, &mut idle_pacer).await {
                     continue;
                 }
@@ -375,6 +380,11 @@ pub(super) async fn consensus_loop(
         tokio::select! {
             _ = shutdown_rx.changed() => break,
             _ = ticker.tick() => {
+                // From rules version 3 the two-phase agreement builds the
+                // chain (`bft_driver`).
+                if bft_owns_next_height(&state).await {
+                    continue;
+                }
                 let timestamp = next_block_timestamp(&state).await;
 
                 // TASK-219d / L3 — `attack_mode = "ReplayFinalizedBlock"` injection.

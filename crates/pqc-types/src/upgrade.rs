@@ -24,19 +24,25 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v3"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V2;
-/// With `test-rules-v3` the build also knows a version 3 that changes
+#[cfg(not(feature = "test-rules-v4"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V3;
+/// With `test-rules-v4` the build also knows a version 4 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v3")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 3;
+#[cfg(feature = "test-rules-v4")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 4;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
 /// greater than the parent's. Version 1 nodes wrote Unix seconds and
 /// checked nothing.
 pub const RULES_VERSION_V2: u16 = 2;
+
+/// Rules version 3 — agreement in two voting phases with rounds (ADR-077).
+/// A block is final with a quorum of precommits **of one round**, and its
+/// `proposer` is a validator whose turn had come by that round. Version 2
+/// accepted precommits of mixed rounds and did not look at `proposer`.
+pub const RULES_VERSION_V3: u16 = 3;
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
 /// in nanoseconds. A value below it is not a nanosecond clock reading (a
@@ -424,28 +430,28 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v3"))]
+    #[cfg(not(feature = "test-rules-v4"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
-            UpgradeSchedule::new(vec![up(2, 100), up(3, 200)]),
+            UpgradeSchedule::new(vec![up(2, 100), up(3, 200), up(4, 300)]),
             Err(ScheduleError::Unsupported {
-                rules_version: 3,
-                supported: 2
+                rules_version: 4,
+                supported: 3
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v3"))]
+    #[cfg(not(feature = "test-rules-v4"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 3),
+            s.check_header(50, 4),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 3,
-                supported: 2
+                found: 4,
+                supported: 3
             })
         );
         assert_eq!(

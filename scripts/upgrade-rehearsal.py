@@ -15,10 +15,15 @@ It runs the five steps of a real upgrade and prints what it sees:
 5. a new node joins from an empty disk and replays the chain across the
    boundary. The three state roots must be equal.
 
-The upgrade rehearsed is rules version 2 (block timestamps in nanoseconds,
-strictly increasing): PQCD_OLD is a release up to v0.5.x, which knows version 1
-only, and PQCD_NEW a release from v0.6.0. For a later version with no released
-rule yet, PQCD_NEW can be a build with the test-only feature `test-rules-v3`.
+The upgrade rehearsed is rules version 2 by default (block timestamps in
+nanoseconds, strictly increasing): PQCD_OLD is a release up to v0.5.x, which
+knows version 1 only, and PQCD_NEW a release from v0.6.0.
+
+REHEARSE_RULES_VERSION=3 rehearses rules version 3 (agreement in two voting
+phases, ADR-077): PQCD_OLD is a v0.6.x release, PQCD_NEW a build that knows
+version 3. The versions below the rehearsed one are in force from the first
+blocks on every node, old binary included. For a version with no released
+rule yet, PQCD_NEW can be a build with the test-only feature `test-rules-v4`.
 Ports 46656-46677 on 127.0.0.1 must be free.
 """
 import json, os, re, signal, subprocess, sys, time, urllib.request
@@ -29,6 +34,9 @@ if os.listdir(D):
     sys.exit(f"{D} is not empty: give an empty work directory")
 V1, V2 = os.path.abspath(os.environ["PQCD_OLD"]), os.path.abspath(os.environ["PQCD_NEW"])
 CHAIN = "viper-forktest-1"
+NEWV = int(os.environ.get("REHEARSE_RULES_VERSION", "2"))
+# Rules versions both binaries know: in force from the first blocks.
+BASE = [{"rules_version": x, "activation_height": x} for x in range(2, NEWV)]
 os.environ["VIPER_AUDIT_LOG_DIR"] = f"{D}/audit"; os.environ["VIPER_PASSPHRASE"] = "test-only-local"
 def sh(*a):
     return subprocess.run(a, cwd=D, capture_output=True, text=True)
@@ -95,17 +103,17 @@ procs = {}
 exit_code = 1
 try:
     say("\n== 1. network on the old binary: validator + full node, no upgrade scheduled")
-    procs["val"] = start("validator", "validator", V1, f"{fullname}-pqcd-validator-0", "validator_listen", 46656, VAPI, [], None)
+    procs["val"] = start("validator", "validator", V1, f"{fullname}-pqcd-validator-0", "validator_listen", 46656, VAPI, [], BASE or None)
     time.sleep(8)
     boot = json.loads(v["chainNode"]["sentry"]["config"]["nodeJson"])["libp2p"]["bootstrap_peers"][0]
     BOOT = [f"/ip4/127.0.0.1/udp/46656/quic-v1/p2p/{boot.rsplit('/p2p/', 1)[1]}"]
-    procs["old"] = start("full-old", "full", V1, f"{fullname}-pqcd-full-0", "public_listen", 46666, OAPI, BOOT, None)
+    procs["old"] = start("full-old", "full", V1, f"{fullname}-pqcd-full-0", "public_listen", 46666, OAPI, BOOT, BASE or None)
     s = wait_height(OAPI, 8, 60); sv = status(VAPI)
     say("validator", sv and (sv["height"], sv.get("rules_version")), "| full", s and (s["height"], s.get("rules_version")))
 
     H = status(VAPI)["height"] + 30
-    UP = [{"rules_version": 2, "activation_height": H}]
-    say(f"\n== 2. the validator is upgraded: new binary, rules version 2 from block {H}. The full node stays old.")
+    UP = BASE + [{"rules_version": NEWV, "activation_height": H}]
+    say(f"\n== 2. the validator is upgraded: new binary, rules version {NEWV} from block {H}. The full node stays old.")
     stop(procs["val"])
     procs["val"] = start("validator", "validator", V2, f"{fullname}-pqcd-validator-0", "validator_listen", 46656, VAPI, [], UP)
     s = wait_height(VAPI, H - 5, 60)

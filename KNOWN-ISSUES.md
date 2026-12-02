@@ -5,7 +5,7 @@ author knows to be **incomplete**, **deferred**, or **accepted as risk**
 in this repository at the time of the public release. It is written for
 an external reviewer: if a limitation is not here, it is not known.
 
-Status of the network: **`viper-testnet-7` (release v0.6.1) is the current public network — a TEST
+Status of the network: **`viper-testnet-7` (release v0.7.0) is the current public network — a TEST
 network** (test coins without value; a release does not reset it, rules change at a block height
 registered in `UPGRADES.md`): a single validator run by the author, one public seed
 (QUIC + TCP/TLS), a full node serving the read API and transaction submission (`POST /v1/txs`), and a faucet, on one cluster
@@ -16,7 +16,7 @@ single-validator lab) are retired; §5 records what they taught.
 Conventions: `R-nn` accepted risk, `G-nn` gap to close before genesis,
 `D-nn` deferred by design, `V-nn` development-only limitation.
 `ADR-nnn` refers to `DECISIONS.md`.
-Rows were last checked against the tree on 2026-12-01 (v0.6.1, Rust 1.92.0).
+Rows were last checked against the tree on 2026-12-02 (v0.7.0, Rust 1.92.0).
 
 ---
 
@@ -61,6 +61,8 @@ Originally exit criteria for a genesis ceremony. None of them is a consensus bug
 | G-03 | **Multi-node integration test is load-sensitive**. `external_validator_registers_and_participates_in_quorum` spins several in-process nodes over loopback with fixed deadlines; it fails under a loaded machine and passes alone (`--test-threads=1`, ~136 s). | **Closed (2026-08-25).** Every deadline in `product_workflows.rs` is scaled by `PQCD_TEST_TIME_SCALE` (default 1); CI runs the suite with one test thread. | On a loaded machine: `PQCD_TEST_TIME_SCALE=3 cargo test -p pqcd --all-features --test product_workflows -- --test-threads=1`. |
 | G-04 | **The Helm chart receives `node.json` from the ceremony instead of rendering it**. The whole file lands in `chainNode.<role>.config.nodeJson`, so bootstrap multiaddrs embed the release name chosen at ceremony time. | The chart refuses to render when `_release_name` / `_namespace` differ from the release (ADR-069), so the mismatch cannot pass silently. | Move chain constants, validator set and fee parameters to `chain.*` values and compose the per-role `node.json` in `_helpers.tpl`; keep `config.nodeJson` as an escape hatch. |
 | G-05 | **Two vocabularies for node roles**. The binary, the chart and the ceremony speak `validator / sentry / full / rpc / archive / bootnode` (ADR-069); the Ansible path (`viper_role ∈ {producer, follower}`, `when:` guards, the `node.json` template) and some scripts still say producer/follower. The binary accepts the old names as aliases, so nothing breaks. | **Closed (2026-08-24).** Ansible, scripts, specs and docs speak the ADR-069 vocabulary; the binary still reads the old names as aliases. | Remove the aliases at the first public minor release after genesis. |
+| G-06 | **Two-phase agreement (rules version 3, ADR-077): what is not done yet.** (a) A validator can sign proposals for many rounds of a height; receivers keep one proposal per round and their agreement loop listens 64 rounds ahead of its own, but the gossip layer relays any validly signed first proposal of a round. (b) Two different signed proposals or votes by one validator at the same height, round and step are not yet turned into a slashing transaction (the block-level evidence of ADR-054 still is). (c) `pqcd ceremony --validators N` with N > 1 puts every validator key in one pod; from rules version 3 a node votes as one validator, so such a deployment stops at the activation height. (d) Timers are the SPEC-CONSENSUS-001 §14.1 defaults, not governance parameters. (e) Voting power is one per validator, as before. | Version 3 is implemented and tested with four validators in-process and on a private network; it is not scheduled on `viper-testnet-7`, which has one validator. | Before version 3 is scheduled on a public network with external validators: (a) a round window in the gossip verdict, (b) evidence from `SignedProposal`/`SignedVote` pairs, (c) one release per validator in the ceremony. |
+
 Other open items that are not genesis blockers: the Quint model should state the fairness assumption liveness relies on; the final block time is not fixed.
 
 ---

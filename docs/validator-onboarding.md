@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.6.1
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.7.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -63,8 +63,8 @@ operations), `docs/observability.md` (logs, metrics, audit log),
 (smallest unit: venom). The `token_economics` feature (the crate default)
 is switched on in the public binary, so wallets, transfers, fees, the
 fee market, account opening, validator bonds and slashing all work. The
-coins have no value: the faucet gives them out for free and every reset
-wipes them. A build without the feature (`--no-default-features`)
+coins have no value and the faucet gives them out for free; the network
+is not reset, so balances stay. A build without the feature (`--no-default-features`)
 exists for private or research deployments, but it computes a different
 state root and cannot follow `viper-testnet-7`.
 
@@ -336,6 +336,32 @@ Once admitted:
 3. Confirm your status with `GET /v1/validators/<address>` and check
    that your `block_proposed` events appear in the audit log when you
    are the proposer.
+
+### 7.1 A validator under the two-phase agreement (rules version 3)
+
+On a network that has activated rules version 3 (ADR-077; none of the
+public ones has yet) a validator proposes, prevotes and precommits, and
+keeps a record of what it signed. Three things follow for the operator.
+
+- **One validator key per node.** A node that holds the keys of several
+  active validators votes with the first and logs an error at every
+  height.
+- **`bft-signed.json` and `bft-locked-block.bin` in the data directory
+  are part of the validator.** They hold the last `(height, round, step,
+  block)` the validator signed and the block it is locked on. Do not
+  delete them and never put back an older copy: a validator that forgets
+  what it signed can sign the opposite, and two signatures at the same
+  point of a height are a slashable fault. If the data directory is lost,
+  start the validator on an empty one only after the network has moved
+  past the height it last voted in.
+- **A file that does not parse stops the validator from voting** (the
+  node keeps following the chain and says so in the log at every block
+  time). Repair or remove it only when you know what the validator last
+  signed.
+
+A validator that is down does not stop the others as long as a quorum
+(`2n/3 + 1`) is up: when its turn to propose comes they wait about three
+seconds and the next validator proposes.
 
 ## 8. Leaving
 

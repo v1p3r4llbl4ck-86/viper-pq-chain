@@ -2789,3 +2789,106 @@ and it has to be the same on every node from the same block.
 - Tested: `upgrade_boundary` (seconds below the boundary, nanoseconds strictly increasing from
   it, late node replays across it, node without the schedule stops) and
   `scripts/upgrade-rehearsal.py` with the v0.5.1 release binary as the old node.
+
+## ADR-077 - Rules Version 3: Agreement In Two Voting Phases, With Rounds
+
+**Date:** 2026-12-02 · **Status:** Accepted · Not scheduled on a public network yet (private networks: `devnet.upgrades`)
+
+### Context
+
+With more than one validator signing with its own key (`distributed_signing`, ADR-051) the
+chain was finalised in one phase: the proposer of the height gossiped its block, the others
+signed a precommit for it on sight, the proposer collected the signatures and wrote the block.
+Three things were missing.
+
+- **No round.** The round was always 0. When a proposal did not gather a quorum the same
+  proposer built another block at the same height, and the validators that had signed the
+  first one signed the second too. Honest validators signing two blocks at one height is what
+  a Byzantine proposer needs to finalise both; with one validator it does not matter, with
+  four it is the difference between a network that tolerates a faulty validator and one that
+  does not.
+- **No liveness without the proposer.** A validator that was down when its turn came stopped
+  the chain until it came back.
+- **Nobody checked `BlockHeader.proposer`**, and a block's commit signatures could be
+  precommits of different rounds (SPEC-CONSENSUS-001 §10.1 allowed it), which proves nothing:
+  a third of the validators in round 0 and another third in round 1 are not a quorum of
+  either.
+
+### Decision
+
+1. **The algorithm** is Tendermint's (Buchman, Kwon, Milosevic 2018, Algorithm 1): per height,
+   rounds of propose → prevote → precommit; a validator that precommits a block is locked on
+   it and prevotes nothing else until it sees a quorum of prevotes for another block in a
+   later round; a block is decided by a quorum (`2n/3 + 1`) of precommits of one round. It is
+   a pure state machine, `pqc_consensus::bft`, tested on its own under hostile message
+   schedules. The node gives it a clock, a key and a network (`pqcd::devnet::bft_driver`).
+2. **Messages.** Prevote and precommit are the `SignedVote` that already existed, now with
+   their real round. A proposal is a new message, `SignedProposal` (`MessageType::Proposal`,
+   `0x06`, on the consensus-vote topic): the block without commit signatures, its round, the
+   round in which the proposer saw a quorum of prevotes for it if it proposes it again, and
+   the proposer's signature over `proposal_preimage`.
+3. **Voting for a block.** Before it prevotes a proposal a validator checks the proposer's
+   turn and signature, the rules version and timestamp of the header, that the block extends
+   its tip, and it **executes** the transactions: the block must produce the state root it
+   claims. A proposal that fails gets a nil prevote.
+4. **The proposer** of round `r` at height `h` is validator `(h + r) mod n` of the active set
+   sorted by address — the rotation of before, extended to rounds.
+5. **Timers** (SPEC-CONSENSUS-001 §14): propose 3 s, prevote 1 s, precommit 1 s, each plus
+   0.5 s per round already spent on the height.
+6. **Rules version 3** — what every node checks on a block, validator or not:
+   - its commit signatures are precommits (§8.4 vote preimage) **all of the same round**;
+   - `BlockHeader.proposer` is the proposer of that round or of an earlier round of the
+     height (a block locked in an early round can be decided in a later one, proposed again by
+     another validator; it keeps its builder's address).
+   From version 3 commit signatures are precommits on every network, whatever
+   `distributed_signing` says; a block on the block topic is final or it is not relayed.
+7. **Activation.** Below the activation height the loops of the earlier rules build the
+   chain; from it the two-phase loop does, and those stand down. A network with one validator
+   keeps its pace: the validator proposes, prevotes, precommits and decides in one pass.
+8. **Never signing twice.** Before a proposal or a vote is signed, `(height, round, step,
+   block)` and the current lock are written to `bft-signed.json` in the data directory and
+   synced; the locked block is kept beside it. A validator restarted in the middle of a
+   height re-enters one round above the last it signed in, still locked. A record that does
+   not parse stops the validator from voting at all: it is repaired by hand, not guessed.
+9. **Pace.** A height starts `block_time_ms` after the tip was seen, and on an idle network
+   only when the tip is `idle_block_interval_ms` old, unless a proposal or a vote for the
+   height has already arrived. The heartbeat is still not a rule of the chain.
+10. **Saying it again.** Gossip carries a message once, to whoever is connected then. A
+    validator that joins a height late (restarted, or just caught up) has not seen the votes
+    the others cast before it arrived, and without them it cannot reach the step where the
+    others would see the quorum it completes: on the lab network two validators and one that
+    came back sat at the same tip without ever deciding. So a validator whose height has not
+    moved for 5 s publishes again its proposal and its votes of the current round — the same
+    statements, signed afresh — and a node relays a vote it has already relayed when it comes
+    back after 2 s. Nothing new is signed, so the signing record is not involved.
+11. **Catching up on a chain that has stopped.** A node learns it is behind from a block
+    ahead of its tip; a chain waiting for that very node produces none. A vote for a height
+    more than two past the tip now makes the node ask the relaying peer for the blocks after
+    its tip (unverified, rate-limited, moves nothing by itself), and stale-tip recovery asks
+    for a batch instead of one block per threshold.
+12. **One key per node.** From version 3 a node votes as one validator. A node holding the
+    keys of several active validators logs an error and votes with the first.
+
+### Consequences
+
+- Four validators finalise with three: one can be down, or lie, and the chain goes on and
+  stays one chain. Three validators still need all three (`2n/3 + 1` of 3 is 3).
+- A height whose round-0 proposer is down costs the propose timeout: about 3.5 s more.
+- Every validator that decides gossips the final block, each with the precommits it saw:
+  several frames per height for the same block hash. Acceptable for the validator counts in
+  sight; to be revisited with tens of validators.
+- A node on a release before this one cannot decode `MessageType::Proposal`. It stops at the
+  activation height anyway (ADR-075); the proposal message is only sent from that height.
+- A node that imports a block also drops from its mempool the transactions the block settles
+  (it did so only when it had built the block itself).
+- Open: a validator can still sign proposals for many rounds of a height it is the proposer
+  of in none; receivers keep one proposal per round and listen 64 rounds ahead of their own.
+  Evidence of double signing in the new messages is not yet turned into a slashing
+  transaction.
+- The test-only rules version moves to 4 (`test-rules-v4`).
+- Tested: `pqc_consensus::bft` (agreement under 400 random hostile schedules, lock, unlock,
+  silent proposer, restart with a lock), `bft_driver` (signing record, pace), and
+  `product_workflows`: four validators agree in two phases; one of four stops, the chain
+  goes on in later rounds, the validator comes back; two of four stop, the chain stops,
+  one comes back behind and the three restart it; idle heartbeat and wake-up under
+  version 3. Run on four hosts (`viper-lab-1`, private): the same, with real latency.

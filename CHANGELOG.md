@@ -8,6 +8,20 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.7.0 — rules version 3: agreement in two voting phases (ADR-077); not scheduled on a public network (2026-12-02)
+
+Compatible with 0.6.x on `viper-testnet-7`: the schedule of that network is unchanged, and below a version 3 height nothing behaves differently.
+
+- **Two-phase agreement with rounds.** `pqc_consensus::bft` is Tendermint's Algorithm 1 as a pure state machine (propose → prevote → precommit, lock, rounds); `pqcd::devnet::bft_driver` runs it in the node from the height at which a network activates rules version 3. Four validators finalise with three: one can be down or faulty and the chain goes on, and stays one chain. Until now a network of several validators finalised in one phase at round 0, stopped when the proposer of the turn was down, and its validators could be made to sign two blocks at one height.
+- **Rules version 3**, checked by every node at import: a block's commit signatures are precommits of **one round**, and `BlockHeader.proposer` is the proposer of that round or of an earlier one of the height. Versions 1 and 2 accepted precommits of mixed rounds and did not look at the proposer.
+- **A validator executes a block before voting for it**: a proposal that does not produce the state root it claims gets a nil prevote.
+- **Proposal message**: `SignedProposal`, `MessageType::Proposal` (`0x06`) on the consensus-vote topic, sent only from a version 3 height. Prevotes travel too (they were dropped before).
+- **Never signing twice**: `(height, round, step, block)` and the lock go to `bft-signed.json` in the data directory before every signature; a validator restarted mid-height re-enters one round above, still locked.
+- **A validator that comes back behind a stopped chain catches up and the chain restarts.** Two validators of four down, one back: it needed one stale-tip threshold per missed block (minutes), and then the three sat on the same tip forever, because the votes the other two had cast were gossiped before it arrived. Now a vote for a height well past the tip starts a batch catch-up at once, stale-tip recovery asks for a batch (this part also helps a network on the earlier rules), and a validator whose height does not move for 5 s says again its proposal and votes of the current round.
+- **A node that imports a block drops the transactions it settles from its mempool.** It did so only for blocks it had built: on a node that follows the chain an included transaction stayed in the mempool until it expired.
+- The test-only rules version is now 4 (`test-rules-v4`).
+- Tests: `bft` (15, among them agreement under 400 random hostile schedules and restart with a lock), `bft_driver` (signing record, pace, proposer turn), and with real nodes `four_validators_agree_in_two_phases`, `the_chain_goes_on_without_one_of_four_validators_and_takes_it_back`, `a_validator_back_behind_a_stopped_chain_catches_up_and_restarts_it`, `four_validators_in_two_phases_beat_slowly_and_a_transaction_wakes_them`.
+
 ### 0.6.1 — `snow` 0.10.3 (RUSTSEC-2026-0626); same rules and schedule as 0.6.0 (2026-12-01)
 
 - **`snow` 0.10.0 → 0.10.3.** RUSTSEC-2026-0626, published the day 0.6.0 was tagged: the Noise handshake's error rollback did not restore the cipher state (unauthenticated denial of service). `snow` comes in through `libp2p-noise`; the node's transports are QUIC and TCP/TLS 1.3 and do not negotiate Noise, but the released binaries should not carry a known advisory. 0.6.0 is superseded: run 0.6.1.

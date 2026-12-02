@@ -40,8 +40,9 @@ pub use attestation::{
 };
 pub use churn::{stake_weighted_activation_limit, stake_weighted_exit_limit, ChurnConfig};
 pub use consensus_msg::{
-    decode_signed_vote, encode_signed_vote, encode_signed_vote_bytes, SignedVote,
-    SignedVoteDecodeError, MSG_TYPE_PRECOMMIT, MSG_TYPE_PREVOTE,
+    decode_signed_proposal, decode_signed_vote, encode_signed_proposal_bytes, encode_signed_vote,
+    encode_signed_vote_bytes, SignedProposal, SignedProposalDecodeError, SignedVote,
+    SignedVoteDecodeError, MSG_TYPE_PRECOMMIT, MSG_TYPE_PREVOTE, MSG_TYPE_PROPOSAL,
 };
 pub use consensus_rotation::ConsensusKeyRotation;
 pub use fork::{ForkDigest, FORK_DIGEST_DOMAIN, VIPER_FORK_VERSION_V1};
@@ -55,7 +56,7 @@ pub use receipt::{compute_receipts_root, receipt_hash, Receipt};
 pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
     builtin_schedule, HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule,
-    MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2,
+    MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2, RULES_VERSION_V3,
 };
 pub use validator::{
     ValidatorRecord, ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_MAX_ACTIVE_SET_SIZE,

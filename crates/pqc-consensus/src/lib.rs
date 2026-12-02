@@ -7,6 +7,7 @@
 //! Phase 2 path: HotStuff-like once validator set grows.
 
 pub mod archival;
+pub mod bft;
 pub mod block_tree_cache;
 pub mod chain;
 pub mod commit;

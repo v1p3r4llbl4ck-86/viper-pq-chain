@@ -202,6 +202,16 @@ struct LiveNodeState {
     /// height-scoped resource that can be compacted once the height is
     /// finalized).
     own_precommits_emitted: std::collections::HashSet<(u64, BlockHash, [u8; 32])>,
+    /// Way in to the two-phase agreement loop (rules version 3): the
+    /// network handlers push verified proposals and votes here. `None` on
+    /// a node that runs no validator.
+    bft_tx: Option<tokio::sync::mpsc::UnboundedSender<BftEvent>>,
+    /// Proposals and votes of open heights already relayed once, so a
+    /// repeated one is not relayed again.
+    bft_seen: BftSeen,
+    /// When, and at which tip, a vote for a height ahead of the tip last
+    /// made this node ask a peer for blocks.
+    last_catch_up_hint: Option<(Instant, u64)>,
     /// ADR-054 §Stage 4 — orphan-block buffer. Holds blocks whose
     /// parent is unknown locally; populated by the Stage-4 dispatch
     /// for `OrphanFutureChild` candidates and drained once the parent
@@ -516,6 +526,19 @@ impl DevnetNodeHandle {
             .map(|block| block.header.proposer.clone())
     }
 
+    /// `(validator address, round)` of every commit signature of the
+    /// committed block at `height`.
+    pub async fn block_commit_rounds_at(&self, height: u64) -> Option<Vec<(Vec<u8>, u32)>> {
+        let guard = self.state.lock().await;
+        guard.disk.chain().get_block_by_height(height).map(|block| {
+            block
+                .commit_signatures
+                .iter()
+                .map(|c| (c.validator_address.clone(), c.round))
+                .collect()
+        })
+    }
+
     /// `header_version` of the committed block at `height`: the rules
     /// version it was built under (`pqc_types::upgrade`).
     pub async fn block_header_version_at(&self, height: u64) -> Option<u16> {
@@ -775,6 +798,10 @@ impl LiveNodeState {
         // back through this function when it is linked.
         self.check_block_timestamp(&stored.block.header)?;
 
+        // From rules version 3: commit signatures of one round, and a
+        // proposer whose turn had come by then.
+        self.check_commit_round_and_proposer(&stored.block)?;
+
         let local_height = self.disk.height();
         let local_tip_meta = self
             .disk
@@ -861,6 +888,55 @@ impl LiveNodeState {
             .map_err(|e| anyhow::anyhow!("block {}: {e}", header.height))
     }
 
+    /// The rule of rules version 3 on a block's commit (ADR-077): every
+    /// commit signature is a precommit of the same round, and the block
+    /// was built by a validator that was the proposer of that round or of
+    /// an earlier one. The second half needs the validator set of the
+    /// block's height, so it is checked when the block is the next one; a
+    /// block parked ahead of its parent comes back through here when it is
+    /// linked.
+    fn check_commit_round_and_proposer(&self, block: &pqc_types::block::Block) -> Result<()> {
+        let height = block.header.height;
+        if !bft_rules_at(&self.config, height) {
+            return Ok(());
+        }
+        let round = match bft_driver::single_commit_round(&block.commit_signatures) {
+            // No signatures at all: the quorum check says so.
+            Ok(None) => return Ok(()),
+            Ok(Some(round)) => round,
+            Err((a, b)) => bail!(
+                "block {height}: commit signatures of rounds {a} and {b} \
+                 (rules version 3 wants the precommits of one round)"
+            ),
+        };
+        if height != self.disk.height().saturating_add(1) {
+            return Ok(());
+        }
+        let validators: Vec<[u8; 32]> = self
+            .state
+            .active_validators()
+            .iter()
+            .map(|v| v.operator.0)
+            .collect();
+        if !validators.is_empty()
+            && !proposer_had_a_turn(&validators, height, round, &block.header.proposer)
+        {
+            bail!(
+                "block {height}: proposer {} had no turn by round {round} \
+                 (rules version 3)",
+                hex::encode(&block.header.proposer)
+            );
+        }
+        Ok(())
+    }
+
+    /// Does a block of `height` carry precommits (the §8.4 vote preimage,
+    /// each with its round) as commit signatures? Always from rules
+    /// version 3; before it, when the network runs `distributed_signing`.
+    fn commits_are_precommits(&self, height: u64) -> bool {
+        self.config.devnet.distributed_signing || bft_rules_at(&self.config, height)
+    }
+
     /// ADR-054 §Stage 4 — drain `orphan_cache.children_of(parent)` and
     /// re-import each child. Recursive: a re-imported child may itself
     /// unlock a grandchild. Bounded because each iteration extends the
@@ -942,18 +1018,29 @@ impl LiveNodeState {
         // config opts into multi-node BFT. The signing side of this path
         // uses the same §8.4 Precommit preimage (see producer_loop /
         // consensus_loop phase 2 branches when distributed_signing=true).
+        let precommits = self.commits_are_precommits(stored.metadata.height);
         let policy_from_state = policy_from_state.map(|p| {
-            if self.config.devnet.distributed_signing {
+            if precommits {
                 p.with_distributed_preimage(0)
             } else {
                 p
             }
         });
         let imported_block_hash = stored.metadata.block_hash.clone();
+        // Transactions this block settles are done with here too: a node
+        // that did not build the block still holds them in its mempool.
+        let settled: Vec<([u8; 32], u64)> = stored
+            .included_transactions
+            .iter()
+            .map(|tx| (tx.sender.0, tx.nonce.saturating_add(1)))
+            .collect();
         self.disk
             .append_stored_block(stored, policy_from_state.as_ref())
             .context("persisting remote block failed")?;
         self.state = replay.state;
+        for (sender, next_nonce) in &settled {
+            self.mempool.evict_stale(sender, *next_nonce);
+        }
         self.last_sync_error = None;
         self.blocks_imported += 1;
         // ADR-051 / TASK-170 fix: sync LocalProposer's internal tip_hash
@@ -1024,8 +1111,9 @@ impl LiveNodeState {
         // policy here so both branches share the same source.
         let policy_from_state = CommitQuorumPolicy::from_state_store(&self.state, None)
             .expect("StateStore yields a valid CommitQuorumPolicy (M2 invariant)");
+        let precommits = self.commits_are_precommits(height);
         let policy_from_state = policy_from_state.map(|p| {
-            if self.config.devnet.distributed_signing {
+            if precommits {
                 p.with_distributed_preimage(0)
             } else {
                 p
@@ -1456,9 +1544,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v3")]
+    #[cfg(feature = "test-rules-v4")]
     tracing::warn!(
-        "built with test-rules-v3: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v4: this binary applies a test-only rules version and is not a release build"
     );
     match upgrade_schedule.upgrades() {
         [] => tracing::info!("upgrade schedule: rules version 1 at every height"),
@@ -1604,6 +1692,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             .as_secs(),
         pending_precommits: HashMap::new(),
         own_precommits_emitted: std::collections::HashSet::new(),
+        bft_tx: None,
+        bft_seen: BftSeen::default(),
+        last_catch_up_hint: None,
         orphan_cache: pqc_consensus::BlockTreeCache::new(
             pqc_consensus::BLOCK_TREE_CACHE_CAPACITY,
             pqc_consensus::BLOCK_TREE_CACHE_TTL,
@@ -1668,6 +1759,16 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         // presence-driven (`runs_consensus_loop` set above), matching
         // SPEC-CONSENSUS-001 §11 line 480 ("every active validator
         // independently signs Precommit").
+        // The two-phase agreement of rules version 3 runs beside the loop
+        // of the earlier rules: each stands down at the heights of the
+        // other.
+        let (bft_tx, bft_rx) = tokio::sync::mpsc::unbounded_channel();
+        state.lock().await.bft_tx = Some(bft_tx);
+        tasks.push(tokio::spawn(bft_loop(
+            state.clone(),
+            shutdown_rx.clone(),
+            bft_rx,
+        )));
         if config.devnet.validators.len() >= 2 {
             tasks.push(tokio::spawn(consensus_loop(
                 state.clone(),
@@ -1793,6 +1894,12 @@ async fn start_p2p_server(
 
 mod consensus_loops;
 use consensus_loops::{consensus_loop, producer_loop};
+
+mod bft_driver;
+use bft_driver::{
+    bft_loop, bft_owns_next_height, bft_rules_at, proposer_had_a_turn, BftEvent, BftSeen,
+    InboundProposal, Seen,
+};
 
 mod p2p_internal;
 use p2p_internal::*;

@@ -26,7 +26,10 @@ use pqc_p2p::{
     NodeRole, P2pConfig, PeerId, SnapshotFetchRequest, SnapshotFetchRequestId,
     SnapshotFetchResponse, SwarmHandle, Topics,
 };
-use pqc_types::{decode_signed_vote, encode_signed_vote_bytes, SignedVote, MSG_TYPE_PRECOMMIT};
+use pqc_types::{
+    decode_signed_proposal, decode_signed_vote, encode_signed_proposal_bytes,
+    encode_signed_vote_bytes, SignedProposal, SignedVote, MSG_TYPE_PRECOMMIT, MSG_TYPE_PREVOTE,
+};
 use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -110,6 +113,13 @@ pub enum InboundP2pEvent {
         source: Option<PeerId>,
         vote: SignedVote,
         /// Gossip frame awaiting the verdict of the vote's signature check.
+        validation: Option<pqc_p2p::GossipValidation>,
+    },
+    /// A peer published a block proposed for a round of the two-phase
+    /// agreement (rules version 3). Structurally sound; the proposer's
+    /// signature is checked by the consumer, which gives the verdict.
+    Proposal {
+        proposal: Box<SignedProposal>,
         validation: Option<pqc_p2p::GossipValidation>,
     },
     /// A peer published a transaction envelope on the `mempool/txs/1.0.0`
@@ -713,17 +723,56 @@ pub fn build_signed_precommit(
     height: u64,
     block_hash: [u8; 32],
 ) -> Result<SignedVote, CryptoError> {
-    let round: u32 = 0;
-    let preimage = vote_preimage(fork_digest, height, round, VoteStep::Precommit, &block_hash);
+    build_signed_vote(
+        fork_digest,
+        sig_alg_id,
+        commit_seed,
+        validator_address,
+        height,
+        0,
+        VoteStep::Precommit,
+        block_hash,
+    )
+}
+
+/// Build a signed prevote or precommit of `round` for `block_hash`
+/// (`NIL_HASH` for nil), over the SPEC-CONSENSUS-001 §8.4 vote preimage.
+/// Signing is CPU work: call it from `spawn_blocking`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_signed_vote(
+    fork_digest: &pqc_types::ForkDigest,
+    sig_alg_id: AlgId,
+    commit_seed: &[u8; 32],
+    validator_address: [u8; 32],
+    height: u64,
+    round: u32,
+    step: VoteStep,
+    block_hash: [u8; 32],
+) -> Result<SignedVote, CryptoError> {
+    let msg_type = match step {
+        VoteStep::Prevote => MSG_TYPE_PREVOTE,
+        VoteStep::Precommit => MSG_TYPE_PRECOMMIT,
+    };
+    let preimage = vote_preimage(fork_digest, height, round, step, &block_hash);
     let signature = ml_dsa_sign_with_seed_hedged(sig_alg_id, commit_seed, &preimage)?;
     Ok(SignedVote {
-        msg_type: MSG_TYPE_PRECOMMIT,
+        msg_type,
         height,
         round,
         block_hash,
         validator_address,
         signature,
     })
+}
+
+/// Wrap a `SignedProposal` in a `GossipMessage` for the consensus-vote
+/// topic.
+pub fn proposal_envelope(chain_id: &str, proposal: &SignedProposal) -> GossipMessage {
+    GossipMessage::new(
+        MessageType::Proposal,
+        chain_id,
+        encode_signed_proposal_bytes(proposal),
+    )
 }
 
 /// Wrap a `SignedVote` in a `GossipMessage` ready to publish on the
@@ -863,6 +912,7 @@ fn expected_topic_for(chain_id: &str, msg_type: MessageType) -> String {
         MessageType::Transaction => topics.transactions,
         MessageType::ValidatorUpdate => topics.validator_updates,
         MessageType::LightClientAttestation => topics.light_client_attestations,
+        MessageType::Proposal => topics.consensus_votes,
     }
 }
 
@@ -975,29 +1025,40 @@ fn route_event(
                             sig_len = v.signature.len(),
                             "libp2p consensus vote decoded"
                         );
-                        // Only forward Precommit votes into the inbound
-                        // consumer — the distributed-signing quorum path
-                        // doesn't need Propose / Prevote in this baseline
-                        // (those carry over to the full BFT multi-round
-                        // finalizer scope, beyond the M2b scope).
-                        if v.msg_type == MSG_TYPE_PRECOMMIT {
-                            deferred = inbound_tx
-                                .send(InboundP2pEvent::Precommit {
-                                    source: *source,
-                                    vote: v,
-                                    validation: Some(validation.clone()),
-                                })
-                                .is_ok();
-                        } else {
-                            // No node publishes Propose / Prevote votes and
-                            // none consumes them: nothing to check them
-                            // against, so they are not relayed.
-                            verdict = GossipVerdict::Ignore;
-                        }
+                        // Prevotes and precommits both go to the
+                        // consumer, which checks the signature and knows
+                        // the rules of the vote's height: before rules
+                        // version 3 only precommits mean anything.
+                        deferred = inbound_tx
+                            .send(InboundP2pEvent::Precommit {
+                                source: *source,
+                                vote: v,
+                                validation: Some(validation.clone()),
+                            })
+                            .is_ok();
                     }
                     Err(e) => {
                         verdict = GossipVerdict::Reject;
                         warn!(error = %e, "libp2p consensus vote decode failed");
+                    }
+                }
+            }
+            // A proposal of the two-phase agreement: decoded here, judged
+            // by the consumer (the proposer's turn and signature need
+            // chain state).
+            if matches!(m.msg_type, MessageType::Proposal) {
+                match decode_signed_proposal(&m.payload) {
+                    Ok(proposal) => {
+                        deferred = inbound_tx
+                            .send(InboundP2pEvent::Proposal {
+                                proposal: Box::new(proposal),
+                                validation: Some(validation.clone()),
+                            })
+                            .is_ok();
+                    }
+                    Err(e) => {
+                        verdict = GossipVerdict::Reject;
+                        warn!(error = %e, "libp2p proposal decode failed");
                     }
                 }
             }
