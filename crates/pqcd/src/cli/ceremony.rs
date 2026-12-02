@@ -241,7 +241,7 @@ pub fn cmd_ceremony(args: &[String]) -> Result<()> {
         }
     }
 
-    if validator_nodes_dir.is_some() != !validator_addresses.is_empty() {
+    if validator_nodes_dir.is_some() == validator_addresses.is_empty() {
         bail!(
             "--validator-nodes-dir and --validator-address go together: the directory for the \
              node.json of each validator, and one address per validator"
