@@ -13,9 +13,7 @@
 //! when a producer node is configured with ≥ 2 validators. All validators sign
 //! locally (single-node BFT simulation — full P2P vote exchange is TASK future).
 
-use std::{
-    env, fs, net::TcpListener as StdTcpListener, path::Path, time::SystemTime, time::UNIX_EPOCH,
-};
+use std::{env, fs, path::Path, time::SystemTime, time::UNIX_EPOCH};
 
 use pqc_consensus::{
     select_proposer, vote_preimage, ConsensusRound, ConsensusVote, RoundAction, VoteStep,
@@ -55,12 +53,9 @@ impl Drop for TempDir {
     }
 }
 
-fn reserve_local_addr() -> String {
-    let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("127.0.0.1:{}", addr.port())
-}
+#[path = "common/ports.rs"]
+mod ports;
+use ports::reserve_local_addr;
 
 /// Three test validators with deterministic keys.
 #[derive(Clone)]

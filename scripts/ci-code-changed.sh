@@ -14,7 +14,8 @@ files=$(git diff --name-only --no-renames "$base" "$head")
 [ -n "$files" ] || { echo "code=true"; exit 0; }
 while IFS= read -r f; do
   case "$f" in
-    vendor/* | sdk/*) echo "code=true"; exit 0 ;;
+    # UPGRADES.md is compared with the compiled schedule by a test.
+    vendor/* | sdk/* | UPGRADES.md) echo "code=true"; exit 0 ;;
     *.md) ;;
     *) echo "code=true"; exit 0 ;;
   esac

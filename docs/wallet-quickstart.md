@@ -58,7 +58,8 @@ pqcd wallet faucet alice.json --url $NODE/faucet
 
 The faucet opens the account on chain (a `vault_create` transaction that registers your public
 key) and sends it 10,000,000 venom (a `token_transfer`). It answers when both are in a block,
-which takes two or three blocks. One request per address and per client address every 24 hours.
+which takes two or three blocks. One request per address and per client address every 24 hours;
+an IPv6 client counts as its whole /64 network.
 
 The same without the binary:
 

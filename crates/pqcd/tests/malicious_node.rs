@@ -33,7 +33,6 @@
 #![allow(clippy::needless_range_loop)]
 
 use std::{
-    net::TcpListener as StdTcpListener,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -86,12 +85,9 @@ impl Drop for TempDir {
 
 const ANCHOR_PREV_HASH: [u8; 32] = [0x11; 32];
 
-fn reserve_local_addr() -> String {
-    let l = StdTcpListener::bind("127.0.0.1:0").unwrap();
-    let port = l.local_addr().unwrap().port();
-    drop(l);
-    format!("127.0.0.1:{port}")
-}
+#[path = "common/ports.rs"]
+mod ports;
+use ports::reserve_local_addr;
 
 fn write_config(path: &std::path::Path, cfg: &NodeConfig) {
     let json = serde_json::to_string_pretty(cfg).expect("config serialises");
@@ -118,14 +114,7 @@ async fn withhold_precommit_halts_three_node_chain() -> Result<()> {
 
     let dir = TempDir::new("malicious-node-withhold");
 
-    let libp2p_addrs: Vec<String> = (0..3)
-        .map(|_| {
-            let l = StdTcpListener::bind("127.0.0.1:0").unwrap();
-            let port = l.local_addr().unwrap().port();
-            drop(l);
-            format!("127.0.0.1:{port}")
-        })
-        .collect();
+    let libp2p_addrs: Vec<String> = (0..3).map(|_| reserve_local_addr()).collect();
     let peer_ids: Vec<String> = node_ids
         .iter()
         .map(|nid| pqcd::p2p::deterministic_peer_id(nid, None).to_string())
@@ -392,14 +381,7 @@ async fn spin_three_node_fixture_with_attack(
         .collect();
     let node_ids = ["validator-1", "validator-2", "validator-3"];
 
-    let libp2p_addrs: Vec<String> = (0..3)
-        .map(|_| {
-            let l = StdTcpListener::bind("127.0.0.1:0").unwrap();
-            let port = l.local_addr().unwrap().port();
-            drop(l);
-            format!("127.0.0.1:{port}")
-        })
-        .collect();
+    let libp2p_addrs: Vec<String> = (0..3).map(|_| reserve_local_addr()).collect();
     let peer_ids: Vec<String> = node_ids
         .iter()
         .map(|nid| pqcd::p2p::deterministic_peer_id(nid, None).to_string())

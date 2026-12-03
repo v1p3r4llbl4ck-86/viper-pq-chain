@@ -8,6 +8,10 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### After 0.9.0
+
+- **Faucet: an IPv6 client counts as its whole /64** in the cooldown. The limit was per address, and one host can use any of the 2^64 addresses of its network, so it did not limit IPv6 clients at all. IPv4 is unchanged. Only the faucet service has to be updated.
+
 ### 0.9.0 — rules version 4: admission of validators; `viper-testnet-7` moves to it at block 4 000
 
 **Every node has to run 0.9.0 before block 4 000.** A node left on 0.8.x follows the chain to block 3 999 and stops with "install a newer pqcd".

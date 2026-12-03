@@ -14,7 +14,6 @@
 
 use std::{
     env, fs,
-    net::TcpListener as StdTcpListener,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -180,12 +179,9 @@ impl Drop for TempDir {
 
 // ── Address reservation ────────────────────────────────────────────────────────
 
-fn reserve_local_addr() -> String {
-    let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("127.0.0.1:{}", addr.port())
-}
+#[path = "common/ports.rs"]
+mod ports;
+use ports::reserve_local_addr;
 
 // ── Config builders ────────────────────────────────────────────────────────────
 
@@ -2117,14 +2113,7 @@ async fn start_distributed_validators_with(
 
     // Reserve libp2p ports BEFORE deriving bootstrap multiaddrs; the
     // deterministic peer ids are derived from the node_id strings.
-    let libp2p_addrs: Vec<String> = (0..n)
-        .map(|_| {
-            let l = StdTcpListener::bind("127.0.0.1:0").unwrap();
-            let port = l.local_addr().unwrap().port();
-            drop(l);
-            format!("127.0.0.1:{port}")
-        })
-        .collect();
+    let libp2p_addrs: Vec<String> = (0..n).map(|_| reserve_local_addr()).collect();
     let peer_ids: Vec<String> = node_ids
         .iter()
         .map(|nid| pqcd::p2p::deterministic_peer_id(nid, None).to_string())
@@ -2933,14 +2922,7 @@ async fn three_node_distributed_signing_20x_determinism() -> Result<()> {
 
         // Reserve fresh libp2p ports per iteration. Determinism is over
         // chain content, NOT over which port libp2p binds.
-        let libp2p_addrs: Vec<String> = (0..3)
-            .map(|_| {
-                let l = StdTcpListener::bind("127.0.0.1:0").unwrap();
-                let port = l.local_addr().unwrap().port();
-                drop(l);
-                format!("127.0.0.1:{port}")
-            })
-            .collect();
+        let libp2p_addrs: Vec<String> = (0..3).map(|_| reserve_local_addr()).collect();
         let peer_ids: Vec<String> = node_ids
             .iter()
             .map(|nid| pqcd::p2p::deterministic_peer_id(nid, None).to_string())
@@ -3295,14 +3277,7 @@ async fn external_validator_registers_and_participates_in_quorum() -> Result<()>
         .collect();
 
     // Reserve libp2p ports + derive multiaddrs for the full 4-node mesh.
-    let libp2p_addrs: Vec<String> = (0..n)
-        .map(|_| {
-            let l = StdTcpListener::bind("127.0.0.1:0").unwrap();
-            let port = l.local_addr().unwrap().port();
-            drop(l);
-            format!("127.0.0.1:{port}")
-        })
-        .collect();
+    let libp2p_addrs: Vec<String> = (0..n).map(|_| reserve_local_addr()).collect();
     let peer_ids: Vec<String> = node_ids
         .iter()
         .map(|nid| pqcd::p2p::deterministic_peer_id(nid, None).to_string())

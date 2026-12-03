@@ -11,7 +11,6 @@
 
 use std::{
     env, fs,
-    net::TcpListener as StdTcpListener,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -50,12 +49,9 @@ impl Drop for TempDir {
     }
 }
 
-fn reserve_local_addr() -> String {
-    let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("127.0.0.1:{}", addr.port())
-}
+#[path = "common/ports.rs"]
+mod ports;
+use ports::reserve_local_addr;
 
 fn write_config(path: &Path, config: &NodeConfig) {
     fs::write(path, serde_json::to_vec_pretty(config).unwrap()).unwrap();

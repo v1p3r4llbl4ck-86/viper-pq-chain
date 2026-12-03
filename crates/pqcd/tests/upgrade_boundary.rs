@@ -15,9 +15,7 @@
 //! 4. the rule itself holds on both sides: seconds before the boundary,
 //!    nanoseconds after it, never going back.
 
-use std::{
-    env, fs, net::TcpListener as StdTcpListener, path::Path, time::SystemTime, time::UNIX_EPOCH,
-};
+use std::{env, fs, path::Path, time::SystemTime, time::UNIX_EPOCH};
 
 use pqc_crypto::{ml_dsa_public_key_from_seed, AlgId};
 use pqcd::{
@@ -55,12 +53,9 @@ impl Drop for TempDir {
     }
 }
 
-fn reserve_local_addr() -> String {
-    let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("127.0.0.1:{}", addr.port())
-}
+#[path = "common/ports.rs"]
+mod ports;
+use ports::reserve_local_addr;
 
 fn validators(include_seed: bool) -> Vec<ValidatorConfig> {
     [

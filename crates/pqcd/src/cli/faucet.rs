@@ -24,12 +24,13 @@
 //! - `GET  /healthz`
 //!
 //! Limits: one request per address and one per client address every
-//! `--cooldown-secs`, at most `--max-queue` requests waiting. An account's
+//! `--cooldown-secs` (an IPv6 client counts as its whole /64: one host can use
+//! any address in it), at most `--max-queue` requests waiting. An account's
 //! nonce admits one pending transaction, so requests are served one at a
 //! time, each waiting for its transactions to be included.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -406,6 +407,20 @@ fn client_ip(f: &Faucet, headers: &HeaderMap, peer: SocketAddr) -> String {
         .unwrap_or_else(|| peer.ip().to_string())
 }
 
+/// The client as the cooldown counts it: an IPv4 address, or the /64 of an IPv6
+/// one. A single host is routinely given a whole /64, so a limit per IPv6
+/// address would be no limit. Anything that is not an address is kept as it is.
+fn client_cooldown_key(ip: &str) -> String {
+    match ip.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Ok(IpAddr::V6(v6)) => {
+            let prefix = Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64));
+            format!("{prefix}/64")
+        }
+        Err(_) => ip.to_string(),
+    }
+}
+
 /// The account a request asks to fund and, when a public key came with it,
 /// the `vault_create` payload that opens it.
 struct Target {
@@ -515,7 +530,7 @@ async fn handle_drip(
     let ip = client_ip(&f, &headers, peer);
     let keys = vec![
         format!("a:{}", hex::encode(target.address)),
-        format!("i:{ip}"),
+        format!("i:{}", client_cooldown_key(&ip)),
     ];
 
     let Ok(_slot) = f.queue.try_acquire() else {
@@ -604,6 +619,21 @@ async fn drip(f: &Faucet, target: &Target) -> Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ipv6_client_counts_as_its_whole_64() {
+        let key = client_cooldown_key("2001:db8:1:2::1");
+        assert_eq!(key, "2001:db8:1:2::/64");
+        assert_eq!(client_cooldown_key("2001:DB8:1:2:ffff:ffff:ffff:ffff"), key);
+        assert_ne!(client_cooldown_key("2001:db8:1:3::1"), key);
+
+        // IPv4 stays per address, also when written as IPv4-mapped IPv6.
+        assert_eq!(client_cooldown_key("192.0.2.7"), "192.0.2.7");
+        assert_eq!(client_cooldown_key("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_ne!(client_cooldown_key("192.0.2.8"), "192.0.2.7");
+
+        assert_eq!(client_cooldown_key("not-an-address"), "not-an-address");
+    }
 
     #[test]
     fn the_ledger_reserves_all_keys_or_none() {

@@ -18,7 +18,6 @@
 
 use std::{
     env, fs,
-    net::TcpListener as StdTcpListener,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -69,12 +68,9 @@ impl Drop for TempDir {
     }
 }
 
-fn reserve_local_addr() -> String {
-    let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("127.0.0.1:{}", addr.port())
-}
+#[path = "common/ports.rs"]
+mod ports;
+use ports::reserve_local_addr;
 
 /// The node configurations in this file have no genesis validators, and a
 /// chain without them uses the historical digest (`node::chain_fork_digest`).
@@ -825,13 +821,7 @@ fn cold_start_follower_libp2p_config(
 }
 
 fn reserve_libp2p_addr() -> String {
-    // Same reserve-port trick as reserve_local_addr (bind + drop to
-    // race-free reserve) but returns in `<ip>:<port>` form that
-    // Libp2pConfig.validator_listen parses via `SocketAddr::parse`.
-    let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    format!("127.0.0.1:{port}")
+    reserve_local_addr()
 }
 
 /// TASK-135 / Phase 8 M1 — A follower booting with `libp2p.enable=true`
