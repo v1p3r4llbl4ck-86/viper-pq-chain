@@ -19,8 +19,9 @@ not for sale and are not an offer of a crypto-asset; you get them from the fauce
 incompatible release replaced the network. From `viper-testnet-7` on, a change of rules is scheduled at a
 block height and written in [`UPGRADES.md`](../UPGRADES.md) before it ships: the chain, its
 history and its balances carry over, and a node left on an old release stops at the boundary and
-says so. What this does not promise: it is still a test network run by one operator with one
-validator. It can stop, and it has no second validator to recover from.
+says so. What this does not promise: it is still a test network run by one operator, who runs
+all four of its validators. It goes on with one of them down; it can still stop, and nothing protects it
+from its one operator.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh | bash

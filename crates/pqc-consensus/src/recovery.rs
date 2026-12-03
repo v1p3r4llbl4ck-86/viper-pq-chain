@@ -220,6 +220,9 @@ fn replay_blocks_inner(
     for stored in blocks {
         let mut fees_collected: u128 = 0;
         let mut block_gas_used: u64 = 0;
+        // The rules this block states it was built under; the header was
+        // checked against the upgrade schedule before it got here.
+        state.set_rules_version(stored.block.header.header_version);
 
         // Mirror engine.rs: wire the current AIMD adaptive base fee into each
         // block's ExecutionContext so actual_fee_breakdown matches production.
@@ -340,6 +343,10 @@ fn replay_blocks_inner(
         let _ = state.activate_pending_consensus_key_rotations(stored.block.header.height);
 
         state.advance_height();
+
+        // Rules version 4 (ADR-078) — mirror of engine.rs: candidates
+        // become active at the activation heights.
+        state.activate_candidates_if_due(stored.block.header.height);
 
         let actual_tx_root = BlockHash(compute_tx_root(&stored.block.tx_hashes));
         if actual_tx_root != stored.block.header.tx_root {

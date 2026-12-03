@@ -6,16 +6,31 @@ block. Ten minutes, one binary, no account anywhere.
 > **`viper-testnet-7` is a test network.** Its coins are test coins: they have no value, cannot be
 > bought or sold and are given out for free by the faucet. Nothing here is an offer of a
 > crypto-asset or an investment. A release does not reset the network: rules change at a block
-> height ([UPGRADES.md](../UPGRADES.md)). No guarantees beyond that: one operator, one validator.
+> height ([UPGRADES.md](../UPGRADES.md)). No guarantees beyond that: one
+> operator runs all four validators.
 
 You need the `pqcd` binary of release v0.4.0 or later
 ([releases](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/releases), Linux x86_64; verify it
 as the release notes say) or the container image `ghcr.io/v1p3r4llbl4ck-86/pqcd`. You do **not**
 need to run a node: the wallet talks to the public API.
 
+Unpack the binary and put it on your `PATH`, or the shell answers `pqcd: command not found` (the
+release binary needs glibc 2.35 or later: Ubuntu 22.04+, Debian 12+; elsewhere use the image):
+
+```bash
+tar -xzf pqcd-v*-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin && install -m 0755 pqcd ~/.local/bin/pqcd
+export PATH="$HOME/.local/bin:$PATH"                      # if it is not there already
+export VIPER_AUDIT_LOG_DIR="$HOME/.local/state/pqcd-audit"  # the default, /var/log/pqchain/audit, needs root
+pqcd version
+```
+
 ```bash
 NODE=https://pqchain.agwswebconsulting.it
 ```
+
+Set `NODE` again in every new terminal: when it is empty the commands below fail with
+`relative URL without a base`.
 
 ## 1. Create a wallet
 
@@ -158,7 +173,7 @@ profile is used for records that deserve it.
 
 What the chain attests is that this fingerprint was anchored at this height by this account,
 with these two keys. It does not attest that the document is true, and this is a test network run
-by one operator with one validator: not evidence to rely on yet.
+by one operator, who runs all four validators: not evidence to rely on yet.
 
 ### Many documents under one attestation
 

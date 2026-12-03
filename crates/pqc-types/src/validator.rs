@@ -7,6 +7,19 @@ use pqc_crypto::AlgId;
 /// Maximum number of validators in the active set (ADR-013: 24 prototype).
 pub const VALIDATOR_MAX_ACTIVE_SET_SIZE: usize = 24;
 
+/// Smallest self-bond of a `ValidatorRegister` from rules version 4
+/// (ADR-078), in venom. It is the admission gate of a network whose
+/// validators are counted one each: far more than a faucet gives, so that
+/// who registers a validator was given the coins for it by who holds
+/// them. A validator that registers and never votes weighs on the quorum
+/// like one that does; without a floor, two of them stop a network of
+/// four.
+pub const VALIDATOR_MIN_SELF_BOND: u128 = 1_000_000_000_000;
+
+/// From rules version 4 candidates become active at heights that are
+/// multiples of this many blocks (ADR-078).
+pub const VALIDATOR_ACTIVATION_PERIOD_BLOCKS: u64 = 60;
+
 /// Unbonding period in blocks — devnet default.
 pub const VALIDATOR_UNBONDING_PERIOD: u64 = 120;
 

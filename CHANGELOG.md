@@ -8,6 +8,19 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.9.0 — rules version 4: admission of validators; `viper-testnet-7` moves to it at block 4 000
+
+**Every node has to run 0.9.0 before block 4 000.** A node left on 0.8.x follows the chain to block 3 999 and stops with "install a newer pqcd".
+
+- **Rules version 4 (ADR-078).** Up to version 3 a `ValidatorRegister` with any bond above zero made a validator that was active, and counted in the quorum, from the next block: the candidate queue and the epoch-boundary activation of the specification applied only to a full set of 24, which no network ever had. On a network with a faucet that let anybody raise the quorum with validators that never vote — two of them stop a network of four. From version 4 a registration needs a self-bond of at least **1 000 000 000 000 venom** (`VALIDATOR_BOND_TOO_LOW` otherwise) and makes the validator a **candidate**; candidates become active at heights that are multiples of 60, in registration order under the churn limit, by a rule that the proposer and every node replaying the block apply alike. Validators already active are not touched.
+- **The activation of candidates was not mirrored by replay**: a node that imported a block would not have activated the candidate the proposer activated. It never showed because nobody was ever a candidate. Version 4 activates through one function called from both paths.
+- `viper-testnet-7` has **four validators on four machines** since block 2 689 (the cluster's, and three nodes outside it that also reach each other directly). All four are run by the network's operator. The start-up banner of the node says so instead of "one validator".
+- `scripts/validators-join-rehearsal.py` runs under version 4: bond from the faucet account, activation at the activation heights.
+- The test-only rules version is now 5 (`test-rules-v5`).
+- TypeScript SDK (repository, not yet on npm): the trailing slashes of `baseUrl` are removed without a regular expression that took quadratic time on a long run of slashes (CodeQL `js/polynomial-redos`).
+- **CI: a change that touches only Markdown documents no longer builds or tests the code** (`scripts/ci-code-changed.sh`); links and licences are still checked. A push to `main` no longer cancels the run of the push before it.
+- `docs/wallet-quickstart.md` says how to put `pqcd` on the `PATH`; it and `genesis/README.md` say four validators, one operator.
+
 ### 0.8.1 — four faults found on `viper-testnet-7` in its first hours with rules version 3 and a second validator (2026-12-03)
 
 Compatible with 0.8.0: no consensus rule changes, same schedule. Validators should install it before the network takes a third validator.

@@ -381,6 +381,11 @@ pub struct StateStore {
     /// The default is the historical `viper-research-1` digest, which is what
     /// unit tests sign with.
     fork_digest: pqc_types::ForkDigest,
+    /// The rules version of the block being executed. Not state: it is
+    /// what the header of that block states, given to the store by whoever
+    /// executes the block (the proposer's engine, a node replaying it)
+    /// before its transactions are applied. It is not in the state root.
+    rules_version: u16,
     /// AIMD adaptive fee market state — SPEC-FEE-002. Updated once per block.
     pub fee_market: FeeMarketState,
     /// Storage fund (Sui-style upfront perpetual) — ADR-053 §T2.2.
@@ -565,6 +570,7 @@ impl StateStore {
             alg_registry,
             chain_id: Vec::new(),
             fork_digest: pqc_types::ForkDigest::viper_research_1(),
+            rules_version: pqc_types::RULES_VERSION_V1,
             fee_market,
             #[cfg(feature = "token_economics")]
             storage_fund,
@@ -1612,6 +1618,39 @@ impl StateStore {
     /// from a checkpoint is given it again by the storage layer.
     pub fn set_fork_digest(&mut self, fork_digest: pqc_types::ForkDigest) {
         self.fork_digest = fork_digest;
+    }
+
+    /// The rules version of the block being executed (see the field).
+    pub fn rules_version(&self) -> u16 {
+        self.rules_version
+    }
+
+    /// Tell the store under which rules the next transactions are applied.
+    /// Called once per block, before its first transaction.
+    pub fn set_rules_version(&mut self, rules_version: u16) {
+        self.rules_version = rules_version;
+    }
+
+    /// Rules version 4 (ADR-078): at a height that is a multiple of
+    /// [`pqc_types::VALIDATOR_ACTIVATION_PERIOD_BLOCKS`], candidates become
+    /// active in registration order under the churn limit. Called after
+    /// `advance_height()` by the engine and by replay alike, with the
+    /// height of the block just executed: every node, whether it built
+    /// the block or imported it, activates the same validators at the same
+    /// height. Below version 4 it does nothing.
+    pub fn activate_candidates_if_due(&mut self, height: u64) {
+        if self.rules_version < pqc_types::RULES_VERSION_V4
+            || height == 0
+            || !height.is_multiple_of(pqc_types::VALIDATOR_ACTIVATION_PERIOD_BLOCKS)
+        {
+            return;
+        }
+        self.process_epoch_transitions(
+            height,
+            pqc_types::VALIDATOR_ACTIVATION_PERIOD_BLOCKS,
+            pqc_types::VALIDATOR_UNBONDING_PERIOD,
+            &ChurnConfig::default(),
+        );
     }
 
     /// Compute the state root via a binary Merkle tree (ADR-053 §T3.1).

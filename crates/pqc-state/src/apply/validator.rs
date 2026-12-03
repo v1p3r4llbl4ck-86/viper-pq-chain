@@ -41,6 +41,13 @@ pub fn apply_validator_register(
     if payload.self_bond == 0 {
         return Err(ApplyError::ValidatorBondZero);
     }
+    // Rules version 4 (ADR-078): a floor on the bond.
+    let admission_rules = store.rules_version() >= pqc_types::RULES_VERSION_V4;
+    if admission_rules && payload.self_bond < pqc_types::VALIDATOR_MIN_SELF_BOND {
+        return Err(ApplyError::ValidatorBondTooLow {
+            minimum: pqc_types::VALIDATOR_MIN_SELF_BOND,
+        });
+    }
 
     if let Some(existing) = store.get_validator(&tx.sender) {
         if existing.status != ValidatorStatus::Exited {
@@ -73,8 +80,13 @@ pub fn apply_validator_register(
     }
     store.commit_account_mutation(&tx.sender);
 
+    // Up to rules version 3 a validator was active from the next block
+    // while the set had room. From version 4 it always starts as a
+    // candidate and is activated at the next activation height
+    // (`StateStore::activate_candidates_if_due`): the network, and the
+    // operator, have until then to see its node in place.
     let active_count = store.active_validator_count();
-    let initial_status = if active_count < VALIDATOR_MAX_ACTIVE_SET_SIZE {
+    let initial_status = if !admission_rules && active_count < VALIDATOR_MAX_ACTIVE_SET_SIZE {
         ValidatorStatus::Active
     } else {
         ValidatorStatus::Candidate

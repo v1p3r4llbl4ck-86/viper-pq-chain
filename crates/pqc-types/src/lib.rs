@@ -57,8 +57,9 @@ pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
     builtin_schedule, HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule,
     MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2, RULES_VERSION_V3,
+    RULES_VERSION_V4,
 };
 pub use validator::{
-    ValidatorRecord, ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_MAX_ACTIVE_SET_SIZE,
-    VALIDATOR_UNBONDING_PERIOD,
+    ValidatorRecord, ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_ACTIVATION_PERIOD_BLOCKS,
+    VALIDATOR_MAX_ACTIVE_SET_SIZE, VALIDATOR_MIN_SELF_BOND, VALIDATOR_UNBONDING_PERIOD,
 };

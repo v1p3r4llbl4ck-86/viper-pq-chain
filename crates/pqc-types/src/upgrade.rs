@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v4"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V3;
-/// With `test-rules-v4` the build also knows a version 4 that changes
+#[cfg(not(feature = "test-rules-v5"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V4;
+/// With `test-rules-v5` the build also knows a version 5 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v4")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 4;
+#[cfg(feature = "test-rules-v5")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 5;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -43,6 +43,15 @@ pub const RULES_VERSION_V2: u16 = 2;
 /// `proposer` is a validator whose turn had come by that round. Version 2
 /// accepted precommits of mixed rounds and did not look at `proposer`.
 pub const RULES_VERSION_V3: u16 = 3;
+
+/// Rules version 4 — admission of validators (ADR-078). A
+/// `ValidatorRegister` needs a self-bond of at least
+/// [`crate::validator::VALIDATOR_MIN_SELF_BOND`] and enters the validator
+/// as a candidate; candidates become active at heights that are multiples
+/// of [`crate::validator::VALIDATOR_ACTIVATION_PERIOD_BLOCKS`], in
+/// registration order, under the churn limit. Up to version 3 any bond
+/// above zero was enough and the validator was active from the next block.
+pub const RULES_VERSION_V4: u16 = 4;
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
 /// in nanoseconds. A value below it is not a nanosecond clock reading (a
@@ -324,7 +333,7 @@ impl UpgradeSchedule {
 ///
 /// A network listed here ignores any schedule in the node configuration.
 pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] =
-    &[("viper-testnet-7", &[(2, 2_400), (3, 2_500)])];
+    &[("viper-testnet-7", &[(2, 2_400), (3, 2_500), (4, 4_000)])];
 
 /// The compiled-in schedule of `chain_id`, if it is a public network.
 pub fn builtin_schedule(chain_id: &str) -> Option<UpgradeSchedule> {
@@ -431,28 +440,28 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v4"))]
+    #[cfg(not(feature = "test-rules-v5"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
-            UpgradeSchedule::new(vec![up(2, 100), up(3, 200), up(4, 300)]),
+            UpgradeSchedule::new(vec![up(2, 100), up(3, 200), up(4, 300), up(5, 400)]),
             Err(ScheduleError::Unsupported {
-                rules_version: 4,
-                supported: 3
+                rules_version: 5,
+                supported: 4
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v4"))]
+    #[cfg(not(feature = "test-rules-v5"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 4),
+            s.check_header(50, 5),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 4,
-                supported: 3
+                found: 5,
+                supported: 4
             })
         );
         assert_eq!(

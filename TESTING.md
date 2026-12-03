@@ -1,6 +1,6 @@
 # Testing Strategy
 
-## Current stage (checked 2026-12-03, v0.8.1)
+## Current stage (checked 2026-12-03, v0.9.0)
 
 Full suite on the public-release branch:
 

@@ -4,11 +4,15 @@
 
 A local network laid out like a public one — one validator, a sentry in
 front of it, a full node with the public API, a faucet — moves to rules
-version 3 (agreement in two voting phases, ADR-077) with its one validator.
-Then three operators do what docs/validator-onboarding.md says: a wallet,
-test coins from the faucet, a node of their own that reaches the network
-through the sentry only, `pqcd wallet register-validator`. Each becomes
-active at an epoch boundary. The script checks that
+versions 3 and 4 (agreement in two voting phases, ADR-077; admission of
+validators, ADR-078) with its one validator. Then three operators do what
+docs/validator-onboarding.md says: a wallet, an account opened by the
+faucet, the bond sent by the network's operator, a node of their own that
+reaches the network through the sentry only, `pqcd wallet
+register-validator`. Each is a candidate until the next activation height
+(a multiple of 60 blocks). The script checks that
+
+  * a registration with a bond below the minimum registers nothing;
 
   * the chain goes on after each activation and every validator of the
     new set builds blocks in its turn;
@@ -19,7 +23,7 @@ active at an epoch boundary. The script checks that
 
   PQCD=target/release/pqcd scripts/validators-join-rehearsal.py <empty work dir>
 
-Ports 46656-46699 on 127.0.0.1 must be free. Takes about six minutes.
+Ports 46656-46699 on 127.0.0.1 must be free. Takes about eight minutes.
 """
 import json, os, re, signal, subprocess, sys, time, urllib.request
 if len(sys.argv) != 2 or not os.environ.get("PQCD"):
@@ -29,7 +33,9 @@ if os.listdir(D):
     sys.exit(f"{D} is not empty: give an empty work directory")
 BIN = os.path.abspath(os.environ["PQCD"])
 CHAIN = "viper-jointest-1"
-UP = [{"rules_version": 2, "activation_height": 2}, {"rules_version": 3, "activation_height": 3}]
+UP = [{"rules_version": 2, "activation_height": 2}, {"rules_version": 3, "activation_height": 3},
+      {"rules_version": 4, "activation_height": 4}]
+BOND = 1_000_000_000_000  # VALIDATOR_MIN_SELF_BOND, rules version 4 (ADR-078)
 EPOCH = 60
 os.environ["VIPER_AUDIT_LOG_DIR"] = f"{D}/audit"; os.environ["VIPER_PASSPHRASE"] = "test-only-local"
 
@@ -118,7 +124,7 @@ def goes_on(blocks, secs, what):
 
 exit_code = 1
 try:
-    say("== 1. one validator, a sentry, a full node, a faucet; rules version 3 from block 3")
+    say("== 1. one validator, a sentry, a full node, a faucet; rules versions 3 and 4 from blocks 3 and 4")
     chart_node("validator", "validator", f"{fullname}-pqcd-validator-0", P_VAL, A_VAL, [])
     time.sleep(6)
     chart_node("sentry", "sentry", f"{fullname}-pqcd-sentry-0", P_SENTRY, A_SENTRY, TO_VALIDATOR)
@@ -126,7 +132,7 @@ try:
     chart_node("full", "full", f"{fullname}-pqcd-full-0", P_FULL, A_FULL, TO_SENTRY)
     if not wait_height(A_FULL, 6, 90): fail("the full node does not follow the validator")
     s = status(A_FULL)
-    if s["rules_version"] != 3: fail(f"rules version {s['rules_version']} at block {s['height']}")
+    if s["rules_version"] != 4: fail(f"rules version {s['rules_version']} at block {s['height']}")
     flog = open(f"{D}/faucet.log", "a")
     procs["faucet"] = subprocess.Popen([BIN, "faucet-serve", "faucet.json", "--node", f"http://127.0.0.1:{A_FULL}",
                                         "--listen", f"127.0.0.1:{A_FAUCET}", "--cooldown-secs", "1"],
@@ -159,10 +165,35 @@ try:
                         "VIPER_KEM_SEED_SALT_HEX": os.urandom(32).hex()})
         api = 46670 + 4 * k + 1
         if not wait_height(api, height(A_FULL) - 1, 90): fail(f"{tag} does not reach the tip (at {height(api)})")
+        # A bond below the floor is refused and nothing is registered.
         r = sh(BIN, "wallet", "register-validator", ks, "--node", f"http://127.0.0.1:{A_FULL}",
                "--node-id", tag, "--self-bond", "1000000")
+        time.sleep(4)
+        if any(x["address"] == addr_hex for x in validators()):
+            fail(f"{tag} registered with a bond below the minimum: {validators()}")
+        # The operator of the network sends the bond; then the registration.
+        # The refused one still sits in the pools of the nodes that do not
+        # build blocks (for 30 blocks): the new one takes its place by
+        # paying a higher fee.
+        r = sh(BIN, "wallet", "send", "faucet.json", "--to", addr_hex, "--amount", str(BOND),
+               "--node", f"http://127.0.0.1:{A_FULL}")
+        if r.returncode: fail(f"sending the bond: {(r.stderr or r.stdout)[-300:]}")
+        end = time.time() + 30
+        while time.time() < end and int((get(A_FULL, f"/v1/accounts/{addr_hex}") or {}).get("balance", 0)) < BOND:
+            time.sleep(1)
+        end = time.time() + 30
+        while time.time() < end:
+            r = sh(BIN, "wallet", "register-validator", ks, "--node", f"http://127.0.0.1:{A_FULL}",
+                   "--node-id", tag, "--self-bond", str(BOND), "--fee", "40000")
+            if r.returncode == 0: break
+            time.sleep(3)
         if r.returncode: fail(f"register-validator: {(r.stderr or r.stdout)[-400:]}")
+        end = time.time() + 20
+        while time.time() < end and not any(x["address"] == addr_hex for x in validators()): time.sleep(1)
+        mine = [x for x in validators() if x["address"] == addr_hex]
         registered_at = height(A_FULL)
+        if not mine or (mine[0]["status"] != "candidate" and registered_at % EPOCH not in (0, 1, 2)):
+            fail(f"{tag} must be a candidate until the next activation height: {mine} at block {registered_at}")
         end = time.time() + (EPOCH + 30) * 2
         while time.time() < end and addr_hex not in active(): time.sleep(2)
         if addr_hex not in active():
@@ -174,7 +205,9 @@ try:
         n_active = len(active()); since = height(A_FULL)
         h = goes_on(3 * n_active, 240, f"{n_active} validators")
         built = proposers(since + 1, h)
-        say(f"   registered at block {registered_at}, active by block {since}: {n_active} validators, "
+        if since < (registered_at // EPOCH + 1) * EPOCH and registered_at % EPOCH not in (0, 1, 2):
+            fail(f"{tag} active at block {since}, before the activation height after {registered_at}")
+        say(f"   candidate at block {registered_at}, active by block {since}: {n_active} validators, "
             f"blocks {since + 1}-{h} built by {len(built & set(active()))} of them")
         if not set(active()) <= built:
             fail(f"blocks {since + 1}-{h}: not every validator built one: {built} vs {active()}")

@@ -2897,3 +2897,78 @@ Three things were missing.
   goes on in later rounds, the validator comes back; two of four stop, the chain stops,
   one comes back behind and the three restart it; idle heartbeat and wake-up under
   version 3. Run on four hosts (`viper-lab-1`, private): the same, with real latency.
+
+---
+
+## ADR-078 - Rules Version 4: Admission Of Validators
+
+**Date:** 2026-12-03 · **Status:** Accepted · Activates on `viper-testnet-7` at block 4 000 (release v0.9.0)
+
+### Context
+
+On 2026-12-03 `viper-testnet-7` took three validators through `ValidatorRegister`. Each was
+`Active` in the block after the one that carried its registration — blocks 2 513, 2 679, 2 689 —
+and consensus counted it from there. The documents said otherwise: a registered validator is a
+`Candidate`, and candidates are activated at epoch boundaries under a churn limit (SPEC-VAL-001,
+ADR-042, ADR-053 §T1.5). Reading the code:
+
+1. `apply_validator_register` gave status `Active` whenever the active set had fewer than 24
+   members, and `Candidate` only beyond that. No network ever had 24 validators, so the candidate
+   queue never held anybody.
+2. The only requirement on the bond was `self_bond > 0`. SPEC-VAL-001 §6.1 says a minimum
+   self-bond MUST exist and leaves its value open (TBD-VAL-01).
+3. The activation of candidates ran in the proposer's engine only. Replay — the path by which every
+   other node executes a block — did not mirror it. With a candidate in the queue, the proposer and
+   the followers would have computed different states at the next epoch boundary. It never showed
+   for the reason in point 1.
+
+Taken together, on a network with a faucet: anybody could register a validator with a bond of 1
+and have it counted in the quorum one block later. Voting power is one per validator. A validator
+that registers and never votes still raises the quorum, so two such registrations on a network of
+four (quorum 3 of 4 becomes 5 of 6, with 4 voting) stop it, at the cost of two faucet requests.
+Nobody did.
+
+### Decision
+
+Rules version 4 changes the state transition of `ValidatorRegister` and adds one step to block
+execution.
+
+1. **A floor on the bond.** `self_bond` MUST be at least `VALIDATOR_MIN_SELF_BOND` =
+   1 000 000 000 000  units, or the transaction fails with `VALIDATOR_BOND_TOO_LOW` and takes
+   nothing but its fee. On a test network the number is not an economic statement: it is far above
+   what the faucet gives (10 000 000 per request, one request a day per address and per network
+   address), so a validator can be registered only by an account that the holder of the coins has
+   funded on purpose. Admission stays the operator's decision, as the onboarding guide says; now
+   the chain enforces it.
+2. **Always a candidate first.** A registration creates the validator with status `Candidate`,
+   whatever the size of the active set.
+3. **Activation at fixed heights, by a rule replay applies too.** After a block at a height that is
+   a multiple of `VALIDATOR_ACTIVATION_PERIOD_BLOCKS` = 60 is executed, candidates become active in
+   registration order under the stake-weighted churn limit of ADR-053 §T1.5, with its progress
+   guarantee (the first candidate in line always passes). `StateStore::activate_candidates_if_due`
+   is called by the engine and by replay with the same height; the rules version it acts under is
+   the one in the block's header. With the bonds of today's validators the limit lets one candidate
+   in per activation height.
+4. **What does not change.** Validators active before the boundary stay active with the bonds they
+   have; version 4 does not look back. Voting power stays one per validator. The engine's old
+   epoch-boundary call is kept for blocks up to version 3, where it did nothing observable, so that
+   those blocks replay as they were built.
+
+### Consequences
+
+- A new validator has up to 60 blocks between registration and its first vote, during which its
+  operator can check that the node follows the chain and holds the key.
+- A validator that is active and silent is still not removed: there is no liveness penalty. With
+  the floor, such a validator can only be one the operator funded.
+- `min_stake` of SPEC-VAL-001 has a value on this network; governance of the parameter stays open.
+- `scripts/validators-join-rehearsal.py` registers with the minimum bond, funded from the faucet
+  account, and waits for the activation height.
+
+### Tests
+
+- `pqc-state`: version 4 refuses a bond below the floor and takes nothing; a registration is a
+  candidate; nothing is activated between activation heights or under version 3; one candidate per
+  activation height.
+- `scripts/validators-join-rehearsal.py` under version 4: three operators register, each becomes
+  active at an activation height on the validator, the sentry, the full node and the joined nodes
+  alike, and the state roots match.

@@ -6,8 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A new push to a pull request replaces the run before it. On main every commit
+# keeps its own run: a documents-only push must not cancel the tests of the code
+# pushed just before it, because it would not run them itself.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -23,8 +26,31 @@ env:
 # Every job runs on GitHub-hosted runners, fixed: no self-hosted runner is
 # reachable from this repository.
 jobs:
+  # Always runs, takes seconds. `code` is false only when every changed file is a
+  # Markdown document; the jobs that build are then skipped. Markdown under
+  # vendor/ (compiled in with include_str!) and sdk/ (packaged) counts as code.
+  # When the range cannot be determined, everything runs.
+  docs:
+    name: licences, links, what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: scripts/ci-code-changed.sh "$BASE" HEAD >> "$GITHUB_OUTPUT"
+      - run: scripts/check-licenses.sh
+      - run: scripts/check-links.sh
+
   lint:
-    name: fmt, clippy, licences, links
+    name: fmt, clippy
+    needs: docs
+    if: needs.docs.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -35,11 +61,11 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - run: scripts/check-licenses.sh
-      - run: scripts/check-links.sh
 
   deny:
     name: cargo deny (advisories, licences, bans, sources)
+    needs: docs
+    if: needs.docs.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -50,6 +76,8 @@ jobs:
 
   test:
     name: tests (all features)
+    needs: docs
+    if: needs.docs.outputs.code == 'true'
     runs-on: ubuntu-latest
     # about 65 min on a 4-vCPU hosted runner.
     timeout-minutes: 240
@@ -69,6 +97,8 @@ jobs:
 
   softhsm:
     name: pqc-hsm against SoftHSM
+    needs: docs
+    if: needs.docs.outputs.code == 'true'
     # softhsm2/opensc are installed with apt-get.
     runs-on: ubuntu-latest
     env:
@@ -87,6 +117,8 @@ jobs:
 
   sdk:
     name: SDKs (Python, TypeScript)
+    needs: docs
+    if: needs.docs.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -104,6 +136,8 @@ jobs:
 
   chart:
     name: helm lint and render
+    needs: docs
+    if: needs.docs.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

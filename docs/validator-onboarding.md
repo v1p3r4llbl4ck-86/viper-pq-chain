@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.8.1
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.9.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -294,15 +294,22 @@ What the code implements today (`crates/pqc-state/src/apply/validator.rs`,
 - A `ValidatorRegister` transaction (`pqcd wallet register-validator
   <operator-keystore> --node <url> --node-id <name> --self-bond <n>
   [--peer-id <hex|@file>] [--archival-pk <hex|@file>]`) enters the
-  candidate with status `Candidate`. At the next epoch boundary
-  candidates are activated in registration order, subject to the churn
-  limit, and appear as `Active` in `GET /v1/validators`. The active set
-  is capped at `VALIDATOR_MAX_ACTIVE_SET_SIZE = 24`.
-- `ValidatorRegister` requires `--self-bond` greater than zero and
-  debits that amount from the operator account. On `viper-testnet-7` a
-  new operator gets test coins from the faucet
+  validator with status `Candidate`. At the next activation height —
+  a multiple of 60 blocks — candidates are activated in registration
+  order, subject to the churn limit (one at a time while the active
+  stake is small), and appear as `Active` in `GET /v1/validators`. The
+  active set is capped at `VALIDATOR_MAX_ACTIVE_SET_SIZE = 24`. This is
+  rules version 4 (ADR-078), in force on `viper-testnet-7` from block
+  4 000; before it a registered validator was active at the next block.
+- From rules version 4 `--self-bond` must be at least
+  **1 000 000 000 000 venom**. The faucet gives 10 000 000 per request:
+  the bond of a validator is coins the operator of the network sends to
+  the candidate's account on purpose.
+- `ValidatorRegister` debits `--self-bond` from the operator account.
+  On `viper-testnet-7` a new operator opens its account with the faucet
   (`POST https://pqchain.agwswebconsulting.it/faucet`, see
-  [wallet-quickstart.md](wallet-quickstart.md)), then registers with
+  [wallet-quickstart.md](wallet-quickstart.md)), receives the bond from
+  the network's operator, then registers with
   `pqcd wallet register-validator`. On a network built without
   `token_economics` there is no transfer, so the account must have been
   provisioned at genesis (`pqcd ceremony --genesis-balance`). The bond is

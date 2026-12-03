@@ -163,6 +163,10 @@ pub fn assemble_block(
         });
     }
 
+    // The rules of this block, for the state transitions that depend on
+    // them (ADR-078).
+    store.set_rules_version(config.upgrades.rules_version_at(ctx.height));
+
     let mut pending: Vec<PendingEntry> = pool.all_pending().cloned().collect();
     pending.sort_by(compare_pending_entries);
 
@@ -308,8 +312,17 @@ pub fn assemble_block(
     pool.reset_vc_count();
     store.advance_height();
 
-    // Process epoch boundary validator set transitions — ADR-042.
-    if is_epoch_boundary(ctx.height, config.epoch_config.epoch_duration) {
+    // Rules version 4 (ADR-078): candidates become active here, by a rule
+    // replay applies too. Below version 4 the call does nothing.
+    store.activate_candidates_if_due(ctx.height);
+
+    // Process epoch boundary validator set transitions — ADR-042. Up to
+    // rules version 3 only: replay never mirrored this call, which did
+    // not show because no validator was ever a candidate (registration
+    // made it active at once while the set had room).
+    if config.upgrades.rules_version_at(ctx.height) < pqc_types::RULES_VERSION_V4
+        && is_epoch_boundary(ctx.height, config.epoch_config.epoch_duration)
+    {
         store.process_epoch_transitions(
             ctx.height,
             config.epoch_config.epoch_duration,

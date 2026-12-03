@@ -2181,6 +2181,92 @@ fn validator_register_sets_candidate_when_set_full() {
     );
 }
 
+/// Rules version 4 (ADR-078): a floor on the bond, and a new validator is
+/// a candidate until the next activation height — one candidate per
+/// height while the active stake is small. Version 3 is untouched.
+#[test]
+fn from_rules_version_4_a_validator_needs_the_minimum_bond_and_waits_as_a_candidate() {
+    use pqc_types::{VALIDATOR_ACTIVATION_PERIOD_BLOCKS as PERIOD, VALIDATOR_MIN_SELF_BOND as MIN};
+    let pk = |b: u8| vec![b; ml_dsa65_pk().len()];
+    let first = Address([0x61u8; 32]);
+    let second = Address([0x62u8; 32]);
+    let third = Address([0x63u8; 32]);
+    let mut store = store_with_operator(first.clone(), MIN * 2);
+    for other in [&second, &third] {
+        let funded = store_with_operator(other.clone(), MIN * 2);
+        store.insert_account(funded.get_account(other).expect("account").clone());
+    }
+
+    // Version 3: any bond above zero, active at once.
+    store.set_rules_version(pqc_types::RULES_VERSION_V3);
+    apply_validator_register(
+        &mut store,
+        &validator_register_tx(first.clone(), 0, "v3", pk(1), 1_000),
+    )
+    .expect("version 3 takes a small bond");
+    assert_eq!(
+        store.get_validator(&first).expect("record").status,
+        ValidatorStatus::Active
+    );
+
+    // Version 4: the floor.
+    store.set_rules_version(pqc_types::RULES_VERSION_V4);
+    let too_low = validator_register_tx(second.clone(), 0, "low", pk(2), MIN - 1);
+    assert!(matches!(
+        apply_validator_register(&mut store, &too_low),
+        Err(crate::error::ApplyError::ValidatorBondTooLow { minimum }) if minimum == MIN
+    ));
+    assert!(store.get_validator(&second).is_none());
+    assert_eq!(
+        store.get_account(&second).expect("account").balance,
+        MIN * 2,
+        "a refused registration takes no bond"
+    );
+
+    // Two validators register: candidates, not active.
+    for (operator, name, key) in [(&second, "b", 2u8), (&third, "c", 3u8)] {
+        apply_validator_register(
+            &mut store,
+            &validator_register_tx(operator.clone(), 0, name, pk(key), MIN),
+        )
+        .expect("the minimum bond is enough");
+        assert_eq!(
+            store.get_validator(operator).expect("record").status,
+            ValidatorStatus::Candidate
+        );
+    }
+    assert_eq!(store.active_validator_count(), 1);
+
+    // Nothing happens between activation heights, nor at height 0.
+    for height in [0, 1, PERIOD - 1, PERIOD + 1] {
+        store.activate_candidates_if_due(height);
+        assert_eq!(store.active_validator_count(), 1, "height {height}");
+    }
+    // At an activation height one candidate comes in: the churn limit
+    // (a fraction of the active stake) is far below a bond, and the first
+    // in line always passes.
+    store.activate_candidates_if_due(PERIOD);
+    assert_eq!(store.active_validator_count(), 2);
+    store.activate_candidates_if_due(PERIOD);
+    assert_eq!(
+        store.active_validator_count(),
+        3,
+        "the next candidate at the next activation"
+    );
+
+    // Under version 3 the same call does nothing: replay of old blocks.
+    let mut old = store_with_operator(first.clone(), MIN * 2);
+    old.set_rules_version(pqc_types::RULES_VERSION_V4);
+    apply_validator_register(
+        &mut old,
+        &validator_register_tx(first.clone(), 0, "x", pk(9), MIN),
+    )
+    .expect("register");
+    old.set_rules_version(pqc_types::RULES_VERSION_V3);
+    old.activate_candidates_if_due(PERIOD);
+    assert_eq!(old.active_validator_count(), 0);
+}
+
 #[test]
 fn validator_register_rejects_duplicate_consensus_key() {
     let op1 = Address([0x11u8; 32]);

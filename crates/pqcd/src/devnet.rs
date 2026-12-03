@@ -1564,9 +1564,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v4")]
+    #[cfg(feature = "test-rules-v5")]
     tracing::warn!(
-        "built with test-rules-v4: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v5: this binary applies a test-only rules version and is not a release build"
     );
     match upgrade_schedule.upgrades() {
         [] => tracing::info!("upgrade schedule: rules version 1 at every height"),

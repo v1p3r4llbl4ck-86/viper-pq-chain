@@ -285,7 +285,11 @@ export class ViperClient {
   private readonly fetchFn: typeof fetch;
 
   constructor(options: ViperClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    // Not a regular expression: /\/+$/ takes quadratic time on a long run
+    // of slashes that does not end the string.
+    let end = options.baseUrl.length;
+    while (end > 0 && options.baseUrl[end - 1] === "/") end -= 1;
+    this.baseUrl = options.baseUrl.slice(0, end);
     this.timeoutMs = options.timeoutMs ?? 10_000;
     const f = options.fetch ?? globalThis.fetch;
     if (!f) {

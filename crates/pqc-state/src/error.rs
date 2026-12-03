@@ -128,6 +128,8 @@ pub enum ApplyError {
     AlgorithmNotAllowedForConsensusKey,
     #[error("VALIDATOR_BOND_ZERO: self_bond must be greater than zero")]
     ValidatorBondZero,
+    #[error("VALIDATOR_BOND_TOO_LOW: self_bond is below the minimum of {minimum} venom")]
+    ValidatorBondTooLow { minimum: u128 },
     #[error("CONSENSUS_KEY_CONFLICT: consensus public key is already in use by another validator")]
     ValidatorConsensusKeyConflict,
 
