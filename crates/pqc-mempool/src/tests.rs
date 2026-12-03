@@ -366,6 +366,38 @@ fn replacement_with_higher_fee_succeeds() {
     );
 }
 
+/// A transaction no block takes leaves the pool after
+/// `MAX_BLOCKS_PENDING` blocks and frees its `(sender, nonce)` slot; sent
+/// again, it waits its own time from then.
+#[test]
+fn a_transaction_no_block_takes_is_dropped_and_frees_its_slot() {
+    let mut pool = Mempool::new();
+    let state = TestState::with_account(u128::MAX, 0, AlgId::MlDsa65);
+    let stuck = admit(&mut pool, base_tx(), &state).expect("admit").tx_hash;
+    for _ in 1..crate::MAX_BLOCKS_PENDING {
+        assert_eq!(pool.note_block(), 0);
+    }
+    assert!(pool.get(&stuck).is_some());
+    assert_eq!(pool.note_block(), 1, "it has waited the whole time");
+    assert!(pool.get(&stuck).is_none());
+    assert_eq!(pool.len(), 0);
+    // The slot is free: the same transaction is admitted again, at its fee.
+    assert_eq!(
+        admit(&mut pool, base_tx(), &state).expect("again").tx_hash,
+        stuck
+    );
+    for _ in 1..crate::MAX_BLOCKS_PENDING {
+        assert_eq!(pool.note_block(), 0);
+    }
+    assert_eq!(pool.note_block(), 1);
+    // A transaction a block took is gone before its time and is not counted.
+    admit(&mut pool, base_tx(), &state).expect("third time");
+    pool.evict(&stuck);
+    for _ in 0..crate::MAX_BLOCKS_PENDING + 1 {
+        assert_eq!(pool.note_block(), 0);
+    }
+}
+
 #[test]
 fn replacement_with_lower_fee_rejected() {
     let mut pool = Mempool::new();

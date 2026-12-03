@@ -8,6 +8,19 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.8.1 — four faults found on `viper-testnet-7` in its first hours with rules version 3 and a second validator (2026-12-03)
+
+Compatible with 0.8.0: no consensus rule changes, same schedule. Validators should install it before the network takes a third validator.
+
+`viper-testnet-7` crossed block 2 400 (rules version 2) and block 2 500 (rules version 3) on 2026-12-02, and took its second validator — a node outside the cluster, reaching the network through the sentry — at block 2 512. The chain then stopped for 24 minutes at block 2 513 and was restarted by hand. What that showed:
+
+- **A validator locked on a block sends again the prevotes it is locked on.** A validator that sees a quorum of prevotes for a block votes for nothing else afterwards and proposes that block again; the others prevote it only if they saw the same quorum. When those prevotes did not reach them and the round was past — here: the new validator's votes were not leaving its node, and it was restarted — nothing carried them any more: one validator held to its block, the other could not know why, and no later round could close. A validator now keeps the signed prevotes behind its lock (in memory, and in `bft-lock-prevotes.bin` next to the signing record, so that a restart does not lose them) and publishes them again every 65 s while the height stays open past the round of the lock. Test: two validators, one not heard in round 0 and then restarted — without the change the height never closes.
+- **A node hangs up on a peer whose gossip subscriptions never arrived.** gossipsub announces its subscriptions once per peer. The new validator went on receiving proposals and votes from the sentry while believing the sentry subscribed to nothing: every vote it published failed with `NoPeersSubscribedToTopic`, across restarts, until its node had stayed off for 40 s. The cause of the lost announcement is not established (a quick restart alone does not reproduce it). A node that has been connected to a peer for 20 s without learning any subscription now closes the connection and dials again after 30 s.
+- **Before rules version 3, a node that holds no active validator's key does not build blocks.** A full node switched to the validator role ahead of its registration built a chain of its own from the next block and stopped following the network; the other nodes refused its blocks. From version 3 the two-phase agreement already kept such a node silent.
+- **A transaction no block takes for 30 blocks leaves every node's pool.** A transfer to the sender is admitted to the pool and refused at execution: the proposer dropped it, every other node kept it for good, and that account could no longer send through them at the same fee. `pqcd wallet send` now refuses a transfer to its own address and an amount of zero.
+
+Operating note: with two or three validators every one of them is needed. Before stopping a validator of such a network for more than a moment, expect the chain to wait for it.
+
 ### 0.8.0 — `viper-testnet-7` moves to rules version 2 at block 2 400 and to rules version 3 (two-phase agreement) at block 2 500
 
 **Every node has to run 0.8.0 before block 2 400.** A node left on 0.6.x or 0.7.x expects rules version 2 at block 12 000: it refuses block 2 400 and stops there until it is upgraded (same data directory, no resync).

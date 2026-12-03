@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-7` (release v0.8.0, TEST network)
+## Now — `viper-testnet-7` (release v0.8.1, TEST network)
 
 `viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
 the last network born from a new genesis because of an incompatible release. v0.5.0 is not

@@ -28,7 +28,7 @@ pub mod pool;
 
 pub use error::MempoolError;
 pub use lifecycle::TxStatus;
-pub use pool::Mempool;
+pub use pool::{Mempool, MAX_BLOCKS_PENDING};
 
 #[cfg(test)]
 mod tests;

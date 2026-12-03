@@ -2078,6 +2078,31 @@ async fn start_distributed_validators(
     pqc_types::ForkDigest,
     Vec<std::path::PathBuf>,
 )> {
+    start_distributed_validators_with(
+        dir,
+        n,
+        idle_block_interval_ms,
+        genesis_accounts,
+        upgrades,
+        &[],
+    )
+    .await
+}
+
+/// As `start_distributed_validators`, with a test network condition
+/// (`devnet.attack_mode`) for the validators named: `(index, condition)`.
+async fn start_distributed_validators_with(
+    dir: &TempDir,
+    n: usize,
+    idle_block_interval_ms: Option<u64>,
+    genesis_accounts: Vec<pqcd::node::GenesisAccountConfig>,
+    upgrades: Vec<pqcd::node::ScheduledUpgrade>,
+    conditions: &[(usize, &str)],
+) -> Result<(
+    Vec<DevnetNodeHandle>,
+    pqc_types::ForkDigest,
+    Vec<std::path::PathBuf>,
+)> {
     // Real ML-DSA-65 keypairs — each validator's commit_seed derives
     // its consensus public key; the keystore + on-chain policy both
     // key on the operator address, which in this test is an arbitrary
@@ -2185,7 +2210,10 @@ async fn start_distributed_validators(
                 keystore_path: None,
                 distributed_signing: true,
                 distributed_signing_quorum_wait_ms: 1500,
-                attack_mode: None,
+                attack_mode: conditions
+                    .iter()
+                    .find(|(idx, _)| *idx == own_idx)
+                    .map(|(_, condition)| condition.to_string()),
                 kem_seed_salt_hex: None,
                 libp2p_seed_salt_hex: None,
                 signer_kind: pqc_hsm::SignerKind::default(),
@@ -2652,6 +2680,83 @@ async fn a_validator_back_behind_a_stopped_chain_catches_up_and_restarts_it() ->
 }
 
 // ── TASK-181: 20× determinism harness over the 3-node distributed-signing test ──
+
+/// Two validators, and at one height the votes of one of them are not
+/// heard in round 0. It sees its own prevote and the other's, so it locks
+/// on the block; the other sees one prevote of two and waits. Then the
+/// locked validator restarts: it comes back one round above, locked, and
+/// what it says again from there is of the new round. The other validator
+/// never saw the prevotes of round 0 and cannot prevote the block when it
+/// is proposed again; the locked one votes for nothing else. The height
+/// closes only because the locked validator sends again the prevotes it is
+/// locked on, which it kept across the restart. This is the halt of
+/// viper-testnet-7 at block 2 513.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lock_the_others_did_not_see_does_not_stop_the_chain() -> Result<()> {
+    let dir = TempDir::new("two-node-unheard-lock");
+    let unheard_at = TWO_PHASE_FROM + 3;
+    let condition = format!("UnheardAtHeight:{unheard_at}");
+    let (mut handles, _, config_paths) = start_distributed_validators_with(
+        &dir,
+        2,
+        None,
+        vec![sender_genesis()],
+        two_phase_upgrades(),
+        &[(1, condition.as_str())],
+    )
+    .await?;
+
+    // The second validator locks at the height where it is not heard.
+    let record = dir.path().join("validator-2").join("bft-signed.json");
+    let deadline = Instant::now() + scaled(Duration::from_secs(120));
+    loop {
+        let locked = fs::read_to_string(&record)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .is_some_and(|r| r["height"] == unheard_at && !r["locked"].is_null());
+        if locked {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the unheard validator must lock at height {unheard_at}"
+        );
+        time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        handles[0].snapshot().await.height,
+        unheard_at - 1,
+        "one validator heard of two: the height stays open"
+    );
+    assert!(
+        dir.path()
+            .join("validator-2")
+            .join("bft-lock-prevotes.bin")
+            .exists(),
+        "the prevotes behind the lock are kept with it"
+    );
+
+    handles.pop().expect("validator 2").shutdown().await?;
+    handles.push(start_from_config_path(&config_paths[1]).await?);
+
+    let all: Vec<&DevnetNodeHandle> = handles.iter().collect();
+    wait_for_convergence_at(&all, unheard_at + 3, scaled(Duration::from_secs(240)))
+        .await
+        .context("the chain must go past the height where one validator was not heard")?;
+    let rounds = handles[0]
+        .block_commit_rounds_at(unheard_at)
+        .await
+        .expect("committed block");
+    assert_eq!(rounds.len(), 2, "two validators, both needed");
+    assert!(
+        rounds.iter().all(|(_, round)| *round > 0),
+        "block {unheard_at} cannot have closed in the round nobody heard: {rounds:?}"
+    );
+    for h in handles.into_iter() {
+        h.shutdown().await?;
+    }
+    Ok(())
+}
 
 /// A validator signs two prevotes for the same height and round. The node
 /// that sees both writes the proof to its data directory; put on the chain

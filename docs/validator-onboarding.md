@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.8.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.8.1
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -346,9 +346,11 @@ keeps a record of what it signed. Three things follow for the operator.
 - **One validator key per node.** A node that holds the keys of several
   active validators votes with the first and logs an error at every
   height.
-- **`bft-signed.json` and `bft-locked-block.bin` in the data directory
-  are part of the validator.** They hold the last `(height, round, step,
-  block)` the validator signed and the block it is locked on. Do not
+- **`bft-signed.json`, `bft-locked-block.bin` and `bft-lock-prevotes.bin`
+  in the data directory are part of the validator.** They hold the last
+  `(height, round, step, block)` the validator signed, the block it is
+  locked on, and the prevotes of the other validators that locked it
+  (which it sends again when a height does not close). Do not
   delete them and never put back an older copy: a validator that forgets
   what it signed can sign the opposite, and two signatures at the same
   point of a height are a slashable fault. If the data directory is lost,

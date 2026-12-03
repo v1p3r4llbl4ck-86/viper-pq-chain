@@ -108,6 +108,25 @@ pub(super) async fn producer_loop(
                 refresh_keystore_from_file(&state).await;
 
                 // Phase 1: build proposal — holds lock only for state reads.
+                // A validator set exists and this node holds the key of none
+                // of its members: it is not a validator of this chain (not
+                // yet, or no longer). Building a block here would be building
+                // a chain of its own — nobody signs it, nobody else accepts
+                // it, and the node stops following the real one. Found on
+                // viper-testnet-7 with a node switched to the validator role
+                // before its registration.
+                {
+                    let guard = state.lock().await;
+                    let active = guard.state.active_validators();
+                    let holds_a_key = {
+                        let keystore = guard.keystore.read().expect("keystore RwLock poisoned");
+                        !snapshot_block_signers(&keystore, &active).is_empty()
+                    };
+                    if !active.is_empty() && !holds_a_key {
+                        continue;
+                    }
+                }
+
                 let (mut proposal, signers, preimage_mode, fork_digest) = {
                     let mut guard = state.lock().await;
                     let proposer = guard

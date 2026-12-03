@@ -16,6 +16,10 @@ pub struct PendingEntry {
     pub fee_tip: u64,
 }
 
+/// Blocks a transaction may wait in the pool before it is dropped
+/// ([`Mempool::note_block`]).
+pub const MAX_BLOCKS_PENDING: u64 = 30;
+
 /// In-memory pending transaction pool.
 ///
 /// Indexes:
@@ -27,6 +31,10 @@ pub struct Mempool {
     by_hash: HashMap<[u8; 32], PendingEntry>,
     /// (sender_addr_bytes, nonce) → tx_hash of the currently pending tx for that slot
     by_sender_nonce: HashMap<([u8; 32], u64), [u8; 32]>,
+    /// Blocks this pool has been told of (`note_block`), and the count at
+    /// which each pending transaction came in.
+    blocks_seen: u64,
+    waiting_since: HashMap<[u8; 32], u64>,
     /// Count of V-C algorithm transactions in the current block interval.
     /// Reset by the block assembler after each block.
     vc_admitted_count: usize,
@@ -39,6 +47,8 @@ impl Mempool {
         Self {
             by_hash: HashMap::new(),
             by_sender_nonce: HashMap::new(),
+            blocks_seen: 0,
+            waiting_since: HashMap::new(),
             vc_admitted_count: 0,
             vc_per_block_cap: 10, // conservative default; Phase 2 calibration target
         }
@@ -69,6 +79,7 @@ impl Mempool {
         let hash = entry.tx_hash;
 
         self.by_sender_nonce.insert((sender, nonce), hash);
+        self.waiting_since.insert(hash, self.blocks_seen);
         self.by_hash.insert(hash, entry);
     }
 
@@ -78,6 +89,7 @@ impl Mempool {
     /// when a pending transaction becomes invalid against the evolving block state.
     pub fn evict(&mut self, tx_hash: &[u8; 32]) -> Option<PendingEntry> {
         if let Some(entry) = self.by_hash.remove(tx_hash) {
+            self.waiting_since.remove(tx_hash);
             self.by_sender_nonce
                 .remove(&(entry.tx.sender.0, entry.tx.nonce));
             Some(entry)
@@ -98,6 +110,31 @@ impl Mempool {
         for hash in stale_hashes {
             self.evict(&hash);
         }
+    }
+
+    /// A block joined the chain: drop the transactions that have waited
+    /// through `MAX_BLOCKS_PENDING` of them. Returns how many were dropped.
+    ///
+    /// A proposer removes from its own pool a transaction it could not
+    /// execute (a transfer to oneself, a balance that is gone). The other
+    /// nodes hold the same transaction and nothing tells them: without
+    /// this it stayed in their pools for good, and its `(sender, nonce)`
+    /// slot refused every later transaction of that account at the same
+    /// fee. A transaction no block has taken for this many blocks is one
+    /// the proposers skipped; its sender can send it again.
+    pub fn note_block(&mut self) -> usize {
+        self.blocks_seen = self.blocks_seen.saturating_add(1);
+        let now = self.blocks_seen;
+        let old: Vec<[u8; 32]> = self
+            .waiting_since
+            .iter()
+            .filter(|(_, since)| now.saturating_sub(**since) >= MAX_BLOCKS_PENDING)
+            .map(|(hash, _)| *hash)
+            .collect();
+        for hash in &old {
+            self.evict(hash);
+        }
+        old.len()
     }
 
     pub fn vc_admitted_count(&self) -> usize {

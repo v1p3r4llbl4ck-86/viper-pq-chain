@@ -1053,6 +1053,14 @@ impl LiveNodeState {
         for (sender, next_nonce) in &settled {
             self.mempool.evict_stale(sender, *next_nonce);
         }
+        let given_up = self.mempool.note_block();
+        if given_up > 0 {
+            tracing::info!(
+                given_up,
+                "mempool: dropped transactions no block has taken for {} blocks",
+                pqc_mempool::MAX_BLOCKS_PENDING
+            );
+        }
         self.last_sync_error = None;
         self.blocks_imported += 1;
         // ADR-051 / TASK-170 fix: sync LocalProposer's internal tip_hash

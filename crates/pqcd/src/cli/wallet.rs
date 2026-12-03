@@ -547,6 +547,15 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
     // otherwise a 16-byte big-endian bytestring. Matches the decoder in
     // pqc-state::apply::transfer and the u128-balance convention used by
     // pqc_types::multisig::MultisigAccountState::to_cbor_bytes.
+    // The chain refuses a transfer to the sender (SELF_TRANSFER) and a
+    // transfer of nothing; a node admits either to its pool all the same,
+    // where it waits for a block that never takes it.
+    if recipient == sender_addr {
+        bail!("--to is this wallet's own address: the chain refuses a transfer to oneself");
+    }
+    if amount_val == 0 {
+        bail!("--amount must be greater than zero");
+    }
     let payload = {
         use ciborium::value::Value;
         let amount_value = if let Ok(small) = u64::try_from(amount_val) {

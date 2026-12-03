@@ -228,6 +228,13 @@ impl Bft {
         self.locked
     }
 
+    /// The block this validator saw a quorum of prevotes for most
+    /// recently, with the round of that quorum (`validValue`,
+    /// `validRound`): what it proposes again when its turn comes.
+    pub fn valid(&self) -> Option<(u32, BlockId)> {
+        self.valid
+    }
+
     pub fn decided(&self) -> Option<(u32, BlockId)> {
         self.decided
     }

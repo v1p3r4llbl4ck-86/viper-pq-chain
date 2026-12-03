@@ -73,6 +73,14 @@ const RELAY_AGAIN_AFTER: Duration = Duration::from_millis(2_000);
 
 const WAL_FILE: &str = "bft-signed.json";
 const WAL_BLOCK_FILE: &str = "bft-locked-block.bin";
+/// The prevotes that locked this validator: the quorum it saw for the
+/// locked block in the round of the lock, as the validators signed them.
+const WAL_POLKA_FILE: &str = "bft-lock-prevotes.bin";
+
+/// Time between two sendings of the prevotes behind this validator's lock
+/// (`Running::say_the_lock_again`). The same bytes every time, so the
+/// interval is longer than the network remembers a message it has carried.
+const SAY_THE_LOCK_AGAIN_AFTER_MS: u64 = 65_000;
 
 /// A proposal whose signature the network handler has verified, with its
 /// block decoded.
@@ -283,6 +291,35 @@ impl SignedRecord {
 
 /// Write `bytes` to `dir/name` so that a crash leaves either the old file
 /// or the new one, and the new one is on disk before this returns.
+/// The prevotes of a lock as one file: a CBOR array of signed votes.
+fn encode_lock_prevotes(votes: &[SignedVote]) -> Result<Vec<u8>> {
+    let encoded: Vec<Vec<u8>> = votes
+        .iter()
+        .map(pqc_types::encode_signed_vote_bytes)
+        .collect();
+    let mut out = Vec::new();
+    ciborium::into_writer(&encoded, &mut out)
+        .map_err(|e| anyhow!("encoding the prevotes of the lock: {e}"))?;
+    Ok(out)
+}
+
+/// The prevotes written with the lock. A file that is missing or does not
+/// read gives none: the lock still binds this validator's votes, it only
+/// cannot show the others the quorum behind it.
+fn read_lock_prevotes(dir: &Path) -> Vec<SignedVote> {
+    let Ok(bytes) = std::fs::read(dir.join(WAL_POLKA_FILE)) else {
+        return Vec::new();
+    };
+    let Ok(encoded) = ciborium::from_reader::<Vec<Vec<u8>>, _>(bytes.as_slice()) else {
+        tracing::warn!("two-phase agreement: the prevotes of the lock on disk do not read");
+        return Vec::new();
+    };
+    encoded
+        .iter()
+        .filter_map(|v| pqc_types::decode_signed_vote(v).ok())
+        .collect()
+}
+
 fn write_synced(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write as _;
     let tmp = dir.join(format!("{name}.tmp"));
@@ -331,6 +368,14 @@ struct Running {
     own_proposals: HashMap<u32, (BlockId, Option<u32>)>,
     own_votes: HashMap<(u32, VoteType), Option<BlockId>>,
     last_said: Clock,
+    /// The first prevote of each validator per round, as signed: this
+    /// validator's own and the ones it received. The quorum among them
+    /// for the block it is locked on is what the others need to prevote
+    /// that block when it is proposed again.
+    prevotes: HashMap<(u32, ValidatorId), SignedVote>,
+    /// The lock (or valid block) whose prevotes were last sent again, and
+    /// when.
+    lock_said: Option<((u32, BlockId), Clock)>,
     /// The block is on disk: the height is over for this node.
     committed: bool,
 }
@@ -529,6 +574,17 @@ impl Running {
 
         let record = SignedRecord::load(&ctx.data_dir)?;
         let mut blocks = HashMap::new();
+        // The prevotes behind a lock taken before a restart.
+        let mut lock_prevotes: HashMap<(u32, ValidatorId), SignedVote> = HashMap::new();
+        if record.height == ctx.height && record.locked().is_some() {
+            for vote in read_lock_prevotes(&ctx.data_dir) {
+                if vote.height == ctx.height && vote.msg_type == pqc_types::MSG_TYPE_PREVOTE {
+                    lock_prevotes
+                        .entry((vote.round, vote.validator_address))
+                        .or_insert(vote);
+                }
+            }
+        }
         let (machine, actions) = if record.height == ctx.height {
             // This validator signed something at this height and then
             // stopped. One round above, with its lock.
@@ -579,6 +635,8 @@ impl Running {
             own_proposals: HashMap::new(),
             own_votes: HashMap::new(),
             last_said: Clock::now(),
+            prevotes: lock_prevotes,
+            lock_said: None,
             committed: false,
         };
         running.perform(state, actions).await;
@@ -647,10 +705,17 @@ impl Running {
             return;
         }
         let block = (vote.block_hash != pqc_consensus::NIL_HASH).then_some(vote.block_hash);
-        if vote_type == VoteType::Precommit {
-            self.precommits
-                .entry((vote.round, vote.validator_address))
-                .or_insert((block, vote.signature));
+        match vote_type {
+            VoteType::Precommit => {
+                self.precommits
+                    .entry((vote.round, vote.validator_address))
+                    .or_insert((block, vote.signature.clone()));
+            }
+            VoteType::Prevote => {
+                self.prevotes
+                    .entry((vote.round, vote.validator_address))
+                    .or_insert_with(|| vote.clone());
+            }
         }
         let actions = self.bft.step_with(Input::Vote {
             round: vote.round,
@@ -772,6 +837,12 @@ impl Running {
             },
             _ => None,
         };
+        // With the lock, the prevotes it was taken on: after a restart this
+        // validator can still show the others why it is locked.
+        let lock_prevotes = match locked {
+            Some(lock) if lock_changed => Some(encode_lock_prevotes(&self.prevotes_for(lock))?),
+            _ => None,
+        };
         let record = SignedRecord {
             height: self.ctx.height,
             round,
@@ -784,6 +855,9 @@ impl Running {
         tokio::task::spawn_blocking(move || -> Result<()> {
             if let Some(bytes) = locked_bytes {
                 write_synced(&dir, WAL_BLOCK_FILE, &bytes)?;
+            }
+            if let Some(bytes) = lock_prevotes {
+                write_synced(&dir, WAL_POLKA_FILE, &bytes)?;
             }
             write_synced(&dir, WAL_FILE, &serde_json::to_vec(&to_write)?)
         })
@@ -884,7 +958,7 @@ impl Running {
         round: u32,
         vote_type: VoteType,
         block: Option<BlockId>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<SignedVote> {
         let vote_step = match vote_type {
             VoteType::Prevote => pqc_consensus::VoteStep::Prevote,
             VoteType::Precommit => pqc_consensus::VoteStep::Precommit,
@@ -912,10 +986,25 @@ impl Running {
         .await
         .context("vote signing task panicked")?
         .map_err(|e| anyhow!("signing the vote: {e}"))?;
+        // Test network condition `UnheardAtHeight:<h>`: in round 0 of that
+        // height this validator votes and nobody hears it — what a link
+        // that drops its messages does to it.
+        #[cfg(feature = "attack-modes")]
+        if round == 0
+            && self.ctx.attack_mode.as_deref()
+                == Some(format!("UnheardAtHeight:{}", self.ctx.height).as_str())
+        {
+            tracing::warn!(
+                height = self.ctx.height,
+                "[ATTACK MODE: UnheardAtHeight] vote signed and not published"
+            );
+            self.last_said = Clock::now();
+            return Ok(vote);
+        }
         let envelope = crate::p2p::consensus_vote_envelope(&self.ctx.chain_id, &vote);
         crate::p2p::publish_if_enabled(self.ctx.handle.as_ref(), envelope).await;
         self.last_said = Clock::now();
-        Ok(vote.signature)
+        Ok(vote)
     }
 
     /// Is it time to say again what this validator said in its round?
@@ -947,6 +1036,67 @@ impl Running {
             height = self.ctx.height,
             round,
             "two-phase agreement: height not moving, said again"
+        );
+        self.say_the_lock_again().await;
+    }
+
+    /// The prevotes this validator holds for `block` in `round`.
+    fn prevotes_for(&self, (round, block): (u32, BlockId)) -> Vec<SignedVote> {
+        let mut votes: Vec<SignedVote> = self
+            .prevotes
+            .iter()
+            .filter(|((r, _), vote)| *r == round && vote.block_hash == block)
+            .map(|(_, vote)| vote.clone())
+            .collect();
+        votes.sort_by_key(|vote| vote.validator_address);
+        votes
+    }
+
+    /// Send again the prevotes behind this validator's lock, or behind the
+    /// block it will propose again, once the round they were cast in is
+    /// past and the height is still open.
+    ///
+    /// A validator that saw a quorum of prevotes for a block in round `r`
+    /// votes for nothing else afterwards, and proposes that block again
+    /// with `valid_round = r`. The others prevote it only if they have
+    /// seen the same quorum (Algorithm 1, line 28). If those prevotes did
+    /// not reach them — a link that was down in round `r`, a validator
+    /// that was not there — nothing in the later rounds carries them, and
+    /// the height does not close: one validator holds to its block, the
+    /// others cannot know why. Seen on viper-testnet-7 with two
+    /// validators, the first time one of them voted and was not heard.
+    /// These are votes already signed, the others' and this validator's:
+    /// nothing new is said, so the signing record has nothing to add.
+    async fn say_the_lock_again(&mut self) {
+        let lock = match (self.bft.locked(), self.bft.valid()) {
+            (Some(l), Some(v)) => Some(if v.0 > l.0 { v } else { l }),
+            (l, v) => l.or(v),
+        };
+        let Some(lock) = lock else { return };
+        if self.bft.round() <= lock.0 {
+            return;
+        }
+        if let Some((said, when)) = self.lock_said {
+            if said == lock && when.elapsed() < Duration::from_millis(SAY_THE_LOCK_AGAIN_AFTER_MS) {
+                return;
+            }
+        }
+        let votes = self.prevotes_for(lock);
+        if votes.is_empty() {
+            return;
+        }
+        for vote in &votes {
+            let envelope = crate::p2p::consensus_vote_envelope(&self.ctx.chain_id, vote);
+            crate::p2p::publish_if_enabled(self.ctx.handle.as_ref(), envelope).await;
+        }
+        self.lock_said = Some((lock, Clock::now()));
+        tracing::info!(
+            height = self.ctx.height,
+            round = self.bft.round(),
+            lock_round = lock.0,
+            block_hash = %hex::encode(lock.1),
+            prevotes = votes.len(),
+            "two-phase agreement: sent again the prevotes this validator is locked on"
         );
     }
 
@@ -1007,12 +1157,17 @@ impl Running {
         if !self.put_on_record(round, record_step, block).await? {
             return Ok(());
         }
-        let signature = self.send_vote(round, vote_type, block).await?;
+        let vote = self.send_vote(round, vote_type, block).await?;
         self.own_votes.insert((round, vote_type), block);
-        if vote_type == VoteType::Precommit {
-            self.precommits
-                .entry((round, self.ctx.me))
-                .or_insert((block, signature));
+        match vote_type {
+            VoteType::Precommit => {
+                self.precommits
+                    .entry((round, self.ctx.me))
+                    .or_insert((block, vote.signature));
+            }
+            VoteType::Prevote => {
+                self.prevotes.entry((round, self.ctx.me)).or_insert(vote);
+            }
         }
         tracing::debug!(
             height = self.ctx.height,
@@ -1314,6 +1469,32 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_prevotes_of_a_lock_survive_a_restart() {
+        let dir = dir("lock-prevotes");
+        assert!(read_lock_prevotes(&dir).is_empty(), "no file, no prevotes");
+        let vote = |validator: u8| SignedVote {
+            msg_type: pqc_types::MSG_TYPE_PREVOTE,
+            height: 12,
+            round: 3,
+            block_hash: [9u8; 32],
+            validator_address: [validator; 32],
+            signature: vec![validator; 16],
+        };
+        let votes = vec![vote(1), vote(2), vote(3)];
+        write_synced(
+            &dir,
+            WAL_POLKA_FILE,
+            &encode_lock_prevotes(&votes).expect("encode"),
+        )
+        .expect("write");
+        assert_eq!(read_lock_prevotes(&dir), votes);
+        // A file that does not read is a lock without its proof, not a crash.
+        std::fs::write(dir.join(WAL_POLKA_FILE), b"not cbor").expect("write");
+        assert!(read_lock_prevotes(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

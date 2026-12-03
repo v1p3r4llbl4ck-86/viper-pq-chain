@@ -36,6 +36,71 @@ const BOOTSTRAP_REDIAL_INTERVAL: Duration = Duration::from_secs(15);
 /// `gossipsub.peer_score()` per peer; cheap but not free at 256 peers).
 const PEER_SCORE_SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 
+/// How long after a peer connects its gossip subscriptions may be missing.
+/// Every node of the network subscribes to the same topics and says so in
+/// its first message on a new connection; that message normally arrives
+/// within a second.
+const SUBSCRIPTIONS_GRACE: Duration = Duration::from_secs(20);
+
+/// After hanging up on a peer whose subscriptions never arrived, how long
+/// this node waits before dialling it again: long enough for the other
+/// side to forget every connection it held to this node.
+const SILENT_PEER_REST: Duration = Duration::from_secs(30);
+
+/// How often connected peers are checked for missing subscriptions.
+const SILENT_PEER_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// When each peer connected, and which peers this node is leaving alone
+/// for a while (`hang_up_on_silent_peers`).
+#[derive(Default)]
+struct PeerLinks {
+    connected_since: HashMap<PeerId, std::time::Instant>,
+    resting_until: HashMap<PeerId, std::time::Instant>,
+}
+
+/// A connected peer that has told this node of no subscription for longer
+/// than the grace period.
+fn is_silent(connected_for: Duration, known_topics: usize) -> bool {
+    known_topics == 0 && connected_for >= SUBSCRIPTIONS_GRACE
+}
+
+/// Hang up on the peers whose gossip subscriptions never arrived.
+///
+/// gossipsub announces its subscriptions once, on the first connection to
+/// a peer. When that announcement is lost — seen on viper-testnet-7
+/// between a validator outside the cluster and the sentry it reaches the
+/// network through — this node goes on receiving what the peer gossips but
+/// believes the peer is subscribed to nothing: everything it publishes
+/// fails with `NoPeersSubscribedToTopic`, and nothing repairs it while the
+/// connection lasts. A validator in that state votes and nobody hears it.
+/// A fresh connection after a pause gets a fresh announcement.
+fn hang_up_on_silent_peers(swarm: &mut Swarm<ViperBehaviour>, links: &mut PeerLinks) {
+    let now = std::time::Instant::now();
+    links.resting_until.retain(|_, until| *until > now);
+    let silent: Vec<PeerId> = swarm
+        .behaviour()
+        .gossipsub
+        .all_peers()
+        .filter(|(peer, topics)| {
+            links
+                .connected_since
+                .get(peer)
+                .is_some_and(|since| is_silent(now.duration_since(*since), topics.len()))
+        })
+        .map(|(peer, _)| *peer)
+        .collect();
+    for peer in silent {
+        warn!(
+            %peer,
+            "peer connected for {SUBSCRIPTIONS_GRACE:?} without telling its gossip subscriptions: \
+             hanging up, dialling again in {SILENT_PEER_REST:?}"
+        );
+        let _ = swarm.disconnect_peer_id(peer);
+        links.connected_since.remove(&peer);
+        links.resting_until.insert(peer, now + SILENT_PEER_REST);
+    }
+}
+
 use crate::{
     behaviour::{build_viper_behaviour, ViperBehaviour, ViperBehaviourEvent},
     block_fetch::{BlockFetchRequest, BlockFetchResponse},
@@ -592,6 +657,10 @@ async fn run_loop(
     peer_score_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     peer_score_ticker.tick().await;
 
+    let mut silent_peer_ticker = tokio::time::interval(SILENT_PEER_CHECK_INTERVAL);
+    silent_peer_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut links = PeerLinks::default();
+
     loop {
         tokio::select! {
             event = swarm.select_next_some() => {
@@ -605,13 +674,17 @@ async fn run_loop(
                     &mut next_snapshot_request_id,
                     &mut pending_inbound_block_fetch_by_hash,
                     &mut next_block_fetch_by_hash_id,
+                    &mut links,
                 ).await;
             }
             _ = redial_ticker.tick() => {
-                redial_missing_bootstrap_peers(&mut swarm, &bootstrap_peers);
+                redial_missing_bootstrap_peers(&mut swarm, &bootstrap_peers, &links);
             }
             _ = peer_score_ticker.tick() => {
                 sample_peer_scores(&swarm);
+            }
+            _ = silent_peer_ticker.tick() => {
+                hang_up_on_silent_peers(&mut swarm, &mut links);
             }
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
@@ -763,13 +836,23 @@ async fn run_loop(
 fn redial_missing_bootstrap_peers(
     swarm: &mut Swarm<ViperBehaviour>,
     bootstrap_peers: &[(PeerId, Multiaddr)],
+    links: &PeerLinks,
 ) {
     if bootstrap_peers.is_empty() {
         return;
     }
+    let now = std::time::Instant::now();
     let connected: std::collections::HashSet<PeerId> = swarm.connected_peers().copied().collect();
     for (peer_id, addr) in bootstrap_peers {
         if connected.contains(peer_id) {
+            continue;
+        }
+        // Left alone on purpose for a while (`hang_up_on_silent_peers`).
+        if links
+            .resting_until
+            .get(peer_id)
+            .is_some_and(|until| *until > now)
+        {
             continue;
         }
         match swarm.dial(addr.clone()) {
@@ -844,6 +927,7 @@ async fn handle_swarm_event(
         request_response::ResponseChannel<BlockFetchByHashResponse>,
     >,
     next_block_fetch_by_hash_id: &mut BlockFetchByHashRequestId,
+    links: &mut PeerLinks,
 ) {
     // `swarm` is borrowed mutably for the duration of this handler so
     // sub-behaviour callbacks (e.g. `send_response` on block-fetch) can
@@ -948,6 +1032,9 @@ async fn handle_swarm_event(
             // Count peers, not connections: a peer reached over both QUIC
             // and TCP holds two connections but is one node.
             if num_established.get() == 1 {
+                links
+                    .connected_since
+                    .insert(peer_id, std::time::Instant::now());
                 let _ = event_tx.send(ViperSwarmEvent::PeerConnected(peer_id)).await;
             }
             let _ = event_tx
@@ -962,6 +1049,7 @@ async fn handle_swarm_event(
             num_established: 0,
             ..
         } => {
+            links.connected_since.remove(&peer_id);
             let _ = event_tx
                 .send(ViperSwarmEvent::PeerDisconnected(peer_id))
                 .await;
@@ -1214,6 +1302,22 @@ fn socket_multiaddr(a: std::net::SocketAddr, l4: &str, suffix: Option<&str>) -> 
 
 #[cfg(test)]
 mod listen_addr_tests {
+    #[test]
+    fn a_peer_is_silent_only_with_no_topic_after_the_grace_period() {
+        use super::{is_silent, SUBSCRIPTIONS_GRACE};
+        let before = SUBSCRIPTIONS_GRACE - std::time::Duration::from_secs(1);
+        assert!(
+            !is_silent(before, 0),
+            "its announcement may still be on its way"
+        );
+        assert!(is_silent(SUBSCRIPTIONS_GRACE, 0));
+        assert!(
+            !is_silent(SUBSCRIPTIONS_GRACE * 10, 1),
+            "one topic is a peer that spoke"
+        );
+        assert!(!is_silent(before, 5));
+    }
+
     use super::*;
     use crate::config::{NodeRole, P2pConfig};
 
