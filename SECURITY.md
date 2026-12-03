@@ -1,7 +1,7 @@
 # Security Policy
 
 Viper PQ Chain is a research project run by one person. `viper-testnet-7` is a
-**test network**: its coins are test coins without value, and it is run by one operator with one validator.
+**test network**: its coins are test coins without value, and it is run by one operator, who runs all four of its validators.
 No external security audit has been completed. Do not use this software to
 protect anything of value.
 

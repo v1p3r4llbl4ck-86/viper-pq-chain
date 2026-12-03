@@ -24,7 +24,7 @@ chain can retire an algorithm without retiring its accounts.
 > bought or sold and are given out for free by the faucet. Nothing here is an offer of a
 > crypto-asset or an investment. A release does not reset the network: rules change at a block
 > height, written in [UPGRADES.md](UPGRADES.md) before they ship. No guarantees beyond that: it is
-> run by one operator with one validator, and it can stop. Run a node, break it, open issues.
+> run by one operator, who runs all four of its validators, and it can stop. Run a node, break it, open issues.
 
 **Try it — one command, Linux x86_64 with glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+):**
 

@@ -8,7 +8,7 @@ for free by the faucet. Nothing here is an offer of a crypto-asset or an
 investment. A release does not reset the network: rules change at a block
 height ([UPGRADES.md](../UPGRADES.md)), and a node left on an old release
 stops at the boundary and says so. No guarantees beyond that: it is run by
-one operator with one validator.
+one operator, who runs all four of its validators.
 
 **Fastest path (a `full` node on Linux x86_64 with glibc ≥ 2.35 — Ubuntu 22.04+, Debian 12+ — with [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) installed — the script verifies the release signature before trusting any checksum):**
 

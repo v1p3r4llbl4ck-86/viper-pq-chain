@@ -360,8 +360,8 @@ Validator operators have access to an internal operator API (health, metrics, ma
 
 **`viper-testnet-7` is a test network.** Its coins are test coins (smallest unit: venom): they
 have no value, cannot be bought or sold, are given out for free by the faucet. Nothing here is
-an offer of a crypto-asset or an investment. No guarantees: the network is run by one operator
-with one validator. Fees price bytes and signature verification (§9). The coins
+an offer of a crypto-asset or an investment. No guarantees: the network is run by one operator,
+who runs all four of its validators. Fees price bytes and signature verification (§9). The coins
 exist so that anyone can try the complete transaction path: wallets, transfers, fees, the fee
 market, opening accounts, validator registration with a bond, slashing. They are switched on by
 the `token_economics` Cargo feature, the crate default, so the release build has them; a build

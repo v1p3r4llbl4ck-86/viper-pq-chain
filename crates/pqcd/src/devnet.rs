@@ -1853,7 +1853,7 @@ pub fn print_demo_chain_banner() {
 ╔════════════════════════════════════════════════════════════════════════╗
 ║  ⚠  VIPER PQ CHAIN — RESEARCH TEST NETWORK, NOT A PRODUCTION CHAIN     ║
 ║                                                                        ║
-║   • One operator, one validator: no Byzantine fault tolerance yet      ║
+║   • One operator runs every validator: no independent validators yet   ║
 ║   • No external security audit (consensus / crypto / p2p)              ║
 ║   • Test coins only: no value, not for sale, free from the faucet      ║
 ║   • Not evidence yet: do not rely on its receipts or attestations      ║
