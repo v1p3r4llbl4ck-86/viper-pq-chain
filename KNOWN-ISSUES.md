@@ -5,7 +5,7 @@ author knows to be **incomplete**, **deferred**, or **accepted as risk**
 in this repository at the time of the public release. It is written for
 an external reviewer: if a limitation is not here, it is not known.
 
-Status of the network: **`viper-testnet-7` (release v0.9.0) is the current public network — a TEST
+Status of the network: **`viper-testnet-7` (release v0.9.1) is the current public network — a TEST
 network** (test coins without value; a release does not reset it, rules change at a block height
 registered in `UPGRADES.md`): four validators on four machines, all run by the author (it goes on with one of them down; it does not protect against its one operator), one public seed
 (QUIC + TCP/TLS), a full node serving the read API and transaction submission (`POST /v1/txs`), and a faucet, on one cluster
