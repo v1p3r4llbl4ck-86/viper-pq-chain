@@ -11,6 +11,8 @@ KNOWN-ISSUES.md.
 ### After 0.9.0
 
 - **Faucet: an IPv6 client counts as its whole /64** in the cooldown. The limit was per address, and one host can use any of the 2^64 addresses of its network, so it did not limit IPv6 clients at all. IPv4 is unchanged. Only the faucet service has to be updated.
+- **The light-client attestation of a checkpoint block is published and recognised.** A block that triggers a trusted checkpoint leaves the in-memory chain as soon as it is committed; the attestation code looked for it only there, so no validator attested block 4 000 of `viper-testnet-7` (one warning per node, no effect on consensus). Both sides now read it through the store.
+- **Helm chart: the audit log goes to the data volume** (`VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit`, unless `extraEnv` sets it). The default directory is not writable in the pod, so the nodes deployed by the chart wrote no audit log.
 
 ### 0.9.0 — rules version 4: admission of validators; `viper-testnet-7` moves to it at block 4 000
 

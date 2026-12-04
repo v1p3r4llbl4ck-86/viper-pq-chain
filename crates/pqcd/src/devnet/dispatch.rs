@@ -330,13 +330,16 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
             let epoch = pqc_consensus::epoch::epoch_for_height(height, epoch_duration);
 
             // Build the compact header from the just-persisted block.
-            let stored = match guard.disk.chain().get_stored_block_by_height(height) {
-                Some(b) => b.clone(),
-                None => {
-                    tracing::warn!(
-                        height,
-                        "light-client emit: block missing from chain store (race?)"
-                    );
+            // Through the store, not the in-memory chain: a block that
+            // triggers a trusted checkpoint has already left memory here.
+            let stored = match guard.disk.read_stored_block_at_height(height) {
+                Ok(Some(b)) => b,
+                Ok(None) => {
+                    tracing::warn!(height, "light-client emit: block missing from the store");
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!(height, error = %e, "light-client emit: block unreadable");
                     return;
                 }
             };
@@ -546,7 +549,23 @@ pub(super) async fn handle_inbound_light_client_attestation(
         let oldest = tip.saturating_sub(LIGHT_CLIENT_ATTESTATION_LOOKBACK).max(1);
         let mut known = None;
         for height in (oldest..=tip).rev() {
-            let Some(stored) = guard.disk.chain().get_stored_block_by_height(height) else {
+            // The tip is read through the store: when it triggered a trusted
+            // checkpoint it is no longer in memory. Only the tip, so that an
+            // unknown root costs at most one disk read.
+            let stored = if height == tip {
+                guard
+                    .disk
+                    .read_stored_block_at_height(height)
+                    .ok()
+                    .flatten()
+            } else {
+                guard
+                    .disk
+                    .chain()
+                    .get_stored_block_by_height(height)
+                    .cloned()
+            };
+            let Some(stored) = stored else {
                 continue;
             };
             let header = &stored.block.header;

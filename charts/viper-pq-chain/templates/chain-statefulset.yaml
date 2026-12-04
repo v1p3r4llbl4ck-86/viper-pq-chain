@@ -155,6 +155,13 @@ spec:
                   name: {{ $merged.identitySalts.secretName }}
                   key: kem_seed_salt_hex
             {{- end }}
+            {{- /* The default, /var/log/pqchain/audit, is not writable in the pod: keep it on the data volume. */ -}}
+            {{- $auditSet := false }}
+            {{- range $merged.extraEnv }}{{- if eq .name "VIPER_AUDIT_LOG_DIR" }}{{- $auditSet = true }}{{- end }}{{- end }}
+            {{- if not $auditSet }}
+            - name: VIPER_AUDIT_LOG_DIR
+              value: /var/lib/pqchain/data/audit
+            {{- end }}
             {{- with $merged.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
