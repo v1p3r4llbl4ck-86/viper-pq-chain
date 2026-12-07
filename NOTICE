@@ -10,5 +10,9 @@ Third-party code redistributed in this repository, with its original licence:
                            with local changes. Licence texts: vendor/slh-dsa/LICENSE-APACHE,
                            vendor/slh-dsa/LICENSE-MIT.
 
+  vendor/libp2p-identity    libp2p-identity 0.3.1 and libp2p-tls 0.7.0 from rust-libp2p
+  vendor/libp2p-tls         (https://github.com/libp2p/rust-libp2p), MIT, with local
+                           changes. Licence texts: LICENSE-MIT in each directory.
+
 Dependencies pulled from crates.io keep their own licences; `cargo deny check licenses`
 enforces the allow-list in deny.toml.

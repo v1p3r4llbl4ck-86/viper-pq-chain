@@ -2972,3 +2972,66 @@ execution.
 - `scripts/validators-join-rehearsal.py` under version 4: three operators register, each becomes
   active at an activation height on the validator, the sentry, the full node and the joined nodes
   alike, and the state roots match.
+
+## ADR-079 - Node Identities On ML-DSA-65
+
+**Date:** 2026-12-04 · **Status:** Accepted · No consensus rule changes; each network moves node by node
+
+### Context
+
+Since v0.5.0 everything a node says about the chain — blocks, votes, transactions, attestations —
+is signed with a post-quantum key, and the key exchange between nodes is X25519MLKEM768. Two
+elliptic-curve signatures were left in the handshake itself: the libp2p identity (Ed25519), from
+which the PeerId is derived, and the key of the certificate that carries it (ECDSA P-256, new at
+every start). Whoever breaks either can pass for that node when a connection is made. It does not
+forge a block or a vote; it can sit between two nodes, read what they exchange and choose what
+reaches them.
+
+This was filed as a residue with a deadline after 2030 (R-14). On 2026-12-02 the NSA asked the
+operators of national security systems to move to post-quantum cryptography at once, citing
+discoveries disclosed by AI companies, and listed elliptic curves other than P-384 and P-521 and
+EdDSA among what to look for; on 2026-12-03 Chrome announced that it stops trusting certification
+authorities with P-256 keys on 2027-03-15. Nobody has published an attack. The residue is small and
+we are able to remove it, so it goes now.
+
+### Decision
+
+1. **A node can have an ML-DSA-65 identity.** `libp2p.identity` in `node.json`:
+   - `ed25519` (default): as until now; accepts peers with either identity;
+   - `ml-dsa-65`: ML-DSA-65 identity and certificate key; accepts peers with either identity;
+   - `ml-dsa-65-only`: the same, and only peers that have it too; no key exchange but the hybrid.
+2. **The certificate follows the identity.** A certificate that carries an ML-DSA-65 identity on any
+   other key is refused: a classical certificate key would be a way around the identity.
+3. **The seed comes from the secret salt the node already has**, under a domain of its own:
+   `SHA3-256("viper-libp2p-node-ml-dsa-65:" || node_id || "-salt-" || salt)`. A node with no salt in
+   its configuration (`devnet.libp2p_seed_salt_hex`) makes one at the first start with an ML-DSA-65
+   identity, keeps it in `<data_dir>/libp2p-identity.salt` (owner-only) and reuses it: its PeerId
+   does not change across restarts. A salt file that cannot be read stops the node.
+4. **libp2p has no such key type.** `vendor/libp2p-identity` and `vendor/libp2p-tls` add it (V-08).
+   The key type number in the protobuf, `0x1211`, is ours: other libp2p software does not know it.
+
+### Moving a network
+
+The PeerId is derived from the key, so it changes. Nodes older than v0.10.0 cannot connect to a node
+that has changed identity.
+
+1. Every node runs v0.10.0 or later, still on `ed25519`.
+2. Every bootstrap list gets, next to each address, the same address with the ML-DSA-65 PeerId of
+   that node (`pqcd peer-id --node-config <node.json>` prints both; so does the log at startup). Of
+   the two entries one fails, harmlessly, at each retry.
+3. One node at a time goes to `ml-dsa-65`, and the next one follows when it is back at the tip.
+4. When no node is left on `ed25519`, the old entries go and the nodes move to `ml-dsa-65-only`.
+
+Until step 4 a node still accepts an Ed25519 peer, so the weakness is closed only then.
+
+### Consequences
+
+- A handshake carries about 14 kB more in each direction; it happens once per connection.
+- The PeerId is a SHA-256 of the public key (`Qm…`) instead of containing it (`12D3Koo…`).
+- Two vendored crates to carry over at every libp2p update.
+
+### Tests
+
+`crates/pqc-p2p/tests/ml_dsa_identity.rs`: which pairs of identities connect and which do not, over
+TCP/TLS and over QUIC; no elliptic-curve key in the certificate; a tampered certificate is refused;
+`ml-dsa-65-only` offers one key exchange.

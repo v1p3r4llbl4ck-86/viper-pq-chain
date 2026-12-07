@@ -10,7 +10,7 @@ publish = false
 [features]
 default = ["token_economics"]
 # Full libp2p implementation (requires libp2p deps). Default off for CI speed.
-libp2p-backend = ["dep:libp2p"]
+libp2p-backend = ["dep:libp2p", "dep:libp2p-identity"]
 ## Cross-workspace `token_economics` propagation. See pqc-state/Cargo.toml.
 token_economics = ["pqc-types/token_economics"]
 ## Kept so that `pqcd/hybrid-kem-tls` can keep forwarding to it. Since
@@ -31,6 +31,12 @@ serde.workspace = true
 serde_repr = "0.1"
 ciborium.workspace = true
 futures = "0.3"
+
+# vendor/libp2p-identity: `ml-dsa-65` is ours (ADR-079).
+[dependencies.libp2p-identity]
+version = "0.3.1"
+optional = true
+features = ["ml-dsa-65"]
 
 [dependencies.libp2p]
 version = "0.57.1"

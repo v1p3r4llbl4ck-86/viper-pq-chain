@@ -127,6 +127,31 @@ pub struct Libp2pConfig {
     /// opt in once cutover to libp2p-only is complete. SPEC-P2P-002 §4.4.
     #[serde(default)]
     pub validator_peer_ids: Vec<String>,
+    /// The key this node proves itself with when it connects to a peer
+    /// (ADR-079). Default: `ed25519`.
+    #[serde(default)]
+    pub identity: NodeIdentity,
+}
+
+/// Identity key of the node on the peer-to-peer network — ADR-079.
+///
+/// The PeerId is derived from the key, so a node has a different PeerId under
+/// each algorithm. `pqcd peer-id --node-config <path>` prints both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NodeIdentity {
+    /// Ed25519 identity, P-256 certificate key (libp2p's own). Accepts peers
+    /// with either identity.
+    #[default]
+    #[serde(rename = "ed25519")]
+    Ed25519,
+    /// ML-DSA-65 identity and certificate key. Accepts peers with either
+    /// identity: for the time in which a network moves from one to the other.
+    #[serde(rename = "ml-dsa-65")]
+    MlDsa65,
+    /// ML-DSA-65 identity and certificate key, and only peers that have the
+    /// same; no classical key exchange to fall back to.
+    #[serde(rename = "ml-dsa-65-only")]
+    MlDsa65Only,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

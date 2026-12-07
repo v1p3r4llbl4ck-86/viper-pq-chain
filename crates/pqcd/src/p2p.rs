@@ -15,9 +15,10 @@
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use pqc_consensus::{vote_preimage, RocksDbChainStore, StoredBlock, VoteStep};
 use pqc_crypto::{ml_dsa_sign_with_seed_hedged, AlgId, CryptoError};
 use pqc_p2p::{
@@ -36,7 +37,7 @@ use tokio::{
 };
 use tracing::{info, warn};
 
-use crate::node::NodeConfig;
+use crate::node::{NodeConfig, NodeIdentity};
 
 /// A Block-topic gossip envelope after CBOR decode.
 ///
@@ -598,46 +599,33 @@ pub async fn start_libp2p(
         );
     }
 
-    // Parse `devnet.libp2p_seed_salt_hex` if present. Mirrors the
-    // `kem_seed_salt_hex` parsing in `devnet.rs::start_from_config_path`
-    // (per the private design notes).
-    // Hard-fail on malformed hex / wrong length so an operator cannot
-    // boot pqcd with a partially-rotated salt that derives the wrong
-    // PeerId. Legacy back-compat: absent field falls back to the
-    // `node_id`-only path with a startup `warn!`.
-    let libp2p_secret_salt: Option<[u8; 32]> = match &config.devnet.libp2p_seed_salt_hex {
-        Some(hex_str) => {
-            let bytes = hex::decode(hex_str.trim()).with_context(|| {
-                format!(
-                    "node {} `devnet.libp2p_seed_salt_hex` is not valid hex",
-                    config.node_id
-                )
-            })?;
-            let salt: [u8; 32] = bytes.try_into().map_err(|v: Vec<u8>| {
-                anyhow!(
-                    "node {} `devnet.libp2p_seed_salt_hex` decoded to {} bytes; expected 32. \
-                     Regenerate with `openssl rand -hex 32` and rotate via the \
-                     `pqcd wallet rotate-peer-id --in-place` flow.",
-                    config.node_id,
-                    v.len()
-                )
-            })?;
-            Some(salt)
+    let libp2p_secret_salt = libp2p_salt(config, cfg_section.identity, true)?;
+    if libp2p_secret_salt.is_none() {
+        tracing::warn!(
+            node_id = %config.node_id,
+            "libp2p Ed25519 identity derived from node_id ONLY (no `devnet.libp2p_seed_salt_hex` \
+             in node.json): node_id is public, so anybody can recompute the key. See R-14 in \
+             KNOWN-ISSUES.md; `pqcd wallet libp2p-init` writes a salt."
+        );
+    }
+    let keypair = match (cfg_section.identity, libp2p_secret_salt.as_ref()) {
+        (NodeIdentity::Ed25519, salt) => derive_keypair(&config.node_id, salt),
+        (identity, Some(salt)) => {
+            derive_ml_dsa65_keypair(&config.node_id, salt, identity == NodeIdentity::MlDsa65Only)
         }
-        None => {
-            tracing::warn!(
-                node_id = %config.node_id,
-                "libp2p identity keypair derived from node_id ONLY (no `devnet.libp2p_seed_salt_hex` \
-                 in node.json) — legacy back-compat path. node_id is publicly observable, so \
-                 the long-term libp2p Ed25519 identity is recomputable by any attacker who knows it. \
-                 See R-14 in KNOWN-ISSUES.md and \
-                 the private design notes Generate a salt with \
-                 `openssl rand -hex 32` and set `devnet.libp2p_seed_salt_hex` to close this gap."
-            );
-            None
-        }
+        // Without a salt anybody who knows the node_id has the key.
+        (_, None) => bail!("node {}: ML-DSA-65 identity without a salt", config.node_id),
     };
-    let keypair = derive_keypair(&config.node_id, libp2p_secret_salt.as_ref());
+    info!(
+        identity = ?cfg_section.identity,
+        peer_id = %PeerId::from(keypair.public()),
+        peer_id_ed25519 = %deterministic_peer_id(&config.node_id, libp2p_secret_salt.as_ref()),
+        peer_id_ml_dsa_65 = %libp2p_secret_salt
+            .as_ref()
+            .map(|salt| deterministic_ml_dsa65_peer_id(&config.node_id, salt).to_string())
+            .unwrap_or_default(),
+        "libp2p node identity"
+    );
     let (handle, mut rx) = pqc_p2p::spawn_swarm(p2p_cfg, keypair).context("spawn libp2p swarm")?;
 
     info!(node_id = %config.node_id, "libp2p swarm started (observation mode)");
@@ -884,6 +872,110 @@ fn derive_keypair(node_id: &str, secret_salt: Option<&[u8; 32]>) -> pqc_p2p::Key
 /// path); pass `Some(&[u8; 32])` to reproduce a salt-bound PeerId.
 pub fn deterministic_peer_id(node_id: &str, secret_salt: Option<&[u8; 32]>) -> pqc_p2p::PeerId {
     pqc_p2p::PeerId::from(derive_keypair(node_id, secret_salt).public())
+}
+
+/// The ML-DSA-65 identity of a node (ADR-079): the seed is
+/// `SHA3-256("viper-libp2p-node-ml-dsa-65:" || node_id || "-salt-" || salt)`.
+/// The salt is the one of the Ed25519 identity; the domain is not, so neither
+/// seed says anything about the other.
+fn derive_ml_dsa65_keypair(
+    node_id: &str,
+    secret_salt: &[u8; 32],
+    post_quantum_only: bool,
+) -> pqc_p2p::Keypair {
+    use sha3::{Digest, Sha3_256};
+    let mut h = Sha3_256::new();
+    h.update(b"viper-libp2p-node-ml-dsa-65:");
+    h.update(node_id.as_bytes());
+    h.update(b"-salt-");
+    h.update(secret_salt);
+    let mut seed: [u8; 32] = h.finalize().into();
+    pqc_p2p::ml_dsa65_keypair(&mut seed, post_quantum_only)
+}
+
+/// The PeerId a node has with `libp2p.identity` set to `ml-dsa-65` or
+/// `ml-dsa-65-only`.
+pub fn deterministic_ml_dsa65_peer_id(node_id: &str, secret_salt: &[u8; 32]) -> pqc_p2p::PeerId {
+    pqc_p2p::PeerId::from(derive_ml_dsa65_keypair(node_id, secret_salt, false).public())
+}
+
+/// The secret salt of the node's network identity: `devnet.libp2p_seed_salt_hex`
+/// or, for a node with an ML-DSA-65 identity and no salt in its configuration,
+/// the one in `<data_dir>/libp2p-identity.salt`, written there if `create`.
+///
+/// A malformed salt is an error: the node would start under another PeerId.
+fn libp2p_salt(
+    config: &NodeConfig,
+    identity: NodeIdentity,
+    create: bool,
+) -> Result<Option<[u8; 32]>> {
+    if let Some(hex_str) = &config.devnet.libp2p_seed_salt_hex {
+        return parse_libp2p_salt(hex_str)
+            .with_context(|| {
+                format!(
+                    "node {} `devnet.libp2p_seed_salt_hex` (generate one with `openssl rand -hex 32`)",
+                    config.node_id
+                )
+            })
+            .map(Some);
+    }
+    if identity == NodeIdentity::Ed25519 {
+        return Ok(None);
+    }
+    let path = config.data_dir.join("libp2p-identity.salt");
+    match std::fs::read_to_string(&path) {
+        Ok(hex_str) => {
+            return parse_libp2p_salt(&hex_str)
+                .with_context(|| path.display().to_string())
+                .map(Some)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && create => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    }
+    let mut salt = [0u8; 32];
+    getrandom::fill(&mut salt).map_err(|e| anyhow!("system randomness: {e}"))?;
+    write_salt_file(&path, &hex::encode(salt))
+        .with_context(|| format!("write {}", path.display()))?;
+    info!(path = %path.display(), "created the secret salt of the node's network identity");
+    Ok(Some(salt))
+}
+
+/// Owner-only, and whole or absent: a half-written salt would stop the node.
+fn write_salt_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("salt.tmp");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
+fn parse_libp2p_salt(hex_str: &str) -> Result<[u8; 32]> {
+    let mut salt = [0u8; 32];
+    hex::decode_to_slice(hex_str.trim(), &mut salt).context("not 32 bytes of hex")?;
+    Ok(salt)
+}
+
+/// The PeerIds of the node `config_path` configures: the Ed25519 one and, when
+/// there is a secret salt, the ML-DSA-65 one.
+pub fn peer_ids_from_config_path(config_path: &Path) -> Result<(PeerId, Option<PeerId>)> {
+    let config = crate::node::load_node_config(config_path)?;
+    let identity = config.libp2p.as_ref().map(|l| l.identity);
+    let salt = libp2p_salt(&config, identity.unwrap_or_default(), false)?;
+    Ok((
+        deterministic_peer_id(&config.node_id, salt.as_ref()),
+        salt.map(|salt| deterministic_ml_dsa65_peer_id(&config.node_id, &salt)),
+    ))
 }
 
 /// Is a Transaction gossip message admissible under the M1

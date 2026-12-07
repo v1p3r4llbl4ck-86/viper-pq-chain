@@ -273,3 +273,69 @@ fn envelope_matches_topic_rejects_wrong_chain_id() {
     let msg = GossipMessage::new(MessageType::Block, "chain-a", vec![0u8; 1]);
     assert!(!envelope_matches_topic(&msg, "/viper/chain-b/blocks/1.0.0",));
 }
+
+/// ADR-079 — the ML-DSA-65 PeerId depends on node_id and salt, is not the
+/// Ed25519 one, and keeps its value: it is in other nodes' bootstrap lists.
+#[test]
+fn ml_dsa65_peer_id_is_deterministic_and_separate() {
+    let a = deterministic_ml_dsa65_peer_id("validator-1", &[0xAAu8; 32]);
+    assert_eq!(
+        a,
+        deterministic_ml_dsa65_peer_id("validator-1", &[0xAAu8; 32])
+    );
+    assert_ne!(
+        a,
+        deterministic_ml_dsa65_peer_id("validator-1", &[0x11u8; 32])
+    );
+    assert_ne!(
+        a,
+        deterministic_ml_dsa65_peer_id("validator-2", &[0xAAu8; 32])
+    );
+    assert_ne!(a, deterministic_peer_id("validator-1", Some(&[0xAAu8; 32])));
+    assert_eq!(
+        a.to_string(),
+        "Qmaj6fM8RrMav9g98GsbDs4GcYCJ1WkosvWXnjJg1TghKe"
+    );
+}
+
+/// ADR-079 — a node with an ML-DSA-65 identity and no salt in its configuration
+/// makes one, once, and keeps its PeerId across restarts.
+#[test]
+fn ml_dsa65_node_without_a_salt_creates_one_and_keeps_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("viper-salt-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cfg: NodeConfig = serde_json::from_str(include_str!(
+        "../../../../genesis/viper-testnet-7/full.json"
+    ))
+    .unwrap();
+    cfg.data_dir = dir.join("data");
+    assert!(cfg.devnet.libp2p_seed_salt_hex.is_none());
+    let path = cfg.data_dir.join("libp2p-identity.salt");
+
+    let ed25519 = libp2p_salt(&cfg, NodeIdentity::Ed25519, true).unwrap();
+    assert!(ed25519.is_none() && !path.exists());
+    let not_created = libp2p_salt(&cfg, NodeIdentity::MlDsa65, false).unwrap();
+    assert!(not_created.is_none() && !path.exists());
+
+    let salt = libp2p_salt(&cfg, NodeIdentity::MlDsa65, true).unwrap();
+    assert!(salt.is_some());
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        libp2p_salt(&cfg, NodeIdentity::MlDsa65Only, true).unwrap(),
+        salt
+    );
+
+    cfg.devnet.libp2p_seed_salt_hex = Some("11".repeat(32));
+    assert_eq!(
+        libp2p_salt(&cfg, NodeIdentity::MlDsa65, true).unwrap(),
+        Some([0x11; 32])
+    );
+    cfg.devnet.libp2p_seed_salt_hex = None;
+    std::fs::write(&path, "abcd").unwrap();
+    assert!(libp2p_salt(&cfg, NodeIdentity::MlDsa65, true).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

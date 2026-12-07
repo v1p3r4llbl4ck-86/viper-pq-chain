@@ -17,6 +17,7 @@ done
 [ -s REUSE.toml ] || say "missing REUSE.toml"
 grep -q '^Licensor:  *Alberto Galassi' LICENSES/BUSL-1.1.txt || say "BUSL-1.1 parameters block missing"
 [ -s vendor/slh-dsa/LICENSE-MIT ] && [ -s vendor/slh-dsa/LICENSE-APACHE ] || say "missing vendor/slh-dsa licences"
+[ -s vendor/libp2p-identity/LICENSE-MIT ] && [ -s vendor/libp2p-tls/LICENSE-MIT ] || say "missing vendor/libp2p-* licences"
 
 expected_for() {
   case "$1" in

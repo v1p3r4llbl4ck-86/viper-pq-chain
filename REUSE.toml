@@ -28,3 +28,9 @@ path = ["vendor/slh-dsa/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = ["The RustCrypto Project Developers", "2026 Alberto Galassi (local changes)"]
 SPDX-License-Identifier = "Apache-2.0 OR MIT"
+
+[[annotations]]
+path = ["vendor/libp2p-identity/**", "vendor/libp2p-tls/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["Protocol Labs", "Parity Technologies (UK) Ltd.", "2026 Alberto Galassi (local changes)"]
+SPDX-License-Identifier = "MIT"

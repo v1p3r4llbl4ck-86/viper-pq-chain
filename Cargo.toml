@@ -18,7 +18,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.9.1"
+version = "0.10.0"
 edition = "2021"
 authors = ["Alberto Galassi <agalassi@agwswebconsulting.it>"]
 license = "Apache-2.0"
@@ -79,6 +79,11 @@ cryptoki = "0.12"
 # This avoids workspace conflict: libp2p → ed25519-dalek → signature ^2 (stable only).
 # ml-dsa 0.1.2 uses signature 3.0.0 (separate major version; no conflict).
 slh-dsa = { path = "vendor/slh-dsa" }
+# ML-DSA-65 node identities (KNOWN-ISSUES V-08; back to upstream when libp2p has a
+# post-quantum identity key): libp2p-identity 0.3.1 with one more key type, and
+# libp2p-tls 0.7.0 with the matching certificate. Ed25519 identities work as upstream.
+libp2p-identity = { path = "vendor/libp2p-identity" }
+libp2p-tls = { path = "vendor/libp2p-tls" }
 
 # The libp2p-tls / libp2p-quic patches that lived here are gone: libp2p 0.57
 # offers X25519MLKEM768 by itself (KNOWN-ISSUES V-02).

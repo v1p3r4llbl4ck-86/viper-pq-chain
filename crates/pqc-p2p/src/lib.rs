@@ -62,6 +62,17 @@ pub use topics::Topics;
 // available when the libp2p backend is compiled in.
 #[cfg(feature = "libp2p-backend")]
 pub use libp2p::{identity::Keypair, multiaddr::Protocol, Multiaddr, PeerId};
+
+/// The ML-DSA-65 identity of a 32-byte seed, which is zeroed (ADR-079). With
+/// `post_quantum_only` the connections made with it accept only peers that have
+/// an ML-DSA-65 identity too, and only the hybrid key exchange.
+#[cfg(feature = "libp2p-backend")]
+pub fn ml_dsa65_keypair(seed: &mut [u8; 32], post_quantum_only: bool) -> Keypair {
+    libp2p_identity::ml_dsa65::Keypair::from_seed(seed)
+        .expect("every 32-byte string is an ML-DSA-65 seed")
+        .post_quantum_only(post_quantum_only)
+        .into()
+}
 #[cfg(feature = "libp2p-backend")]
 pub use swarm::{
     spawn as spawn_swarm, BlockFetchByHashRequestId, BlockFetchRequestId, GossipValidation,

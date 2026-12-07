@@ -2173,6 +2173,7 @@ async fn start_distributed_validators_with(
             tcp_tls_fallback: Some(true),
             max_peers_per_asn: Some(8),
             validator_peer_ids: Vec::new(),
+            identity: Default::default(),
         }
     };
 
@@ -2974,6 +2975,7 @@ async fn three_node_distributed_signing_20x_determinism() -> Result<()> {
                 tcp_tls_fallback: Some(true),
                 max_peers_per_asn: Some(8),
                 validator_peer_ids: Vec::new(),
+                identity: Default::default(),
             }
         };
         let build_config = |own_idx: usize| -> NodeConfig {
@@ -3369,6 +3371,7 @@ async fn external_validator_registers_and_participates_in_quorum() -> Result<()>
             tcp_tls_fallback: Some(true),
             max_peers_per_asn: Some(8),
             validator_peer_ids: Vec::new(),
+            identity: Default::default(),
         }
     };
 
@@ -3780,6 +3783,7 @@ async fn a_node_that_joins_late_reaches_the_tip() -> Result<()> {
         tcp_tls_fallback: Some(true),
         max_peers_per_asn: Some(8),
         validator_peer_ids: Vec::new(),
+        identity: Default::default(),
     };
 
     let producer_libp2p = reserve_local_addr();
@@ -3998,6 +4002,7 @@ async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
         tcp_tls_fallback: Some(true),
         max_peers_per_asn: Some(8),
         validator_peer_ids: Vec::new(),
+        identity: Default::default(),
     });
     write_config(&cfg_path, &cfg);
     let node = start_from_config_path(&cfg_path).await?;

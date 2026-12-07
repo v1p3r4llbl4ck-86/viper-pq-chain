@@ -124,8 +124,8 @@
 
           cargoLock = {
             lockFile = ./Cargo.lock;
-            # No `outputHashes` entries: the only patched crate (slh-dsa) is
-            # a workspace path dep (vendor/slh-dsa), not a git source.
+            # No `outputHashes` entries: the patched crates (slh-dsa,
+            # libp2p-identity, libp2p-tls) are path deps under vendor/, not git sources.
           };
 
           cargoBuildFlags = [ "-p" "pqcd" "--release" ];
