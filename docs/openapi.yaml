@@ -1094,7 +1094,7 @@ paths:
               example:
                 count: 1
                 peers:
-                  - peer_id: 12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd
+                  - peer_id: QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn
                     ip: 203.0.113.7
                     transport: quic
         "404":

@@ -3024,6 +3024,8 @@ that has changed identity.
 
 Until step 4 a node still accepts an Ed25519 peer, so the weakness is closed only then.
 
+`viper-testnet-7` went through the four steps on 2026-12-07 (v0.10.0, all five nodes of the operator); the seed `boot1` is now `QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn`, and `genesis/viper-testnet-7/full.json` ships `ml-dsa-65-only`.
+
 ### Consequences
 
 - A handshake carries about 14 kB more in each direction; it happens once per connection.

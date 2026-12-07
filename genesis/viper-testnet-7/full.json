@@ -67,8 +67,8 @@
   ],
   "libp2p": {
     "bootstrap_peers": [
-      "/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd",
-      "/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd"
+      "/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn",
+      "/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn"
     ],
     "enable": true,
     "gossip_mesh_n": 2,
@@ -79,7 +79,8 @@
     "quic_enabled": true,
     "tcp_tls_fallback": true,
     "validator_peer_ids": [],
-    "external_addrs": []
+    "external_addrs": [],
+    "identity": "ml-dsa-65-only"
   },
   "node_id": "full-CHANGE-ME",
   "p2p_listen_addr": null,

@@ -8,6 +8,14 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.10.1 — `viper-testnet-7` speaks only ML-DSA-65 between nodes (2026-12-07)
+
+Compatible with 0.10.0: no consensus rule changes, same schedule. **A node older than 0.10.0 can no longer connect to `viper-testnet-7`.**
+
+- On 2026-12-07 every node of the operator moved to `libp2p.identity: ml-dsa-65-only` (ADR-079, the four steps). The seed's PeerId changed: `boot1` is `/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn`. `genesis/viper-testnet-7/full.json`, the README and the operators' documents have it.
+- `join-testnet.sh` run again on a node that already has its `node.json` takes the seed list and the identity from the network template (nothing else), so re-running it is how a node of 0.9.x or 0.10.0 gets back on the network. It prints both PeerIds of the node.
+- The network files in the release (`viper-testnet-7-full.json`) carry the new seed; v0.10.0's still had the old one.
+
 ### 0.10.0 — nodes can prove themselves with a post-quantum key (2026-12-04)
 
 Compatible with 0.9.x as long as no node changes identity: no consensus rule changes, same schedule, and the default is the identity a node already has.

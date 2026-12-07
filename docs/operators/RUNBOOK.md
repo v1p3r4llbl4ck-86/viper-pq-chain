@@ -475,8 +475,8 @@ Then set:
 - `devnet.kem_seed_salt_hex` — `openssl rand -hex 32` (or `pqcd wallet kem-init --node-config /etc/pqchain/node.json`).
 - `libp2p.public_listen` — `"0.0.0.0:26656"`.
 - `libp2p.bootstrap_peers` — the seed(s) published with the genesis, i.e. both
-  `/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd`
-  and `/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd`.
+  `/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn`
+  and `/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn`.
   A multiaddr without the `/p2p/<PeerId>` suffix is rejected at start-up.
 - `api_listen_addr` — `"0.0.0.0:26657"` if you serve reads, `"127.0.0.1:26657"`
   otherwise.

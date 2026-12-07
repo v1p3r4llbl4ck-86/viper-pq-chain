@@ -44,8 +44,8 @@ script first — it is about 200 lines. Your node then shows up in the counter o
 | **live status page** (height, block time, nodes, latest blocks) | <https://agwswebconsulting.it/en/viper-pq-chain/network/> (IT: <https://agwswebconsulting.it/it/viper-pq-chain/rete/>) |
 | chain status, read API | `https://pqchain.agwswebconsulting.it/v1/status` (submit a signed transaction with `POST /v1/txs`) |
 | faucet (free test coins) | `GET https://pqchain.agwswebconsulting.it/faucet` (info), `POST` with `{"public_key_hex": "<hex>"}`: opens the account and sends 10,000,000 venom; one request per address and per client IP every 24 hours. Walkthrough: [docs/wallet-quickstart.md](docs/wallet-quickstart.md) |
-| P2P seed — **QUIC** (primary) | `/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd` |
-| P2P seed — TCP/TLS 1.3 (fallback) | `/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd` |
+| P2P seed — **QUIC** (primary) | `/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn` |
+| P2P seed — TCP/TLS 1.3 (fallback) | `/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn` |
 
 The PeerId and the genesis digest are in [genesis/README.md](genesis/README.md). Both transports
 negotiate **X25519MLKEM768** (hybrid ML-KEM-768 + X25519, FIPS 203) on every handshake when the

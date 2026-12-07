@@ -34,8 +34,8 @@ Details and the container path: [docs/validator-onboarding.md](../docs/validator
 Public seed (the author's sentry; QUIC first, TCP/TLS 1.3 fallback; both negotiate X25519MLKEM768):
 
 ```
-/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd
-/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/12D3KooWD2RkLwpzBzhpUpWPPLLdJ8PcMwhukyoryEfATojRuzBd
+/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn
+/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn
 ```
 
 API: `https://pqchain.agwswebconsulting.it/v1/` (reads are GET; signed transactions go to `POST /v1/txs`).

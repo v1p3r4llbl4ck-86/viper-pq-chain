@@ -136,7 +136,21 @@ c = json.load(open(sys.argv[1]))
 sys.exit(0 if bytes.fromhex(c["chain_id_hex"]).decode() == sys.argv[2] else 1)
 EOF
 then
-  say "keeping the existing $DIR/node.json (same network)"
+  say "keeping the existing $DIR/node.json (same network); seed list and identity from the template"
+  # The seed's PeerId changes with its identity (ADR-079): a node kept from an
+  # earlier run gets the template's bootstrap list and identity, nothing else.
+  python3 - "$DIR/node.json" "$FULL_TEMPLATE" <<'PY'
+import json, os, sys
+p, t = sys.argv[1:]
+c, tpl = json.load(open(p)), json.load(open(t))
+c["libp2p"]["bootstrap_peers"] = tpl["libp2p"]["bootstrap_peers"]
+if "identity" in tpl["libp2p"]:
+    c["libp2p"]["identity"] = tpl["libp2p"]["identity"]
+tmp = p + ".new"
+with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    json.dump(c, f, indent=2)
+os.replace(tmp, p)
+PY
 else
   if [ -d "$DIR/data/rocksdb" ]; then
     say "the data directory belongs to another chain: moving it aside"
@@ -161,9 +175,7 @@ EOF
   echo "node_id $NODE_ID"
 fi
 
-SALT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["devnet"]["libp2p_seed_salt_hex"])' "$DIR/node.json")
-NODE_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["node_id"])' "$DIR/node.json")
-echo "peer id $("$DIR/bin/pqcd" peer-id "$NODE_ID" --salt "$SALT" 2>/dev/null | tail -1)"
+VIPER_AUDIT_LOG_DIR="$DIR/audit" "$DIR/bin/pqcd" peer-id --node-config "$DIR/node.json" 2>/dev/null || true
 
 if [ "$SYSTEMD" = 1 ]; then
   say "systemd unit viper-testnet.service"
