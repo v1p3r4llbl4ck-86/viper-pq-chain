@@ -16,6 +16,7 @@ Compatible with 0.9.x as long as no node changes identity: no consensus rule cha
 - `pqcd peer-id --node-config <node.json>` prints both PeerIds of a node without putting its salt on a command line; `pqcd peer-id <node_id> --salt <hex> --alg ml-dsa-65` is the explicit form. Both are also in the log at startup.
 - A node on an ML-DSA-65 identity with no salt in its configuration makes one at the first start (`<data_dir>/libp2p-identity.salt`, owner-only) and keeps it, so its PeerId survives restarts.
 - `vendor/libp2p-identity` and `vendor/libp2p-tls`: the two libp2p crates with ML-DSA-65 added (KNOWN-ISSUES V-08).
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: a crafted JSON could overflow the stack of whoever parses it, the node's API included).
 - **The documents gave the seed address of `viper-testnet-4`.** `README.md`, `docs/validator-onboarding.md`, `docs/openapi.yaml` and the operators' runbook had an old PeerId for `boot1`: a node configured from them could not connect. `genesis/README.md` and the published `full.json` were right.
 
 ### 0.9.1 — three small repairs after the move to rules version 4 (2026-12-04)
