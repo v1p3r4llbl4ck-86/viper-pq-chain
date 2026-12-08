@@ -581,8 +581,8 @@ impl Anchorer {
         self.backoff.remove(service);
     }
 
-    /// The windows to work on now, newest first: closed windows (their last
-    /// block is at or below `tip`) that have no file, and recent ones whose
+    /// The windows to work on now: closed windows (their last block is at or
+    /// below `tip`) that have no file, newest first, then recent ones whose
     /// file lacks a configured service.
     pub fn due_windows(&mut self, tip: u64, now: u64) -> Vec<(u64, u64)> {
         let window_blocks = self.config.window_blocks;
@@ -596,6 +596,7 @@ impl Anchorer {
         let store = self.store.clone();
         let counts = self.counts().clone();
         let mut due = Vec::new();
+        let mut retry = Vec::new();
         let closed = tip / window_blocks;
         for (age, k) in (0..closed).rev().enumerate() {
             let Some((first, last)) = window_bounds(k, window_blocks) else {
@@ -624,12 +625,18 @@ impl Anchorer {
                 Some(_) => false,
             };
             if wanted {
-                due.push((first, last));
-                if due.len() >= limit {
-                    break;
+                if counts.contains_key(&(first, last)) {
+                    retry.push((first, last));
+                } else {
+                    due.push((first, last));
                 }
             }
         }
+        // Windows never anchored come first: a service that keeps failing
+        // must not hold the same recent windows in every pass while older
+        // ones wait for its retry horizon to run out.
+        due.extend(retry);
+        due.truncate(limit);
         due
     }
 

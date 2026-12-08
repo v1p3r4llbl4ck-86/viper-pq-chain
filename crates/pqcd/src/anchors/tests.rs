@@ -632,3 +632,32 @@ fn block_hashes_behind_a_checkpoint_are_read_from_disk() {
     drop(disk);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A service that keeps failing leaves recent windows partial. They must not
+/// take every slot of every pass: windows never anchored go first (found on
+/// viper-testnet-7, where FreeTSA refused and the four newest windows were
+/// tried again each minute while the older ones waited).
+#[tokio::test]
+async fn windows_never_anchored_go_before_partial_ones() {
+    let services = start_services().await;
+    let dir = TempDir::new("partial-first");
+    let mut settings = config(&services);
+    settings.max_windows_per_run = 2;
+    let mut anchorer = new_anchorer(settings, &dir, true);
+    let now = unix_now();
+
+    services.behaviour.tsa_refuses.store(true, Ordering::SeqCst);
+    // Tip 16, windows of 4: four closed windows, two per pass.
+    let first_pass = anchorer.due_windows(16, now);
+    assert_eq!(first_pass, vec![(13, 16), (9, 12)]);
+    for (first, last) in first_pass {
+        let record = anchorer
+            .anchor_window(first, last, &hashes(first, last), now)
+            .await
+            .unwrap()
+            .expect("the calendar answered");
+        assert_eq!(record.tsa.len(), 0);
+    }
+    // The two newest lack their time-stamp; the two older were never done.
+    assert_eq!(anchorer.due_windows(16, now), vec![(5, 8), (1, 4)]);
+}

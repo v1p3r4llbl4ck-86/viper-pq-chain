@@ -8,6 +8,15 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.12.2 — windows never anchored come first (2026-12-08)
+
+- **Fix.** A window anchored without one of its services (an authority that
+  keeps refusing) stays due for a day so the missing service can be tried
+  again. Those partial windows, newest first, filled every slot of every pass
+  and the older windows waited for the day to run out (seen on
+  viper-testnet-7 with FreeTSA refusing). Windows never anchored now go first;
+  partial ones take the slots that are left.
+
 ### 0.12.1 — anchors read old blocks from disk (2026-12-08)
 
 - **Fix.** A node that had restarted holds in memory only the blocks above its
