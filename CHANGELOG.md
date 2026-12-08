@@ -8,9 +8,9 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
-### 0.11.0 — evidence anyone can verify offline
+### 0.11.0 — evidence anyone can verify offline (2026-12-08)
 
-Compatible with 0.10.x: no consensus rule changes, same schedule, blocks and state roots byte-identical. Not released yet.
+Compatible with 0.10.x: no consensus rule changes, same schedule, blocks and state roots byte-identical.
 
 - **`GET /v1/evidence/{attestation_id}` returns an evidence file** (`viper-evidence-v1`, ADR-080, `specs/evidence.md`): the transaction, its block with the validators' signatures, every change of the validator set since genesis, and the attester's account and the attestation record proven against the state root of the tip. Whoever holds the file and knows the genesis checks it with no node.
 - `pqcd evidence fetch --node <url> --attestation <id> [--batch-proof <proof.json>] --out <file>` fetches it, puts the batch proof in, and verifies before writing. `pqcd evidence verify <file> [--file <document> | --fingerprint <hex>] [--genesis <genesis.json>] [--json]` uses no network: it names every check it ran, and on a failure the one that failed, with a non-zero exit. `pqcd batch verify --node` now says that it rests on that node's word and prints the two commands.
