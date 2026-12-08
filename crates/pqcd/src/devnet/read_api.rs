@@ -56,11 +56,36 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
         "validator_set_changes": index.handoffs,
         "gap_reason": index.gap_reason,
     });
+    // External anchors (ADR-081): what is anchored outside the chain. The
+    // window list comes from the files; the counts of proofs from the
+    // anchoring task, when it runs in this node.
+    let (anchored_windows, last_anchored) = guard.anchor_index.coverage();
+    let anchors = {
+        let status = guard
+            .anchor_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        serde_json::json!({
+            "enabled": status.enabled,
+            "window_blocks": status.window_blocks,
+            "windows": anchored_windows,
+            "last_window": last_anchored.map(|(first, last)| serde_json::json!({
+                "first_height": first,
+                "last_height": last,
+            })),
+            "ots_pending": status.enabled.then_some(status.ots_pending),
+            "ots_complete": status.enabled.then_some(status.ots_complete),
+            "tsa_tokens": status.enabled.then_some(status.tsa_tokens),
+            "last_run_unix": status.last_run_unix,
+            "last_error": status.last_error,
+        })
+    };
     (
         StatusCode::OK,
         Json(serde_json::json!({
             "height": height,
             "evidence": evidence,
+            "anchors": anchors,
             // Rules the next block is built under, and the next scheduled
             // change of rules if there is one (UPGRADES.md).
             "rules_version": schedule.rules_version_at(height + 1),

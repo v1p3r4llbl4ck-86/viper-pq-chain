@@ -511,6 +511,7 @@ async fn start_network(dir: &TempDir) -> Result<(Vec<DevnetNodeHandle>, Vec<Path
                 validator_peer_ids: Vec::new(),
                 identity: Default::default(),
             }),
+            anchors: Default::default(),
             sender_budget: Default::default(),
             api: Default::default(),
         };
@@ -867,6 +868,7 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
     let options = VerifyOptions {
         genesis: Some(GenesisFile::from_path(&genesis_path).map_err(|e| anyhow::anyhow!(e))?),
         document: Some(DocumentCheck::File(document_path.clone())),
+        ..VerifyOptions::default()
     };
     let report =
         verify(&evidence, &options).map_err(|e| anyhow::anyhow!("evidence not verified: {e}"))?;
@@ -942,9 +944,18 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
         .collect();
     assert_eq!(
         skipped,
-        ["network.known"],
-        "every check but the compiled-in network ran"
+        [
+            "network.known",
+            "anchors.window",
+            "anchors.ots",
+            "anchors.bitcoin_header",
+            "anchors.tsa",
+            "anchors.tsa_trust"
+        ],
+        "every check ran but the compiled-in network and, on nodes that do not anchor, the \
+         external anchors"
     );
+    assert!(report.anchors.is_none());
 
     // Another document of the batch is not the one the proof is for.
     let other_document = dir.path().join(DOCUMENTS[0].0);
@@ -954,6 +965,7 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
         &VerifyOptions {
             genesis: None,
             document: Some(DocumentCheck::File(other_document)),
+            ..VerifyOptions::default()
         },
     )
     .expect_err("a different document");

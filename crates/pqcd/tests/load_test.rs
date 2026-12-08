@@ -261,6 +261,7 @@ fn producer_node_config(data_dir: &Path, p2p_addr: &str, tx_count: usize) -> Nod
         // Per-sender budget MUST be disabled: each sender submits 1 tx (nonce=0)
         // so the budget would not trigger, but disabling it keeps the test clean.
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: SenderBudgetConfig {
             max_txs_per_window: 0, // disabled
             window_secs: 60,

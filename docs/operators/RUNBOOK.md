@@ -177,6 +177,69 @@ Must be byte-for-byte identical across a network: `chain_id_hex`,
 Secrets in `node.json` (`commit_seed_hex`, `archival_sk_hex`, the salts): mode
 `0600`, owned by the service user, never committed.
 
+### External anchors (`anchors`, optional, off by default)
+
+A node can commit its block hashes outside the chain, window by window: to the
+Bitcoin chain through the public OpenTimestamps calendars and to RFC 3161
+time-stamping authorities (ADR-081). The evidence files it serves then carry
+the proof that a block existed by a certain time, which is what bounds a forgery
+made with old validator keys. Not part of consensus: nodes of one network may
+differ, and one anchoring node is enough for the evidence it serves.
+
+```json
+"anchors": {
+  "enabled": true,
+  "window_blocks": 600,
+  "start_height": 0,
+  "ots_calendars": ["https://a.pool.opentimestamps.org", "https://b.pool.opentimestamps.org",
+                    "https://a.pool.eternitywall.com", "https://ots.btc.catallaxy.com"],
+  "ots_upgrade_hosts": [".calendar.opentimestamps.org", ".calendar.eternitywall.com",
+                        ".calendar.catallaxy.com"],
+  "tsa_urls": ["https://freetsa.org/tsr", "http://timestamp.digicert.com"],
+  "poll_interval_secs": 60,
+  "upgrade_interval_secs": 1800,
+  "request_timeout_secs": 20,
+  "max_windows_per_run": 4
+}
+```
+
+Every key is optional; the values above are the defaults, except `enabled`
+(default `false`).
+
+| Key | Meaning |
+|---|---|
+| `enabled` | The node anchors by itself. |
+| `window_blocks` | Blocks per window (1 to 1 048 576). Window `k` is heights `k·W+1 ..= (k+1)·W`, anchored after its last block. Changing it later is safe: old anchors stay valid. |
+| `start_height` | Windows that end below this height are left alone (a node that turns anchoring on late need not go back to genesis). |
+| `ots_calendars` | Calendars asked for each window; an empty list turns OpenTimestamps off. |
+| `ots_upgrade_hosts` | Host suffixes a pending proof may be completed from, over `https`, besides the calendars above. |
+| `tsa_urls` | Time-stamping authorities asked for each window; an empty list turns them off. |
+| `poll_interval_secs` | How often the task looks for a closed window. |
+| `upgrade_interval_secs` | How often pending OpenTimestamps proofs are asked about (Bitcoin confirms in hours). |
+| `request_timeout_secs` | Timeout of every request. |
+| `max_windows_per_run` | Windows anchored per pass, newest first. |
+
+- **Where.** On a full node, not on a validator: it makes outbound requests. The
+  network policy (firewall, Kubernetes `NetworkPolicy`) must allow the hosts
+  above on 443, and 80 for an authority reached over plain HTTP.
+- **What leaves the node**: a 32-byte digest of public block hashes.
+- **Failures** never stop anything: a log line (`anchors: ...`), the counter
+  `pqchain_anchor_failures_total{kind="ots_submit"|"ots_upgrade"|"tsa"}`, and a
+  growing pause for that service (up to an hour). A window is anchored with
+  whatever answered; the rest is retried for a day. Alert on
+  `pqchain_anchor_last_window_end_height` falling far behind the tip.
+- **Look**: `curl <api>/v1/status | jq .anchors`, or
+  `pqcd anchor status <node.json>` (works beside the running node).
+- **By hand**: `pqcd anchor run <node.json> [--max <n>]` on a **stopped** node
+  anchors the windows that have none (it opens the chain store) and prints
+  `ANCHOR_OK`; `pqcd anchor upgrade <node.json>` asks about the pending proofs
+  and works beside a running node. Do not run `anchor upgrade` or `anchor run`
+  as a cron job against a node that has `enabled: true`: the node does it.
+- **Back up `<data_dir>/anchors/`.** Unlike the evidence index it is not derived
+  data: an anchor cannot be made again with its original date. The files are
+  plain JSON, one per window; each `ots[].proof` is a standard `.ots` file in hex
+  (`xxd -r -p` it and `ots info` reads it).
+
 Environment: `VIPER_NODE_ID` (overrides `node_id`), `VIPER_PASSPHRASE` (keystore
 passphrase for `wallet`/`keygen`), `VIPER_CHAIN_ID` (hex chain id for wallet
 commands), `VIPER_AUDIT_LOG_DIR` (default `/var/log/pqchain/audit`), `RUST_LOG`.
@@ -339,6 +402,8 @@ local alerts in depth.
 
 ```
 <data_dir>/rocksdb/        # chain store: blocks, hash index, tx index, checkpoints, tip metadata
+<data_dir>/evidence-index/ # validator-set history for evidence files (derived: `pqcd evidence reindex`)
+<data_dir>/anchors/        # external anchors, one JSON per window (§3; NOT derived: back it up)
 /var/log/pqchain/audit/    # audit-YYYYMMDD.jsonl (hash-chained)
 /etc/pqchain/node.json     # configuration (mode 0600 if it carries secrets)
 /etc/pqchain/keystore.json # validator signing seed(s), mode 0600 (§11.4)

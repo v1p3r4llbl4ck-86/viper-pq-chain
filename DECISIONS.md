@@ -3135,3 +3135,133 @@ choices.
 `crates/pqcd/tests/evidence_devnet.rs` (four independent validators under rules version 4, one
 joining at block 60, a long-term attestation of a document batch, every section of the real file
 damaged in turn, reindex).
+
+---
+
+## ADR-081 - Block Windows Are Anchored Outside The Chain (OpenTimestamps, RFC 3161)
+
+**Date:** 2026-12-08 · **Status:** Accepted · No consensus rule changes; additive and off by default (a task in the node, a directory next to the chain data, an optional section of the evidence file)
+
+### Context
+
+ADR-080 left one limit in writing: a quorum of the keys of a *past* validator set can sign another
+history, and an evidence file built on it verifies. Nothing inside a chain can close this, because
+everything inside it is signed with those keys. What closes it is a witness outside: a proof that
+a block hash existed at a time when the keys were still good. Two kinds exist today, with
+different weaknesses, and neither needs an account, a contract or a payment:
+
+- **OpenTimestamps**: public calendars gather digests into one Bitcoin transaction per block. The
+  proof is hashes up to the Merkle root of a Bitcoin block. No signature; it rests on Bitcoin's
+  proof of work and on SHA-256. It takes hours to complete.
+- **RFC 3161 time-stamping authorities**: a signed statement "this digest, at this time". At once,
+  but one party's word and a classical signature.
+
+The format and the verification algorithm are in `specs/evidence.md` ("External anchors"). This
+record is about the choices.
+
+### Decision
+
+1. **Windows, not blocks.** The node commits one digest per window of `window_blocks` consecutive
+   blocks (default 600: about a hundred minutes with a block every ten seconds, about six
+   requests per service per day at that pace, and never more than one per window however fast
+   the chain goes). Window `k` is heights `kW+1 ..= (k+1)W` and is anchored once its last block
+   exists. The digest covers a binary tree over the block hashes of the window, each bound to its
+   height, and the fork digest and bounds of the window. Evidence for block `H` carries the path
+   from `H` to the root. The verifier never learns `W` from a setting: the bounds are in the file
+   and in the digest, so an operator can change `W` and old anchors stay valid.
+2. **SHA-256 for this tree, not SHAKE.** The chain hashes with SHAKE256. Both outside services
+   are SHA-2 all the way down (a Bitcoin Merkle root; a `messageImprint`), so the anchor is
+   never stronger than SHA-256, and a second hash family in the path would add an assumption
+   without adding strength. What the tree needs is second-preimage resistance, which a 256-bit
+   hash keeps at 128 bits against Grover's search. The odd node of a level is promoted, not
+   paired with itself, and the leaf and node hashes have different tags: the two classic
+   ambiguities of Merkle trees are out by construction.
+3. **Both kinds, independently.** A window is anchored when at least one service answered; the
+   others are retried for a day. The verifier reports each on its own and never adds them up
+   into a score.
+4. **The OpenTimestamps format is implemented here**, about 500 lines in `viper-evidence`
+   (`ots.rs`): parse, replay, merge, write. The existing Rust crates are unmaintained or pull a
+   Bitcoin library; the format is small and frozen. Proofs are stored as standard detached
+   `.ots` files, so the reference client reads them. SHA-1 and Keccak operations are refused:
+   the calendars do not need them for Bitcoin and a proof through SHA-1 is not evidence.
+   RIPEMD-160 is accepted (one new dependency, `ripemd`) because real proofs from the public
+   calendars' history use it.
+5. **Verification never touches the network.** For OpenTimestamps the verifier replays the proof
+   and prints the Bitcoin block height and the Merkle root that block must have. The reader
+   compares, or hands over the 80-byte header: then Merkle root and proof of work are checked,
+   and the report says in so many words that the header's place in the Bitcoin chain is not.
+   Carrying Bitcoin headers or checkpoints in the verifier was rejected: it would be a second
+   trust anchor that ages.
+6. **The time-stamp token is read by hand** (`pqc-tsa`, feature `verify`): a strict DER reader
+   and the dozen structures of CMS `SignedData` that a token uses. The RustCrypto `cms` crate
+   exists only as a release candidate; `x509-cert`, `rsa`, `p256`, `p384`, `sha2` and `sha1`
+   (for the old `signingCertificate` attribute only) are stable, pass `cargo deny`, and do the
+   certificates and the signatures. RSA PKCS#1 v1.5 from 2048 bits and ECDSA P-256/P-384 are
+   verified; RSASSA-PSS is refused by name. A token is self-certifying unless the reader gives
+   a certificate to trust (`--tsa-cert`); the report prints the SHA-256 of the signer's
+   certificate either way. `viper-evidence` takes all of this behind its default feature `tsa`;
+   without it the crate verifies everything else and counts time-stamps as unchecked.
+7. **Defaults.** Calendars: the four public ones (`a.pool.opentimestamps.org`,
+   `b.pool.opentimestamps.org`, `a.pool.eternitywall.com`, `ots.btc.catallaxy.com`).
+   Authorities: `https://freetsa.org/tsr` and `http://timestamp.digicert.com`. The second was
+   added because FreeTSA answered every request with a rejection ("Error during serial number
+   generation") on the day this was written: one free authority is not a default one can rest
+   on. Plain HTTP is acceptable there: the token is signed, and what is sent is a digest.
+8. **The anchoring task cannot hurt the node.** It is off unless `anchors.enabled`. It is a
+   separate task that takes the state lock only to copy block hashes; every request has a
+   timeout (20 s), no redirect is followed, a failed service rests with a growing pause (up to
+   an hour), and a failure is a log line and `pqchain_anchor_failures_total{kind}`. Nothing in
+   consensus, block building or the API waits on it. Results are JSON files, one per window,
+   in `<data_dir>/anchors/`, written whole (temporary file, then rename); an older binary
+   ignores the directory. A token is verified against the digest before it is stored, and a
+   calendar's answer must parse as a proof of that digest.
+9. **An upgrade asks only known hosts.** A pending proof names the calendar to ask later, and
+   that name comes from a calendar's answer. The node follows it only if it is one of the
+   configured calendars, or `https` on a host under `ots_upgrade_hosts` (the public calendars'
+   domains). Otherwise a calendar could point the node at any address of the operator's network.
+10. **`viper-evidence-v1` stays.** `anchors` is an optional field; a 0.11 verifier ignores it
+    (unknown fields are ignored by rule) and still verifies the rest. Five checks are added
+    (39–43). A reader who passes a header or a certificate and gets a file without the matching
+    anchor gets a failure, not a silent pass.
+11. **By hand.** `pqcd anchor run <node.json>` (node stopped: it opens the chain store),
+    `pqcd anchor upgrade` and `pqcd anchor status` (files only: beside a running node too).
+
+### What it does not prove
+
+- A pending OpenTimestamps proof is a calendar's promise. Offline it cannot be told from a
+  proof that will never complete.
+- A complete proof ends in a Merkle root. Until somebody compares it with the Bitcoin block, it
+  is a claim. A proof with altered operations replays to another root, and only that
+  comparison shows it.
+- A time-stamp is the authority's word, under a classical signature and a certificate that
+  expires. No revocation is checked. It is the short-term witness; Bitcoin is the long-term one.
+- Neither says the history is the network's. They say *this block existed by then*. A forger
+  who had the old keys **and** anchored the forgery at the time is not excluded — but then the
+  keys were not old.
+- The state block `T` of a file is in an open window: its anchors do not exist yet. Only block
+  `H` is anchored.
+- Anchors exist from the first window a node anchored. Windows before `start_height`, or that
+  nobody anchored, have none, and cannot get one with an earlier date.
+
+### Consequences
+
+- The node makes outbound HTTPS requests when the operator turns this on: a new kind of traffic
+  for a validator. It belongs on a full node, not on a validator, and the network policy must
+  allow those hosts.
+- What leaves the node is a digest of public block hashes: nothing private.
+- Each node anchors for itself; two nodes of the same network produce different, equally valid
+  anchors of the same digest. Evidence from either verifies.
+- New dependencies in the verifier: `ripemd` always; `x509-cert`, `rsa`, `p256`, `p384`, `sha1`
+  with the `tsa` feature.
+- The free services have no service level. The design assumes any one of them is down.
+
+### Tests
+
+`crates/viper-evidence/src/tests/anchors.rs` (the published vector; real proofs from the
+OpenTimestamps client examples, one checked against the header of Bitcoin block 358391; real
+calendar answers for the vector digest; every tamper with its reason), `crates/pqc-tsa/src/token.rs`
+(a real token of DigiCert's public authority over the vector digest, a real rejection from
+FreeTSA, a toy authority for the rest), `crates/pqcd/src/anchors/tests.rs` (calendar and
+authority on the loopback: anchoring, upgrade, failures and pauses, the host rule),
+`crates/pqcd/tests/anchors_e2e.rs` (a node with anchoring on, evidence over HTTP and from the
+command line, `/v1/status`, metrics, `pqcd anchor`).

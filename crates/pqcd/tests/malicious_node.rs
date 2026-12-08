@@ -213,6 +213,7 @@ async fn withhold_precommit_halts_three_node_chain() -> Result<()> {
             genesis_accounts: Vec::new(),
             rate_limit: Default::default(),
             libp2p: Some(build_libp2p_for(own_idx)),
+            anchors: Default::default(),
             sender_budget: Default::default(),
             api: Default::default(),
         }
@@ -478,6 +479,7 @@ async fn spin_three_node_fixture_with_attack(
             genesis_accounts: Vec::new(),
             rate_limit: Default::default(),
             libp2p: Some(build_libp2p_for(own_idx)),
+            anchors: Default::default(),
             sender_budget: Default::default(),
             api: Default::default(),
         }

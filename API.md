@@ -231,6 +231,8 @@ The evidence file of an attestation (`viper-evidence-v1`, [specs/evidence.md](sp
 
 The state block of the file is the tip at the time of the request: the status in it is as of that block. `GET /v1/status` carries `evidence: { available, index_contiguous_from_genesis, index_height, validator_set_changes, gap_reason }`.
 
+**External anchors.** When the node has anchored the window of the attestation's block outside the chain (ADR-081), the file has an `anchors` object: `{ first_height, last_height, path, ots: [{ calendar, proof }], tsa: [{ url, token }] }` — the window, the Merkle path from the block to the window root, OpenTimestamps proofs (standard `.ots` bytes, hex) and RFC 3161 time-stamps (DER, hex). A window is anchored after its last block and an OpenTimestamps proof completes hours later, so the section appears, and improves, over time: ask again. `GET /v1/status` carries `anchors: { enabled, window_blocks, windows, last_window: { first_height, last_height } | null, ots_pending, ots_complete, tsa_tokens, last_run_unix, last_error }`; the three counts are null on a node that does not anchor. These are not the on-chain proof anchors of `/v1/proofs/{anchor_id}`.
+
 ### GET /v1/attestations/{id}
 
 Returns a finalized attestation record by attestation id (`tx_hash` of the original `attestation_create`).

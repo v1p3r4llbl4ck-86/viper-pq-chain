@@ -28,8 +28,9 @@ use pqc_types::ForkDigest;
 use crate::hashing;
 use crate::networks::known_network;
 use crate::report::{
-    AttestationReport, BatchReport, BlockReport, Check, CheckOutcome, CheckStatus, KeyReport,
-    NetworkReport, Report, RevocationReport, SignerReport, VerifyError, TRUST_LIMITS,
+    long_range_limit, AttestationReport, BatchReport, BlockReport, Check, CheckOutcome,
+    CheckStatus, KeyReport, NetworkReport, Report, RevocationReport, SignerReport, VerifyError,
+    TRUST_LIMITS,
 };
 use crate::types::{
     AccountEntry, AccountKeyEntry, AttestationEntry, AttestationStatusName, BatchProofFile,
@@ -104,6 +105,13 @@ pub struct VerifyOptions {
     /// Compare this document with the attested fingerprint (or with the
     /// document of the batch proof).
     pub document: Option<DocumentCheck>,
+    /// Bitcoin block headers to check the OpenTimestamps proofs against.
+    /// Each must be the block one of the proofs ends in.
+    pub bitcoin_headers: Vec<crate::ots::BitcoinHeader>,
+    /// Certificates (DER) the reader trusts for time-stamps: the signer
+    /// certificate of an authority, or a certification authority above it.
+    /// With any, at least one time-stamp of the file must lead to one.
+    pub tsa_trusted_certs: Vec<Vec<u8>>,
 }
 
 /// Parse a `viper-evidence-v1` file.
@@ -211,7 +219,7 @@ fn arr32(bytes: &[u8], check: Check, what: &str) -> Result<[u8; 32], VerifyError
 }
 
 #[derive(Default)]
-struct CheckLog {
+pub(crate) struct CheckLog {
     outcomes: Vec<CheckOutcome>,
 }
 
@@ -231,15 +239,15 @@ impl CheckLog {
         });
     }
 
-    fn passed(&mut self, check: Check) {
+    pub(crate) fn passed(&mut self, check: Check) {
         self.record(check, CheckStatus::Passed, None);
     }
 
-    fn passed_with(&mut self, check: Check, note: impl Into<String>) {
+    pub(crate) fn passed_with(&mut self, check: Check, note: impl Into<String>) {
         self.record(check, CheckStatus::Passed, Some(note.into()));
     }
 
-    fn skipped(&mut self, check: Check, why: impl Into<String>) {
+    pub(crate) fn skipped(&mut self, check: Check, why: impl Into<String>) {
         self.record(check, CheckStatus::Skipped, Some(why.into()));
     }
 }
@@ -1409,6 +1417,44 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
         }
     }
 
+    // ── External anchors of the block of the transaction ────────────────────
+    let anchors = crate::verify_anchors::check_anchors(
+        evidence.anchors.as_ref(),
+        &fork_digest,
+        included.height,
+        &included.hash,
+        options,
+        &mut log,
+        &mut warnings,
+    )?;
+    let block = block_report(
+        &inclusion.block,
+        &included,
+        &inclusion_signers,
+        inclusion_set,
+        &node_ids,
+    );
+    if let Some(anchors) = &anchors {
+        match anchors.existed_before_unix {
+            Some(unix) if unix < block.timestamp_unix_seconds => warnings.push(format!(
+                "the earliest anchor ({}) is BEFORE the time the block states ({}): the clock \
+                 of the proposer was ahead, or the time in the header is not to be relied on",
+                crate::report::unix_seconds_utc(unix),
+                crate::report::unix_seconds_utc(block.timestamp_unix_seconds)
+            )),
+            Some(_) => {}
+            None => warnings.push(
+                "the external anchors of this file give no time yet: see the external anchors \
+                 section"
+                    .to_string(),
+            ),
+        }
+    }
+    let mut trust_limits: Vec<String> = TRUST_LIMITS.iter().map(|s| (*s).to_string()).collect();
+    if let Some(limit) = trust_limits.get_mut(1) {
+        *limit = long_range_limit(anchors.as_ref());
+    }
+
     // ── Report ──────────────────────────────────────────────────────────────
     let attestation_report = AttestationReport {
         attestation_id: hex::encode(attestation_id),
@@ -1460,13 +1506,7 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
             genesis_file_sha256,
         },
         attestation: attestation_report,
-        block: block_report(
-            &inclusion.block,
-            &included,
-            &inclusion_signers,
-            inclusion_set,
-            &node_ids,
-        ),
+        block,
         state_block: block_report(&state.block, &tip, &state_signers, state_set, &node_ids),
         validator_set_changes: evidence
             .handoffs
@@ -1476,9 +1516,10 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
         keys,
         batch,
         document_matched,
+        anchors,
         checks: log.outcomes,
         warnings,
-        trust_limits: TRUST_LIMITS.to_vec(),
+        trust_limits,
     })
 }
 

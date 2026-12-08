@@ -169,6 +169,7 @@ fn budget_node_config(data_dir: &Path, max_txs: u32, window_secs: u64) -> NodeCo
         genesis_accounts: vec![sender_genesis()],
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: SenderBudgetConfig {
             max_txs_per_window: max_txs,
             window_secs,

@@ -27,7 +27,9 @@ pqc-state     = { path = "../pqc-state", default-features = false, features = ["
 pqc-mempool   = { path = "../pqc-mempool", default-features = false }
 pqc-consensus = { path = "../pqc-consensus", default-features = false }
 pqc-p2p       = { path = "../pqc-p2p", default-features = false, features = ["libp2p-backend"] }
-pqc-tsa       = { path = "../pqc-tsa" }
+# `verify`: a time-stamp obtained for an external anchor is checked against
+# the digest before it is stored (ADR-081).
+pqc-tsa       = { path = "../pqc-tsa", features = ["verify"] }
 pqc-hsm       = { path = "../pqc-hsm" }
 pqc-keystore  = { path = "../pqc-keystore" }
 # Evidence files (`viper-evidence-v1`): the node builds them with the types of
@@ -148,6 +150,7 @@ hybrid-kem-tls = [
 
 [dev-dependencies]
 pqc-consensus = { path = "../pqc-consensus", features = ["testing-utils"] }
+pqc-tsa = { path = "../pqc-tsa", features = ["testing"] }
 base64.workspace = true
 ciborium.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time"] }

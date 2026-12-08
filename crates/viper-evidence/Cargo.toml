@@ -10,6 +10,14 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[features]
+default = ["tsa"]
+# Verification of the RFC 3161 time-stamps among the external anchors of a
+# file (CMS, X.509, RSA and ECDSA: `pqc-tsa/verify`). On by default. Without
+# it the verifier still checks everything else, the OpenTimestamps proofs
+# included, and reports the time-stamps as not checked.
+tsa = ["dep:pqc-tsa"]
+
 [dependencies]
 # The verifier must be buildable without the node core. It MUST stay free of
 # any dependency on pqc-state / pqc-consensus / pqc-mempool / pqc-p2p / pqcd
@@ -18,13 +26,20 @@ path = "src/lib.rs"
 pqc-crypto = { path = "../pqc-crypto", features = ["pq-verifier"] }
 pqc-types = { path = "../pqc-types" }
 pqc-tx = { path = "../pqc-tx" }
+pqc-tsa = { path = "../pqc-tsa", features = ["verify"], optional = true }
 ciborium.workspace = true
 serde.workspace = true
 serde_json = "1"
 hex.workspace = true
 thiserror.workspace = true
 sha2 = "0.10"
+# RIPEMD-160 is one of the operations of an OpenTimestamps proof (the earliest
+# proofs commit to Bitcoin through an address hash).
+ripemd = "0.1"
 sha3.workspace = true
+
+[dev-dependencies]
+pqc-tsa = { path = "../pqc-tsa", features = ["testing"] }
 
 [lints]
 workspace = true

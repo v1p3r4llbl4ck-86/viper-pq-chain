@@ -171,6 +171,7 @@ fn single_node_config(data_dir: &Path, api_addr: &str, p2p_addr: &str) -> NodeCo
             client_ip_header: None,
         },
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: SenderBudgetConfig {
             max_txs_per_window: 0,
             window_secs: 60,

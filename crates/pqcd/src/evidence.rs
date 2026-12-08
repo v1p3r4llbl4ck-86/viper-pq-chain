@@ -558,5 +558,6 @@ pub fn build_evidence(
             validators,
         },
         batch_proof: None,
+        anchors: None,
     })
 }

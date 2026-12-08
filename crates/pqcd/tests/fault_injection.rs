@@ -236,6 +236,7 @@ fn producer_config(
         genesis_accounts: Vec::new(),
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }
@@ -281,6 +282,7 @@ fn follower_config(
         genesis_accounts: Vec::new(),
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }

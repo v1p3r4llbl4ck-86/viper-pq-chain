@@ -41,6 +41,50 @@ pub struct Evidence {
     /// Proof that a document is part of the batch this attestation anchors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_proof: Option<BatchProofFile>,
+    /// What ties the block of the transaction to something outside the
+    /// chain: a Bitcoin block (OpenTimestamps) and time-stamping
+    /// authorities (RFC 3161). Absent when the window of that block has not
+    /// been anchored (yet) by the node that made the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchors: Option<ExternalAnchors>,
+}
+
+/// External anchors of the window of blocks that holds the block of the
+/// transaction (`specs/evidence.md`, "External anchors").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalAnchors {
+    /// First and last block height of the anchored window, both included.
+    pub first_height: u64,
+    pub last_height: u64,
+    /// Sibling hashes from the leaf of the block of the transaction up to
+    /// the root of the window, lowest first (32 bytes each).
+    pub path: Vec<HexBytes>,
+    /// OpenTimestamps proofs of the window digest, one per calendar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ots: Vec<OtsAnchor>,
+    /// RFC 3161 time-stamps of the window digest, one per authority.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tsa: Vec<TsaAnchor>,
+}
+
+/// One OpenTimestamps proof.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OtsAnchor {
+    /// Where the node sent the digest. Not authenticated: a label.
+    pub calendar: String,
+    /// A detached OpenTimestamps proof file (what `ots verify` reads) whose
+    /// digest is the window digest.
+    pub proof: HexBytes,
+}
+
+/// One RFC 3161 time-stamp.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TsaAnchor {
+    /// Where the node asked. Not authenticated: a label.
+    pub url: String,
+    /// The `TimeStampResp` as the authority sent it (DER), or the
+    /// `TimeStampToken` inside it.
+    pub token: HexBytes,
 }
 
 /// What defines the network. The verifier derives the fork digest from it and

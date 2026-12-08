@@ -8,9 +8,13 @@
 //!   inclusion proof of one document of a batch is put inside, so the file
 //!   alone ties that document to the chain.
 //! - `pqcd evidence verify <evidence.json> [--file <document> |
-//!   --fingerprint <hex>] [--genesis <genesis.json>] [--json]` checks a file
-//!   with the `viper-evidence` crate alone: no node, no network. It exits
-//!   non-zero and names the check that failed.
+//!   --fingerprint <hex>] [--genesis <genesis.json>] [--bitcoin-header
+//!   <hex|file>]... [--tsa-cert <file>]... [--json]` checks a file with the
+//!   `viper-evidence` crate alone: no node, no network. It exits non-zero
+//!   and names the check that failed. The last two flags bear on the
+//!   external anchors of the file (ADR-081): a Bitcoin block header to
+//!   check an OpenTimestamps proof against, and a certificate the reader
+//!   trusts for time-stamps.
 //! - `pqcd evidence reindex <node-config.json>` rebuilds, with the node
 //!   stopped, the validator-set history index a node needs to serve
 //!   evidence.
@@ -27,12 +31,19 @@ pub const EVIDENCE_USAGE: &str = "Usage:
   pqcd evidence fetch --node <url> [--attestation <id>] [--batch-proof <proof.json>] \
 --out <evidence.json>
   pqcd evidence verify <evidence.json> [--file <document> | --fingerprint <hex>] \
-[--genesis <genesis.json>] [--json]
+[--genesis <genesis.json>] [--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--json]
   pqcd evidence reindex <node-config.json>
 
 fetch    asks a node for the evidence of an attestation and writes it to a file.
          --attestation may be left out when the batch proof names one.
 verify   checks an evidence file offline, against the network genesis alone.
+         --bitcoin-header  an 80-byte Bitcoin block header (160 hex characters, or a
+                           file with one per line): the block an OpenTimestamps proof
+                           of the file ends in. Its Merkle root and proof of work are
+                           checked; that it is in the Bitcoin chain is yours to check.
+         --tsa-cert        a certificate you trust for time-stamps (PEM or DER): the
+                           one of the authority, or of a certification authority
+                           above it. At least one time-stamp must lead to it.
 reindex  rebuilds the validator-set history index of a stopped node.";
 
 fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {
@@ -93,6 +104,8 @@ struct VerifyArgs {
     file: Option<PathBuf>,
     fingerprint: Option<String>,
     genesis: Option<PathBuf>,
+    bitcoin_headers: Vec<String>,
+    tsa_certs: Vec<PathBuf>,
     json: bool,
 }
 
@@ -103,6 +116,8 @@ fn parse_verify_args(args: &[String]) -> Result<VerifyArgs> {
     let mut file = None;
     let mut fingerprint = None;
     let mut genesis = None;
+    let mut bitcoin_headers = Vec::new();
+    let mut tsa_certs = Vec::new();
     let mut json = false;
     let mut i = 3;
     while i < args.len() {
@@ -124,6 +139,14 @@ fn parse_verify_args(args: &[String]) -> Result<VerifyArgs> {
                 genesis = Some(PathBuf::from(flag_value(args, i, arg)?));
                 i += 2;
             }
+            "--bitcoin-header" => {
+                bitcoin_headers.push(flag_value(args, i, arg)?.to_string());
+                i += 2;
+            }
+            "--tsa-cert" => {
+                tsa_certs.push(PathBuf::from(flag_value(args, i, arg)?));
+                i += 2;
+            }
             _ if arg.starts_with("--") => bail!("unknown flag: {arg}\n{EVIDENCE_USAGE}"),
             _ => {
                 if evidence.replace(PathBuf::from(arg)).is_some() {
@@ -142,8 +165,53 @@ fn parse_verify_args(args: &[String]) -> Result<VerifyArgs> {
         file,
         fingerprint,
         genesis,
+        bitcoin_headers,
+        tsa_certs,
         json,
     })
+}
+
+/// The Bitcoin block headers of `--bitcoin-header` values: each value is a
+/// header in hex, or a file with one header in hex per line (blank lines
+/// and lines that start with `#` are skipped).
+fn read_bitcoin_headers(values: &[String]) -> Result<Vec<viper_evidence::BitcoinHeader>> {
+    let mut headers = Vec::new();
+    for value in values {
+        let path = Path::new(value);
+        if path.is_file() {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("--bitcoin-header {value}: unreadable"))?;
+            for line in text.lines().map(str::trim) {
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                headers.push(
+                    viper_evidence::BitcoinHeader::from_hex(line)
+                        .map_err(|e| anyhow!("--bitcoin-header {value}: {e}"))?,
+                );
+            }
+        } else {
+            headers.push(
+                viper_evidence::BitcoinHeader::from_hex(value)
+                    .map_err(|e| anyhow!("--bitcoin-header: {e}"))?,
+            );
+        }
+    }
+    Ok(headers)
+}
+
+/// The certificates of `--tsa-cert` files, DER.
+fn read_tsa_certs(paths: &[PathBuf]) -> Result<Vec<Vec<u8>>> {
+    let mut certs = Vec::new();
+    for path in paths {
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("--tsa-cert {}: unreadable", path.display()))?;
+        certs.extend(
+            pqc_tsa::token::parse_certificates(&bytes)
+                .map_err(|e| anyhow!("--tsa-cert {}: {e}", path.display()))?,
+        );
+    }
+    Ok(certs)
 }
 
 /// Why `pqcd evidence verify` did not end in a verified report.
@@ -184,8 +252,20 @@ fn run_verify(args: &VerifyArgs) -> std::result::Result<Report, VerifyFailure> {
     let bytes = std::fs::read(&args.evidence).map_err(|e| {
         VerifyFailure::Usage(anyhow!("failed to read {}: {e}", args.evidence.display()))
     })?;
+    let bitcoin_headers =
+        read_bitcoin_headers(&args.bitcoin_headers).map_err(VerifyFailure::Usage)?;
+    let tsa_trusted_certs = read_tsa_certs(&args.tsa_certs).map_err(VerifyFailure::Usage)?;
     let evidence = parse_evidence(&bytes).map_err(VerifyFailure::Check)?;
-    verify(&evidence, &VerifyOptions { genesis, document }).map_err(VerifyFailure::Check)
+    verify(
+        &evidence,
+        &VerifyOptions {
+            genesis,
+            document,
+            bitcoin_headers,
+            tsa_trusted_certs,
+        },
+    )
+    .map_err(VerifyFailure::Check)
 }
 
 /// The network anchor of the report was compared with nothing: the build
@@ -355,6 +435,25 @@ async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
             "batch proof inside: document {} ({})",
             batch.document_index, batch.document_name
         );
+    }
+    match &report.anchors {
+        Some(anchors) => println!(
+            "external anchors: window {}..={}, {} time-stamp(s), {} OpenTimestamps proof(s) \
+             ({} complete)",
+            anchors.first_height,
+            anchors.last_height,
+            anchors.tsa.len(),
+            anchors.ots.len(),
+            anchors
+                .ots
+                .iter()
+                .filter(|o| o.status == "complete")
+                .count()
+        ),
+        None => println!(
+            "external anchors: none yet for block {} (fetch again later if the node anchors)",
+            report.block.height
+        ),
     }
     println!(
         "Check it anywhere, with no node and no network:\n  pqcd evidence verify {}{}",
@@ -547,6 +646,8 @@ mod tests {
                 file: Some(PathBuf::from("doc.pdf")),
                 fingerprint: None,
                 genesis: Some(PathBuf::from("g.json")),
+                bitcoin_headers: Vec::new(),
+                tsa_certs: Vec::new(),
                 json: true,
             }
         );

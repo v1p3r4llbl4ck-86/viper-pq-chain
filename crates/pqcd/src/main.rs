@@ -25,6 +25,8 @@
 //!   ask a node for the offline evidence file (`viper-evidence-v1`) of an attestation
 //! - `pqcd evidence verify <evidence.json> [--file <document> | --fingerprint <hex>] [--genesis <genesis.json>] [--json]` —
 //!   check an evidence file with no node and no network, against the network genesis alone
+//! - `pqcd anchor run|upgrade|status <node-config.json>` — anchor the block windows of a
+//!   node outside the chain (OpenTimestamps, RFC 3161), by hand (ADR-081)
 //! - `pqcd evidence reindex <node-config.json>` — rebuild the validator-set history index
 //!   of a stopped node (needed once on a node whose chain data predates the index)
 //! - `pqcd version`                     — print version
@@ -157,6 +159,7 @@ async fn main() -> Result<()> {
         },
         Some("batch") => cmd_batch(&args).await,
         Some("evidence") => cli::evidence::cmd_evidence(&args).await,
+        Some("anchor") => cli::anchor::cmd_anchor(&args).await,
         Some("wallet") => {
             match args.get(2).map(String::as_str) {
                 Some("create") => cmd_wallet_create(&args),
@@ -191,7 +194,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }

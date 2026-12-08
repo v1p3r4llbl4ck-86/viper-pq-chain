@@ -10,10 +10,27 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[features]
+default = []
+# Offline verification of a time-stamp token (`token` module): the CMS
+# signature, the signer certificate, an optional chain to a certificate the
+# caller trusts. Off by default so the two callers that only *encode* a
+# request (archival sidecar, cold storage) keep a crate with no dependency.
+verify = ["dep:x509-cert", "dep:rsa", "dep:p256", "dep:p384", "dep:sha2", "dep:sha1"]
+# A toy time-stamping authority (ECDSA P-256, self-signed) for tests of this
+# crate and of the crates that consume tokens. Never for production.
+testing = ["verify"]
+
 [dependencies]
-# No deps — the encoder is pure Rust over byte slices. Tagged-hash helpers
-# for callers that want to re-use the same domain-prefix pattern as the
-# rest of the codebase live in pqc-crypto, not here.
+# The encoder is pure Rust over byte slices and needs none of these.
+x509-cert = { version = "0.3", optional = true, default-features = false, features = ["std", "pem"] }
+rsa = { version = "0.10", optional = true, default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+p256 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa", "std"] }
+sha2 = { version = "0.11", optional = true, features = ["oid"] }
+# Only for the SHA-1 certificate hash of the old `signingCertificate`
+# attribute (RFC 2634) that some authorities still send.
+sha1 = { version = "0.11", optional = true }
 
 [lints]
 workspace = true

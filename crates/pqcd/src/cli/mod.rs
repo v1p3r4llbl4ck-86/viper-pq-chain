@@ -5,6 +5,7 @@
 //! not declare this directory, so nothing here contributes to the
 //! `pqcd` library API.
 
+pub mod anchor;
 pub mod ceremony;
 pub mod cold_storage;
 pub mod evidence;

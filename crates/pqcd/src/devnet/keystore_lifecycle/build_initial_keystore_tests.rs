@@ -83,6 +83,7 @@ fn node_config_with(devnet: DevnetConfig) -> NodeConfig {
         devnet,
         genesis_accounts: Vec::<GenesisAccountConfig>::new(),
         rate_limit: RateLimitConfig::default(),
+        anchors: Default::default(),
         sender_budget: SenderBudgetConfig::default(),
         api: ApiConfig::default(),
         libp2p: None,

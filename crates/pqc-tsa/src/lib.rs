@@ -44,6 +44,14 @@
 //! The reply DER is forwarded opaquely on both consumer sides — the
 //! chain does not verify the TST cryptographically on apply. That
 //! responsibility belongs to the auditor (SPEC-ARCHIVAL-001 §6.1).
+//!
+//! # Verifying a reply
+//!
+//! With the `verify` feature the [`token`] module checks a reply offline:
+//! the imprint, the CMS signature, the signer certificate, and (when the
+//! caller trusts a certificate) the chain up to it. The encoder above stays
+//! free of dependencies; the verifier brings `x509-cert`, `rsa`, `p256`,
+//! `p384` and `sha2`.
 
 #![forbid(unsafe_code)]
 // Indexes used in this module are all bounded by construction —
@@ -51,6 +59,13 @@
 // alternative `.get(n)` form adds runtime checks for cases that cannot
 // occur, hurting both readability and audit clarity.
 #![allow(clippy::indexing_slicing)]
+
+#[cfg(feature = "verify")]
+mod der;
+#[cfg(feature = "testing")]
+pub mod testing;
+#[cfg(feature = "verify")]
+pub mod token;
 
 /// SHA-256 OID (2.16.840.1.101.3.4.2.1) encoded as DER object identifier
 /// bytes (without the outer tag/length prefix).

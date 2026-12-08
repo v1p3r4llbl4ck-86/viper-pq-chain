@@ -254,6 +254,7 @@ async fn start_producer(data_dir: &Path) -> DevnetNodeHandle {
         genesis_accounts,
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     };

@@ -232,6 +232,11 @@ struct LiveNodeState {
     /// every committed block by `index_committed_block`. See
     /// `crate::evidence::index`.
     evidence_index: crate::evidence::index::ValidatorSetIndex,
+    /// Which block windows are anchored outside the chain (ADR-081): read
+    /// by the evidence builder. See `crate::anchors`.
+    anchor_index: crate::anchors::AnchorIndex,
+    /// What the anchoring task last reported, for `/v1/status` and metrics.
+    anchor_status: crate::anchors::SharedAnchorStatus,
 }
 
 /// ADR-054 §Stage 4 — outcome of a single `import_remote_block` call.
@@ -1019,13 +1024,23 @@ impl LiveNodeState {
         &self,
         attestation_id: &[u8; 32],
     ) -> std::result::Result<viper_evidence::Evidence, crate::evidence::EvidenceError> {
-        crate::evidence::build_evidence(
+        let mut evidence = crate::evidence::build_evidence(
             &self.config,
             &self.state,
             &self.disk,
             &self.evidence_index,
             attestation_id,
-        )
+        )?;
+        // External anchors of the block of the transaction, when its window
+        // has any. Their absence never fails the evidence.
+        let chain = self.disk.chain();
+        evidence.anchors = crate::anchors::evidence_anchors(
+            &self.anchor_index,
+            self.state.fork_digest().as_bytes(),
+            evidence.inclusion.block.header.height,
+            |height| chain.get_metadata_by_height(height).map(|m| m.block_hash.0),
+        );
+        Ok(evidence)
     }
 
     /// Tell the evidence index of the block just committed: the tip of the
@@ -1784,6 +1799,12 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
     // cold-start check) so the libp2p Swarm is available to bootstrap
     // from a peer via `/viper/<chain>/snapshot/1.0.0`.
 
+    let anchor_status: crate::anchors::SharedAnchorStatus =
+        Arc::new(std::sync::Mutex::new(crate::anchors::AnchorStatus {
+            enabled: config.anchors.enabled,
+            window_blocks: config.anchors.window_blocks,
+            ..Default::default()
+        }));
     let state = Arc::new(Mutex::new(LiveNodeState {
         config: config.clone(),
         fee_params: config.fee_params.clone(),
@@ -1825,7 +1846,35 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         ),
         chain_size_samples: VecDeque::new(),
         evidence_index,
+        anchor_index: crate::anchors::AnchorIndex::new(&config.data_dir),
+        anchor_status: anchor_status.clone(),
     }));
+
+    // External anchors (ADR-081), only when the operator turned them on. A
+    // configuration the anchorer cannot use is logged and the node starts
+    // without them: anchoring is never a reason not to run.
+    if config.anchors.enabled {
+        let network = {
+            let guard = state.lock().await;
+            crate::anchors::AnchorNetwork {
+                chain_id: String::from_utf8_lossy(guard.state.chain_id()).into_owned(),
+                fork_digest: *guard.state.fork_digest().as_bytes(),
+            }
+        };
+        match crate::anchors::Anchorer::new(config.anchors.clone(), network, &config.data_dir, true)
+        {
+            Ok(anchorer) => tasks.push(tokio::spawn(anchor_task::anchor_loop(
+                state.clone(),
+                shutdown_rx.clone(),
+                anchorer,
+                anchor_status,
+            ))),
+            Err(e) => tracing::error!(
+                error = %format!("{e:#}"),
+                "anchors: external anchoring is NOT running"
+            ),
+        }
+    }
 
     // TASK-135 step 11: inbound-block consumer. Decoded Block envelopes
     // arrive from the swarm driver via `inbound_block_rx`; we compare
@@ -2034,6 +2083,8 @@ use metrics::*;
 
 // ── GET /v1/proofs/{anchor_id} ────────────────────────────────────────────────
 // Handler moved to crates/pqcd/src/devnet/proof_anchor.rs (2026-05-10).
+mod anchor_task;
+
 mod proof_anchor;
 use proof_anchor::handle_get_proof_anchor;
 

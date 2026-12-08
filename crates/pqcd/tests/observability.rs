@@ -84,6 +84,7 @@ fn metrics_node_config(data_dir: &Path, p2p_addr: &str, api_addr: &str) -> NodeC
         genesis_accounts: Vec::new(),
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }

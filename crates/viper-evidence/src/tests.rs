@@ -35,6 +35,8 @@ use crate::verify::{rules_version_at, verify, DocumentCheck, GenesisFile, Verify
 use crate::witness::{verify_category_witness, verify_witness, witness_root, WitnessError};
 use crate::HexBytes;
 
+mod anchors;
+
 const HANDOFF_HEIGHT: u64 = 3;
 const INCLUSION_HEIGHT: u64 = 5;
 const STATE_HEIGHT: u64 = 8;
@@ -662,6 +664,7 @@ fn build(scenario: &Scenario) -> Evidence {
         batch_proof: (scenario.tx.with_batch
             && scenario.tx.msg_type == MsgType::AttestationCreateLt as u16)
             .then(|| batch_proof(attestation_id, "viper-evidence-test")),
+        anchors: None,
     }
 }
 
@@ -768,7 +771,12 @@ fn long_term_attestation_with_batch_proof_verifies() {
         [
             "network.known",
             "network.genesis_file",
-            "document.fingerprint"
+            "document.fingerprint",
+            "anchors.window",
+            "anchors.ots",
+            "anchors.bitcoin_header",
+            "anchors.tsa",
+            "anchors.tsa_trust"
         ]
     );
     // An unknown network without a genesis file is called out.

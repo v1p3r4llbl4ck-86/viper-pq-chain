@@ -71,6 +71,121 @@ pub struct NodeConfig {
     /// Swarm in parallel. Full HTTP-path removal happens in TASK-141 cutover.
     #[serde(default)]
     pub libp2p: Option<Libp2pConfig>,
+    /// External anchors (ADR-081): windows of block hashes given to public
+    /// OpenTimestamps calendars and to RFC 3161 time-stamping authorities,
+    /// so that evidence files carry a time that does not depend on this
+    /// network. Absent or `{}`: nothing is sent anywhere.
+    #[serde(default)]
+    pub anchors: AnchorsConfig,
+}
+
+/// External anchors of the chain (ADR-081, `specs/evidence.md`).
+///
+/// Off by default: a node contacts no outside service unless its operator
+/// says so. Nothing here touches consensus: the work runs in a task of its
+/// own, and a service that is slow, down or wrong costs a log line and a
+/// counter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnchorsConfig {
+    /// Run the anchoring task inside the node. Default: false. `pqcd anchor
+    /// run` uses the rest of this section whatever this says.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Blocks per window: window `k` holds the heights `k * window_blocks +
+    /// 1` to `(k + 1) * window_blocks`, and is anchored once its last block
+    /// is committed. Default: 600.
+    #[serde(default = "default_anchor_window_blocks")]
+    pub window_blocks: u64,
+    /// Windows that end below this height are left alone (a node that turns
+    /// anchoring on late need not anchor its whole past). Default: 0.
+    #[serde(default)]
+    pub start_height: u64,
+    /// OpenTimestamps calendars the digest of each window is sent to
+    /// (`POST <url>/digest`). Empty: no OpenTimestamps anchor.
+    #[serde(default = "default_ots_calendars")]
+    pub ots_calendars: Vec<String>,
+    /// Host name endings a pending proof may be completed from, besides the
+    /// calendars above: a calendar answers with the URL of the server that
+    /// will hold the Bitcoin attestation, and only `https` URLs on these
+    /// hosts are followed.
+    #[serde(default = "default_ots_upgrade_hosts")]
+    pub ots_upgrade_hosts: Vec<String>,
+    /// RFC 3161 time-stamping authorities the digest of each window is sent
+    /// to. Empty: no time-stamp.
+    #[serde(default = "default_tsa_urls")]
+    pub tsa_urls: Vec<String>,
+    /// How often the task looks for windows to anchor, seconds. Default: 60.
+    #[serde(default = "default_anchor_poll_secs")]
+    pub poll_interval_secs: u64,
+    /// How often pending OpenTimestamps proofs are asked for their Bitcoin
+    /// attestation, seconds. Default: 1800 (Bitcoin confirms in hours).
+    #[serde(default = "default_anchor_upgrade_secs")]
+    pub upgrade_interval_secs: u64,
+    /// Time allowed to one request to an outside service, seconds.
+    /// Default: 20.
+    #[serde(default = "default_anchor_timeout_secs")]
+    pub request_timeout_secs: u64,
+    /// Windows anchored in one pass, newest first. Default: 4.
+    #[serde(default = "default_anchor_windows_per_run")]
+    pub max_windows_per_run: u32,
+}
+
+fn default_anchor_window_blocks() -> u64 {
+    600
+}
+fn default_ots_calendars() -> Vec<String> {
+    [
+        "https://a.pool.opentimestamps.org",
+        "https://b.pool.opentimestamps.org",
+        "https://a.pool.eternitywall.com",
+        "https://ots.btc.catallaxy.com",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+fn default_ots_upgrade_hosts() -> Vec<String> {
+    // The calendars the reference client trusts by default.
+    [
+        ".calendar.opentimestamps.org",
+        ".calendar.eternitywall.com",
+        ".calendar.catallaxy.com",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+fn default_tsa_urls() -> Vec<String> {
+    ["https://freetsa.org/tsr", "http://timestamp.digicert.com"]
+        .map(String::from)
+        .to_vec()
+}
+fn default_anchor_poll_secs() -> u64 {
+    60
+}
+fn default_anchor_upgrade_secs() -> u64 {
+    1_800
+}
+fn default_anchor_timeout_secs() -> u64 {
+    20
+}
+fn default_anchor_windows_per_run() -> u32 {
+    4
+}
+
+impl Default for AnchorsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            window_blocks: default_anchor_window_blocks(),
+            start_height: 0,
+            ots_calendars: default_ots_calendars(),
+            ots_upgrade_hosts: default_ots_upgrade_hosts(),
+            tsa_urls: default_tsa_urls(),
+            poll_interval_secs: default_anchor_poll_secs(),
+            upgrade_interval_secs: default_anchor_upgrade_secs(),
+            request_timeout_secs: default_anchor_timeout_secs(),
+            max_windows_per_run: default_anchor_windows_per_run(),
+        }
+    }
 }
 
 /// Phase 8 libp2p transport configuration — ADR-041.

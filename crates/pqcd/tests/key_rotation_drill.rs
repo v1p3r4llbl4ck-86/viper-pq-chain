@@ -195,6 +195,7 @@ fn producer_config(data_dir: &Path, p2p_addr: &str) -> NodeConfig {
             client_ip_header: None,
         },
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: SenderBudgetConfig {
             max_txs_per_window: 0, // disabled
             window_secs: 60,

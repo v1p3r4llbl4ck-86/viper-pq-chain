@@ -87,6 +87,7 @@ fn rate_limited_node_config(
             client_ip_header: None,
         },
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }

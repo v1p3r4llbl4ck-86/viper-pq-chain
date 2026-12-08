@@ -231,6 +231,7 @@ The schema mirrors `deploy/ansible/roles/configure/templates/node-config.json.j2
 | `genesis_accounts` | array | One entry per validator (§6.4.1). |
 | `rate_limit` | object | `{ max_requests_per_window: 100, window_secs: 60 }`. |
 | `sender_budget` | object | `{ max_admits_per_window: 50, window_secs: 60 }`. |
+| `anchors` | object | Optional; external anchors (ADR-081), off by default. `{ enabled: false, window_blocks: 600, start_height: 0, ots_calendars: [...], ots_upgrade_hosts: [...], tsa_urls: [...], poll_interval_secs: 60, upgrade_interval_secs: 1800, request_timeout_secs: 20, max_windows_per_run: 4 }`. Not part of consensus: nodes of one network may differ. |
 | `libp2p` | object | Per-role binding (§5). |
 
 Per-role differences:

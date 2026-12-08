@@ -175,6 +175,7 @@ fn source_node_config(data_dir: &Path, p2p_listen_addr: &str) -> NodeConfig {
         genesis_accounts: Vec::new(),
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }
@@ -214,6 +215,7 @@ fn cold_start_follower_config(
         genesis_accounts: Vec::new(),
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }
@@ -765,6 +767,7 @@ fn source_node_libp2p_config(
             validator_peer_ids: Vec::new(),
             identity: Default::default(),
         }),
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }
@@ -817,6 +820,7 @@ fn cold_start_follower_libp2p_config(
             validator_peer_ids: Vec::new(),
             identity: Default::default(),
         }),
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }

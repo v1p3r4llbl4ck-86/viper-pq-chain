@@ -47,6 +47,11 @@ pub enum Check {
     BatchProof,
     BatchAnchored,
     DocumentFingerprint,
+    AnchorsWindow,
+    AnchorsOts,
+    AnchorsBitcoinHeader,
+    AnchorsTsa,
+    AnchorsTsaTrust,
 }
 
 impl Check {
@@ -90,6 +95,11 @@ impl Check {
         Check::BatchProof,
         Check::BatchAnchored,
         Check::DocumentFingerprint,
+        Check::AnchorsWindow,
+        Check::AnchorsOts,
+        Check::AnchorsBitcoinHeader,
+        Check::AnchorsTsa,
+        Check::AnchorsTsaTrust,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -132,6 +142,11 @@ impl Check {
             Check::BatchProof => "batch.proof",
             Check::BatchAnchored => "batch.anchored",
             Check::DocumentFingerprint => "document.fingerprint",
+            Check::AnchorsWindow => "anchors.window",
+            Check::AnchorsOts => "anchors.ots",
+            Check::AnchorsBitcoinHeader => "anchors.bitcoin_header",
+            Check::AnchorsTsa => "anchors.tsa",
+            Check::AnchorsTsaTrust => "anchors.tsa_trust",
         }
     }
 
@@ -182,6 +197,19 @@ impl Check {
             Check::BatchProof => "the document leads to the batch root",
             Check::BatchAnchored => "the attestation anchors that batch root",
             Check::DocumentFingerprint => "the document given is the one attested",
+            Check::AnchorsWindow => {
+                "the block of the transaction leads to the digest of the anchored window"
+            }
+            Check::AnchorsOts => "each OpenTimestamps proof is a proof of that digest",
+            Check::AnchorsBitcoinHeader => {
+                "the Bitcoin block header given holds the Merkle root a proof ends in"
+            }
+            Check::AnchorsTsa => {
+                "each time-stamp is over that digest and is signed by the certificate it carries"
+            }
+            Check::AnchorsTsaTrust => {
+                "each time-stamp certificate leads to a certificate the reader trusts"
+            }
         }
     }
 }
@@ -320,6 +348,86 @@ pub struct BatchReport {
     pub count: usize,
 }
 
+/// A Bitcoin attestation at the end of an OpenTimestamps proof.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BitcoinAttestationReport {
+    /// The Bitcoin block the proof ends in.
+    pub height: u64,
+    /// The Merkle root that block must have, as Bitcoin software shows it.
+    pub merkle_root: String,
+    /// A block header with that Merkle root was given and carries the
+    /// proof of work it states.
+    pub header_checked: bool,
+    /// Hash of the header given: compare it with the hash of block `height`
+    /// on a Bitcoin node or explorer you trust.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_hash: Option<String>,
+    /// Time in the header given, Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_time_unix: Option<u64>,
+}
+
+/// One OpenTimestamps proof of the window digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OtsReport {
+    /// Where the node sent the digest (a label, not authenticated).
+    pub calendar: String,
+    /// `complete` (the proof ends in a Bitcoin block) or `pending` (the
+    /// calendar has not been confirmed by Bitcoin yet: proves nothing).
+    pub status: &'static str,
+    pub bitcoin: Vec<BitcoinAttestationReport>,
+    /// Calendars that still owe a Bitcoin attestation.
+    pub pending: Vec<String>,
+}
+
+/// One RFC 3161 time-stamp of the window digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TsaReport {
+    /// Where the node asked (a label, not authenticated).
+    pub url: String,
+    /// The time the authority states, UTC.
+    pub gen_time: String,
+    pub gen_time_unix: u64,
+    /// The token is over the window digest and its signature verifies with
+    /// the certificate it carries. Always `true` in a report.
+    pub signature_valid: bool,
+    pub signature_algorithm: String,
+    /// Subject and issuer of the certificate that signed.
+    pub signer_subject: String,
+    pub signer_issuer: String,
+    /// SHA-256 of that certificate: what to compare with the authority's
+    /// published certificate.
+    pub signer_cert_sha256: String,
+    pub serial: String,
+    pub policy: String,
+    /// The trusted certificate the signer leads to, when trusted
+    /// certificates were given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trusted_by: Option<String>,
+}
+
+/// What ties the block of the transaction to something outside the chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AnchorsReport {
+    pub first_height: u64,
+    pub last_height: u64,
+    pub window_root: String,
+    /// The SHA-256 digest that was anchored.
+    pub digest: String,
+    pub ots: Vec<OtsReport>,
+    pub tsa: Vec<TsaReport>,
+    /// Time-stamps in the file that this build could not check (built
+    /// without the `tsa` feature).
+    pub tsa_unchecked: usize,
+    /// The earliest time by which the block is shown to have existed: the
+    /// earliest time-stamp, or the time of a checked Bitcoin header.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub existed_before_unix: Option<u64>,
+    /// What gives that time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub existed_before_source: Option<String>,
+}
+
 /// The outcome of a successful verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
@@ -339,25 +447,88 @@ pub struct Report {
     pub batch: Option<BatchReport>,
     /// A local document or fingerprint was given and it matched.
     pub document_matched: bool,
+    /// External anchors of the block of the transaction; absent when the
+    /// file carries none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchors: Option<AnchorsReport>,
     pub checks: Vec<CheckOutcome>,
     /// Things that did not fail the verification but a reader should know.
     pub warnings: Vec<String>,
     /// What this verification does not establish.
-    pub trust_limits: Vec<&'static str>,
+    pub trust_limits: Vec<String>,
 }
 
-/// What no evidence file can establish by itself. Shown with every report.
+/// What no evidence file can establish by itself, when it carries no
+/// external anchor. Shown with every report; with anchors the second entry
+/// is replaced by [`long_range_limit`].
 pub const TRUST_LIMITS: &[&str] = &[
     "The root of trust is the genesis validator set and the ML-DSA signatures that finalize \
      blocks. Check that the genesis is the right one: a known network name, or a genesis file \
      from a source you trust.",
     "A quorum of the keys of a past validator set could sign an alternative history \
-     (long-range attack). Nothing outside the chain anchors it yet.",
+     (long-range attack). Nothing outside the chain anchors this file: it carries no external \
+     anchor. The node anchors blocks in windows, some time after they are made; ask for the \
+     evidence again later.",
     "The status (active or revoked) is as of the state block in the file, not as of today.",
     "The testnet is run by a single operator.",
 ];
 
-fn unix_seconds_utc(seconds: u64) -> String {
+/// The long-range limit, as far as the anchors of this file narrow it.
+pub fn long_range_limit(anchors: Option<&AnchorsReport>) -> String {
+    let Some(anchors) = anchors else {
+        return TRUST_LIMITS.get(1).copied().unwrap_or_default().to_string();
+    };
+    let mut text = String::from(
+        "A quorum of the keys of a past validator set could sign an alternative history \
+         (long-range attack). ",
+    );
+    let complete = anchors.ots.iter().any(|o| o.status == "complete");
+    let header_checked = anchors
+        .ots
+        .iter()
+        .flat_map(|o| &o.bitcoin)
+        .any(|b| b.header_checked);
+    match anchors.existed_before_unix {
+        Some(unix) => {
+            text.push_str(&format!(
+                "The anchors bound it: the block of the attestation existed before {} ({}), so \
+                 a forged history would have had to be made, and anchored, by then. ",
+                unix_seconds_utc(unix),
+                anchors.existed_before_source.as_deref().unwrap_or("anchor")
+            ));
+        }
+        None if complete => text.push_str(
+            "The OpenTimestamps proof bounds it at the Bitcoin block it names, once you check \
+             that block: give its header with --bitcoin-header. ",
+        ),
+        None => text.push_str(
+            "The anchors of this file do not bound it yet: the OpenTimestamps proof is pending \
+             (Bitcoin has not confirmed it) and there is no verified time-stamp. Ask for the \
+             evidence again in a few hours. ",
+        ),
+    }
+    if !anchors.tsa.is_empty() {
+        text.push_str(
+            "A time-stamp is worth the trust you put in the certificate that signed it: compare \
+             the fingerprint above with the one the authority publishes; revocation of that \
+             certificate is not checked. ",
+        );
+    }
+    if complete {
+        text.push_str(if header_checked {
+            "The Bitcoin header given carries real proof of work, but that it is the block at \
+             that height of the Bitcoin chain is for you to check, on a Bitcoin node or with \
+             independent explorers."
+        } else {
+            "The Bitcoin anchor holds once you check that the block at that height has the \
+             Merkle root shown above, on a Bitcoin node or with independent explorers."
+        });
+    }
+    text.trim_end().to_string()
+}
+
+/// A Unix time as `YYYY-MM-DDThh:mm:ssZ`.
+pub fn unix_seconds_utc(seconds: u64) -> String {
     // Civil-from-days (proleptic Gregorian), no time-zone database needed.
     let days = seconds / 86_400;
     let rem = seconds % 86_400;
@@ -528,6 +699,120 @@ impl Report {
             }
         );
         let _ = writeln!(out);
+        let _ = writeln!(out, "external anchors:");
+        match &self.anchors {
+            None => {
+                let _ = writeln!(
+                    out,
+                    "  none in this file: the window of block {} is not anchored (yet)",
+                    b.height
+                );
+            }
+            Some(anchors) => {
+                let _ = writeln!(
+                    out,
+                    "  window:       blocks {} to {}, root {}",
+                    anchors.first_height, anchors.last_height, anchors.window_root
+                );
+                let _ = writeln!(out, "  digest:       {} (SHA-256)", anchors.digest);
+                match (anchors.existed_before_unix, &anchors.existed_before_source) {
+                    (Some(unix), Some(source)) => {
+                        let _ = writeln!(
+                            out,
+                            "  proves:       block {} existed before {} ({source}){}",
+                            b.height,
+                            unix_seconds_utc(unix),
+                            match unix.checked_sub(b.timestamp_unix_seconds) {
+                                Some(after) =>
+                                    format!(", {} after its own block time", duration_text(after)),
+                                None => ", which is BEFORE its own block time".to_string(),
+                            }
+                        );
+                    }
+                    _ => {
+                        let _ =
+                            writeln!(out, "  proves:       no time yet (see each anchor below)");
+                    }
+                }
+                for ots in &anchors.ots {
+                    let _ = writeln!(
+                        out,
+                        "  OpenTimestamps ({}): {}",
+                        ots.calendar,
+                        if ots.status == "complete" {
+                            "COMPLETE"
+                        } else {
+                            "PENDING, proves nothing until Bitcoin confirms it"
+                        }
+                    );
+                    for bitcoin in &ots.bitcoin {
+                        let _ = writeln!(
+                            out,
+                            "    the digest is in Bitcoin block {} if that block has Merkle root",
+                            bitcoin.height
+                        );
+                        let _ = writeln!(out, "    {}", bitcoin.merkle_root);
+                        match (&bitcoin.block_hash, bitcoin.block_time_unix) {
+                            (Some(hash), Some(time)) if bitcoin.header_checked => {
+                                let _ = writeln!(
+                                    out,
+                                    "    header given: Merkle root matches, proof of work valid, \
+                                     time {}",
+                                    unix_seconds_utc(time)
+                                );
+                                let _ = writeln!(
+                                    out,
+                                    "    check that Bitcoin block {} has hash {hash}",
+                                    bitcoin.height
+                                );
+                            }
+                            _ => {
+                                let _ = writeln!(
+                                    out,
+                                    "    not checked against a header (--bitcoin-header <hex>)"
+                                );
+                            }
+                        }
+                    }
+                    for uri in &ots.pending {
+                        let _ = writeln!(out, "    waiting for {uri}");
+                    }
+                }
+                for tsa in &anchors.tsa {
+                    let _ = writeln!(
+                        out,
+                        "  time-stamp ({}): signature valid, {}",
+                        tsa.url, tsa.signature_algorithm
+                    );
+                    let _ = writeln!(
+                        out,
+                        "    the digest existed before {} (genTime)",
+                        unix_seconds_utc(tsa.gen_time_unix)
+                    );
+                    let _ = writeln!(out, "    signed by:   {}", tsa.signer_subject);
+                    let _ = writeln!(out, "    issued by:   {}", tsa.signer_issuer);
+                    let _ = writeln!(out, "    certificate: sha256 {}", tsa.signer_cert_sha256);
+                    let _ = writeln!(
+                        out,
+                        "    trust:       {}",
+                        match &tsa.trusted_by {
+                            Some(anchor) => format!("leads to the trusted certificate {anchor}"),
+                            None => "NOT checked: no trusted certificate given (--tsa-cert); \
+                                     the certificate above is the one inside the token"
+                                .to_string(),
+                        }
+                    );
+                }
+                if anchors.tsa_unchecked > 0 {
+                    let _ = writeln!(
+                        out,
+                        "  {} time-stamp(s) NOT checked: this build has no time-stamp verifier",
+                        anchors.tsa_unchecked
+                    );
+                }
+            }
+        }
+        let _ = writeln!(out);
         let _ = writeln!(out, "checks:");
         for check in &self.checks {
             let _ = writeln!(
@@ -561,6 +846,16 @@ impl Report {
     }
 }
 
+/// A span of seconds for a person: `45 s`, `12 min`, `3 h 5 min`, `2 d 4 h`.
+fn duration_text(seconds: u64) -> String {
+    match seconds {
+        0..=119 => format!("{seconds} s"),
+        120..=7_199 => format!("{} min", seconds / 60),
+        7_200..=172_799 => format!("{} h {} min", seconds / 3_600, seconds % 3_600 / 60),
+        _ => format!("{} d {} h", seconds / 86_400, seconds % 86_400 / 3_600),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,6 +872,6 @@ mod tests {
     fn check_names_are_unique_and_listed() {
         let names: std::collections::HashSet<&str> = Check::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(names.len(), Check::ALL.len());
-        assert_eq!(Check::ALL.len(), 38);
+        assert_eq!(Check::ALL.len(), 43);
     }
 }

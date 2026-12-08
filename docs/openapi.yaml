@@ -1286,6 +1286,51 @@ components:
               type: string
               nullable: true
               description: Why the index is not complete, when it is not.
+        anchors:
+          type: object
+          description: >
+            External anchors (ADR-081, since v0.12.0): block windows
+            committed outside the chain through OpenTimestamps (Bitcoin)
+            and RFC 3161 time-stamping authorities. Not the on-chain proof
+            anchors of /v1/proofs/{anchor_id}.
+          properties:
+            enabled:
+              type: boolean
+              description: This node anchors by itself.
+            window_blocks:
+              type: integer
+              format: int64
+            windows:
+              type: integer
+              description: Windows that have an anchor file on this node.
+            last_window:
+              type: object
+              nullable: true
+              description: The newest anchored window.
+              properties:
+                first_height:
+                  type: integer
+                  format: int64
+                last_height:
+                  type: integer
+                  format: int64
+            ots_pending:
+              type: integer
+              nullable: true
+              description: OpenTimestamps proofs waiting for a Bitcoin block. Null when the node does not anchor.
+            ots_complete:
+              type: integer
+              nullable: true
+            tsa_tokens:
+              type: integer
+              nullable: true
+            last_run_unix:
+              type: integer
+              format: int64
+              nullable: true
+            last_error:
+              type: string
+              nullable: true
 
     EvidenceFile:
       type: object
@@ -1316,6 +1361,50 @@ components:
           description: >
             The tip block with the account, the attestation record and the
             validator records, each with a witness against its state root.
+        batch_proof:
+          type: object
+          description: A `viper-batch-proof-v1` file, when one was added by the client.
+        anchors:
+          type: object
+          description: >
+            External anchors of the window of the transaction's block
+            (since v0.12.0); absent while the node has none for it.
+          required: [first_height, last_height, path]
+          properties:
+            first_height:
+              type: integer
+              format: int64
+            last_height:
+              type: integer
+              format: int64
+            path:
+              type: array
+              description: Sibling hashes from the block's leaf to the window root, bottom up.
+              items:
+                type: string
+                pattern: "^[0-9a-f]{64}$"
+            ots:
+              type: array
+              items:
+                type: object
+                required: [calendar, proof]
+                properties:
+                  calendar:
+                    type: string
+                  proof:
+                    type: string
+                    description: A detached OpenTimestamps proof (`.ots` bytes), hex.
+            tsa:
+              type: array
+              items:
+                type: object
+                required: [url, token]
+                properties:
+                  url:
+                    type: string
+                  token:
+                    type: string
+                    description: An RFC 3161 TimeStampResp or token, DER, hex.
 
     BlockResponse:
       type: object

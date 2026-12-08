@@ -71,8 +71,8 @@ see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 | `crates/pqc-crypto` | FIPS 203/204/205 primitives, algorithm registry, verifiers | Apache-2.0 |
 | `crates/pqc-types`, `pqc-tx` | protocol types, transaction envelope, deterministic CBOR, validation | Apache-2.0 |
 | `crates/pqc-light-client` | sync-committee light client (SPEC-LIGHT-CLIENT-001) — verify headers without a node | Apache-2.0 |
-| `crates/viper-evidence` | offline verifier of evidence files (`viper-evidence-v1`, [specs/evidence.md](specs/evidence.md)): an attestation checked against the genesis validators with no node | Apache-2.0 |
-| `crates/pqc-keystore`, `pqc-tsa` | wallet keystore (SPEC-WALLET-001); RFC 3161 DER encoder | Apache-2.0 |
+| `crates/viper-evidence` | offline verifier of evidence files (`viper-evidence-v1`, [specs/evidence.md](specs/evidence.md)): an attestation checked against the genesis validators with no node; external anchors of the chain (OpenTimestamps proofs, RFC 3161 time-stamps) checked offline | Apache-2.0 |
+| `crates/pqc-keystore`, `pqc-tsa` | wallet keystore (SPEC-WALLET-001); RFC 3161 requests and offline verification of time-stamp tokens | Apache-2.0 |
 | `crates/pqc-consensus`, `pqc-state`, `pqc-mempool`, `pqc-p2p` | BFT consensus, Merkle state, admission, libp2p transport with ML-KEM-768 sessions | BUSL-1.1 |
 | `crates/pqcd` | the node binary: `devnet-serve`, `ceremony`, snapshots, cold storage, wallet | BUSL-1.1 |
 | `crates/pqc-hsm`, `viper-archival-sidecar` | signer backends (SoftHSM); RFC 3161 archival overlay | BUSL-1.1 |

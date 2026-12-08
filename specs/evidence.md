@@ -53,7 +53,8 @@ One JSON object (RFC 8259), UTF-8. Conventions:
                  "account":     { "record": ACCOUNT,     "witness": WITNESS },
                  "attestation": { "record": ATTESTATION, "witness": WITNESS },
                  "validators":  VALIDATORS },
-  "batch_proof"?: BATCH_PROOF }
+  "batch_proof"?: BATCH_PROOF,
+  "anchors"?:     ANCHORS }
 ```
 
 | Object | Fields |
@@ -66,6 +67,7 @@ One JSON object (RFC 8259), UTF-8. Conventions:
 | `ACCOUNT` | `address`: hex32 · `balance`: decimal string · `nonce`: u64 · `keys`: array of `{ alg_id: u16, key_version: u32, valid_from_height: u64, status: "pending", "active" or "revoked", allowed_tx_types: u32, public_key: hex }` · `policy_version`: u32 · `policy_hash?`: hex32 · `verifier_template_id`: u16 · `auth_data`: hex |
 | `ATTESTATION` | `attestation_id`, `attester`, `subject`: hex32 · `attestation_type`: u16 · `content_hash`, `schema_id`: hex32 · `metadata_hash?`: hex32 · `anchor_height`: u64 · `expires_at_height?`: u64 · `status`: `active` or `revoked` · `revocation?`: `{ revoked_at_height: u64, revoker: hex32, revocation_reason_hash?: hex32 }` · `long_term?`: `{ fingerprint_alg: "sha3-384", "sha-384", "sha3-512" or "sha-512", fingerprint: hex, sig_alg_id: u16, sig_key_version: u32, cosig_alg_id: u16, cosig_key_version: u32 }` |
 | `BATCH_PROOF` | a `viper-batch-proof-v1` file, verbatim ([document-batch.md](document-batch.md)) |
+| `ANCHORS` | `first_height`, `last_height`: u64 · `path`: array of hex32 · `ots?`: array of `{ calendar: string, proof: hex }` · `tsa?`: array of `{ url: string, token: hex }` — see [External anchors](#external-anchors) |
 
 What each part is:
 
@@ -357,6 +359,228 @@ and keys are never removed from an account.)
     `attestation_create` the chain names no algorithm: only a digest computed
     by the reader can be compared, with `content_hash`.
 
+## External anchors
+
+Optional. They answer one question the chain cannot answer about itself:
+*when, at the latest, did block `H` exist?* A block hash is committed to two
+kinds of outside witness that do not depend on the validators' keys: the
+Bitcoin chain, through OpenTimestamps, and time-stamping authorities
+(RFC 3161). Committing every block would be thousands of requests a day, so
+blocks are committed by **windows**.
+
+These are not the on-chain proof anchors of `/v1/proofs/{anchor_id}`
+(`proof_anchor` transactions), which put somebody's hash *into* the chain.
+External anchors put the chain's hashes *outside* it.
+
+### Window, root, digest
+
+A window is a run of consecutive heights `a..=b`, `1 ≤ a ≤ b`,
+`b − a + 1 ≤ 2^20`. A node with `window_blocks = W` anchors window `k ≥ 0`,
+heights `kW + 1 ..= (k+1)W`, once block `(k+1)W` exists. The verifier does
+not need `W`: the file states `a` and `b`, and both are hashed.
+
+SHA-256 throughout (see ADR-081 for why not SHAKE here). Byte strings are
+concatenated; `u64be` is 8 bytes big-endian; the three tags are ASCII
+without terminator.
+
+```
+leaf(h)    = SHA-256( "VIPER-ANCHOR-LEAF-V1" ‖ u64be(h) ‖ block_hash(h) )
+node(l, r) = SHA-256( "VIPER-ANCHOR-NODE-V1" ‖ l ‖ r )
+root       = fold( leaf(a), leaf(a+1), ..., leaf(b) )
+digest     = SHA-256( "VIPER-ANCHOR-WINDOW-V1" ‖ fork_digest ‖ u64be(a) ‖ u64be(b) ‖ root )
+```
+
+`fold`: while the level has more than one hash, pair them from the left,
+`node(x0, x1), node(x2, x3), ...`; a last hash without a partner goes up
+**unchanged** (it is not paired with itself). The single hash left is the
+root; a window of one block has `root = leaf(a)`.
+
+`digest`, 32 bytes, is what is anchored. It binds the network (`fork_digest`,
+4 bytes), the bounds and every block hash of the window, each at its height.
+
+**Path.** `path` lists the sibling hashes from the leaf of `H` to the root,
+bottom up. A level where the node has no partner contributes nothing. With
+`i = H − a` and `n = b − a + 1`, and `x = leaf(H)`:
+
+```
+while n > 1:
+    if i is odd:        x = node(next(path), x)
+    else if i + 1 < n:  x = node(x, next(path))
+    (else: x goes up unchanged)
+    i = i / 2 ;  n = (n + 1) / 2
+```
+
+All of `path` must be consumed, no more and no less; then `x` is the root.
+The shape is fixed by `(i, n)`, both hashed into what is anchored, so a path
+cannot be read as another position.
+
+**Test vector.** `fork_digest = 49a43db8` (that of `viper-testnet-7`),
+`a = 601`, `b = 605`, `block_hash(h) = SHA-256("viper-anchor-test-vector" ‖ u64be(h))`:
+
+```
+root   = 483e8685d9382e094cd32e82916a9a4b7ef8f67c663ac4f703bdd5e92cb0d8cd
+digest = 5426113672155072cea667cb9177c10dc54e6d7ab185543408762a899fad2851
+```
+
+The path of `H = 605` has one hash; those of 601 to 604 have three.
+
+### OpenTimestamps proof
+
+`ots[].proof` is a detached OpenTimestamps file, the same bytes the
+reference client writes as `.ots` (`ots info` and `ots verify` read them
+once they are written to a file). `calendar` is the URL the proof was asked
+from; it is a label, nothing is verified through it.
+
+`varuint`: unsigned LEB128 (7 bits per byte, least significant group first,
+high bit set on all bytes but the last). `varbytes`: `varuint` length, then
+that many bytes.
+
+```
+file      = magic ‖ varuint(1) ‖ 0x08 ‖ digest[32] ‖ timestamp
+magic     = 00 "OpenTimestamps" 00 00 "Proof" 00 bf 89 e2 e8 84 e8 92 94      (31 bytes)
+timestamp = item, with every item but the last preceded by 0xff
+item      = 0x00 ‖ tag[8] ‖ varbytes(payload)        attestation on the current message
+          | op ‖ timestamp                           continue from op(current message)
+```
+
+The version is 1 and the file hash operation is `0x08` (SHA-256); the digest
+after it is the first message, and must equal the window digest.
+
+| Op | Byte | Result |
+|---|---|---|
+| SHA-256 | `08` | `SHA-256(msg)` |
+| RIPEMD-160 | `03` | `RIPEMD-160(msg)` |
+| append | `f0` ‖ `varbytes(x)` | `msg ‖ x` |
+| prepend | `f1` ‖ `varbytes(x)` | `x ‖ msg` |
+
+Any other operation byte fails the proof by name: SHA-1 (`02`), Keccak-256
+(`67`), reverse (`f2`) and hexlify (`f3`) exist in the format and are
+refused here — a proof that goes through SHA-1 is not evidence, and the
+calendars do not produce the others on the Bitcoin path. Limits: a message
+at most 4096 bytes, depth at most 256, the whole proof at most 64 KiB, `x`
+between 1 and 4096 bytes.
+
+| Attestation | Tag | Payload | Meaning |
+|---|---|---|---|
+| Bitcoin | `05 88 96 0d 73 d7 19 01` | `varuint(height)` | the current message, 32 bytes, is the Merkle root of the Bitcoin block at `height`, in the byte order of the block header |
+| pending | `83 df e3 0d 2e f9 0c 8e` | `varbytes(uri)` | the calendar at `uri` promises to commit the current message; `GET <uri>/timestamp/<hex(message)>` returns the continuation (a `timestamp` whose first message is this one) once Bitcoin has confirmed |
+| other | any | any | kept, ignored |
+
+A proof with at least one Bitcoin attestation is **complete**; with only
+pending ones, **pending**. A pending proof proves nothing yet: it is a
+promise of the calendar. It is kept in the file because it becomes complete
+by adding bytes, not by changing them.
+
+**The Bitcoin header.** A header is 80 bytes: the Merkle root is bytes
+36..68, the time is bytes 68..72 (u32 little-endian, Unix seconds), `nBits`
+bytes 72..76 (little-endian). Its block hash is `SHA-256(SHA-256(header))`.
+Block explorers print hashes and Merkle roots byte-reversed; the report
+prints them that way too. A reader checks a complete proof by comparing the
+Merkle root the proof ends in with that of block `height` of the Bitcoin
+chain, from a source they trust — a node of their own, several explorers.
+The verifier makes no network request. Given a header, it checks that the
+Merkle root is the one the proof ends in and that the header's hash meets
+the target its own `nBits` states, itself not above the limit `1d00ffff`.
+**It does not check that the header is in the Bitcoin chain**: a header with
+real proof of work at an invented time costs a fortune at today's
+difficulty and almost nothing at the difficulty of 2009, and the header
+alone does not say which. Compare the block hash the report prints.
+
+A proof whose operations were altered still replays: it ends in *another*
+Merkle root, which no Bitcoin block has. Offline, with no header, that
+cannot be told from a good proof. The check is the comparison above.
+
+### Time-stamp (RFC 3161)
+
+`tsa[].token` is the DER of what the authority answered: a `TimeStampResp`
+(status, then token) or the bare token (a CMS `ContentInfo` holding
+`SignedData`). `url` is a label. Strict DER only; at most 64 KiB.
+
+The verifier checks, in this order:
+
+1. a `TimeStampResp` has status `granted` (0) or `grantedWithMods` (1);
+2. the content is `SignedData` whose encapsulated content type is
+   `id-ct-TSTInfo`; `TSTInfo.version` is 1;
+3. `messageImprint` is SHA-256 and equals the window digest;
+4. there is exactly one `SignerInfo`; its certificate is in the token
+   (issuer and serial number, or subject key identifier);
+5. the signed attributes are present; `content-type` is `id-ct-TSTInfo`;
+   `message-digest` equals the digest of the `TSTInfo` bytes under the
+   signer's digest algorithm (SHA-256, SHA-384 or SHA-512);
+6. the signed `signingCertificateV2` (or `signingCertificate`, SHA-1, as
+   RFC 3161 first defined it) attribute names that certificate by its hash;
+7. the certificate has the `timeStamping` extended key usage and was valid
+   at `genTime`;
+8. the signature over the DER of the signed attributes (as `SET OF`)
+   verifies under the certificate's key: RSA PKCS#1 v1.5 (2048 bits or
+   more) or ECDSA on P-256 or P-384.
+
+RSASSA-PSS, EdDSA and post-quantum signatures are refused by name, not
+skipped. `genTime` (seconds; fractions dropped) is the time of the anchor.
+
+Steps 1 to 8 prove that *whoever holds the key of the certificate inside the
+token* signed that digest at that time. Anyone can make such a token. The
+report therefore prints the signer's subject, issuer and the SHA-256 of the
+certificate, to compare with what the authority publishes. With one or more
+trusted certificates given (`--tsa-cert`), the verifier also builds a chain
+from the signer's certificate to one of them — the same certificate, or its
+issuer through at most 8 certificates carried in the token, each a
+certification authority valid at `genTime`, each signature checked. No
+revocation is checked (there is no network), and no name or policy
+constraints.
+
+### Checks
+
+They follow check 38. Without an `anchors` section all five are skipped —
+unless the reader gave a Bitcoin header or a trusted certificate, which
+then fails under 41 or 43: a reader who asks for a check must not get a
+report that silently lacks it.
+
+39. `anchors.window` — the section has at least one proof or time-stamp;
+    `1 ≤ first_height ≤ H ≤ last_height`, the window is at most `2^20`
+    blocks; every path hash is 32 bytes; the path, from
+    `leaf(H) = SHA-256("VIPER-ANCHOR-LEAF-V1" ‖ u64be(H) ‖ block_hash(H))`
+    with the block hash of check 12's block, is consumed exactly. Compute
+    `digest` with the `fork_digest` of check 2.
+40. `anchors.ots` — every proof parses, is a proof of `digest`, and ends in
+    at least one Bitcoin or pending attestation; a Bitcoin attestation is on
+    a 32-byte message. Skipped when there is no proof.
+41. `anchors.bitcoin_header` — only when headers are given: each one has the
+    Merkle root of a Bitcoin attestation of the file and valid proof of
+    work. A header that matches no attestation fails. Skipped otherwise.
+42. `anchors.tsa` — every time-stamp passes steps 1 to 8 above against
+    `digest`. Skipped when there is none (and when the verifier was built
+    without the `tsa` feature: the report then counts them as unchecked).
+43. `anchors.tsa_trust` — only when trusted certificates are given: at
+    least one time-stamp chains to one of them. Those that do not are
+    reported and not counted. Skipped otherwise.
+
+### What the anchors establish
+
+`existed before` in the report is the earliest of: `genTime` of the
+time-stamps that passed (only the trusted ones, when trust was asked for),
+and the time of the Bitcoin headers that were given and checked. A complete
+OpenTimestamps proof without a header contributes a block height to look up,
+not a time.
+
+- With a time-stamp checked against a certificate the reader trusts: block
+  `H` existed at `genTime`, on the word of that authority. One party, a
+  classical signature (RSA or ECDSA): it holds as long as that signature
+  scheme and that key do.
+- With a complete proof and the Bitcoin block compared: block `H` existed
+  when that Bitcoin block was mined, on the proof of work since. No
+  signature is involved; SHA-256 (and RIPEMD-160 where a proof uses it)
+  must keep second-preimage resistance.
+- Without either comparison the anchors are self-described and bound
+  nothing; the report says which of the two is missing.
+
+The anchors do not say that the history is *the* history of the network —
+that is still the genesis and the quorum signatures. They say that this
+block was fixed by a certain time, so that keys compromised after that time
+cannot have produced it. They also say nothing about block `T`: the status
+of the attestation is as of `T`, and `T` is in a window that is not closed
+when the file is made.
+
 ## What to report
 
 The network (chain id, fork digest, whether it was compared with a known
@@ -365,6 +589,14 @@ height and time of block `H`; the validators that signed `H`, out of how
 many; the status of the attestation and of the two keys **as of block `T`**,
 with the revocation data if revoked; whether `T ≥ expires_at_height`; the
 checks done and those skipped.
+
+The external anchors, in a section of their own: the window, its digest,
+each OpenTimestamps proof (complete or pending; for a complete one the
+Bitcoin block height and the Merkle root that block must have, and whether
+a header was given and checked), each time-stamp (time, signer, SHA-256 of
+the signer's certificate, whether it leads to a certificate the reader
+trusts), and the earliest verified time before which block `H` existed. A
+file without anchors says so in that section.
 
 **Time.** `timestamp` is what the proposer wrote, accepted by the validators:
 Unix nanoseconds when `rules(height) ≥ 2`, Unix seconds before.
@@ -383,9 +615,14 @@ record. What stays outside:
 - **Old keys.** A quorum of the keys of a *past* validator set — keys that
   may be retired, sold or stolen years later — can sign another history from
   the point where they were in force, and a file built on it verifies
-  (long-range forgery). Nothing outside the chain anchors its history yet;
-  anchoring it elsewhere is future work. Evidence from independent nodes, or
-  kept from the time of the attestation, narrows this.
+  (long-range forgery). A file **without** `anchors` has nothing against
+  this. A file **with** anchors bounds it in time: block `H` is proven to
+  have existed before the time of a verified time-stamp, or before a
+  Bitcoin block, so a forged history would have had to be made, and
+  anchored, by then — before the keys were old. The bound is as good as
+  what the reader checked: see [what the anchors establish](#what-the-anchors-establish).
+  Evidence from independent nodes, or kept from the time of the
+  attestation, narrows this further.
 - **`T` is not today.** The status (active, revoked) and the keys are as of
   block `T`, the tip when the file was made. A revocation after `T` is not in
   the file; a file with an older `T` can be presented in its place. Fetch a
@@ -406,8 +643,13 @@ record. What stays outside:
   the node stopped.
 - `pqcd evidence fetch --node <url> --attestation <id> [--batch-proof <proof.json>] --out <file>`
   fetches it, adds the batch proof, and verifies before writing.
-- `pqcd evidence verify <file> [--file <document> | --fingerprint <hex>] [--genesis <genesis.json>] [--json]`
+- `pqcd evidence verify <file> [--file <document> | --fingerprint <hex>] [--genesis <genesis.json>] [--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--json]`
   uses no network.
+- The `anchors` section is there when the node that built the file has an
+  anchor of the window of block `H` (`anchors.enabled` in its
+  configuration, or `pqcd anchor run`). A window is anchored only after its
+  last block: an attestation gets its anchors up to one window later, and
+  its OpenTimestamps proof completes some hours after that. Fetch again.
 
 ## Tests
 
@@ -418,3 +660,8 @@ digest of `viper-testnet-7` recomputed from its genesis file);
 the node's own); `crates/pqcd/tests/evidence_api.rs` and
 `crates/pqcd/tests/evidence_devnet.rs` (real networks, the second with
 independent validators under rules version 4 and a validator that joins).
+External anchors: `crates/viper-evidence/src/tests/anchors.rs` (the test
+vector above, real OpenTimestamps proofs, a real time-stamp, every tamper),
+`crates/pqc-tsa/src/token.rs`, `crates/pqcd/src/anchors/tests.rs` and
+`crates/pqcd/tests/anchors_e2e.rs` (a node, a calendar and an authority on
+the loopback).

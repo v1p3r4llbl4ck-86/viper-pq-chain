@@ -8,6 +8,7 @@ const _: () = assert!(
     "pqcd must be built with pqc-state/pq-verifier"
 );
 
+pub mod anchors;
 pub mod api;
 pub mod archival;
 pub mod audit_log;

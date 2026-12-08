@@ -132,7 +132,7 @@ pub(super) async fn handle_metrics(State(state): State<SharedLiveNodeState>) -> 
         s
     };
 
-    let body = format!(
+    let mut body = format!(
         "\
 # HELP pqchain_blocks_produced_total Total blocks produced and committed by this proposer node since startup
 # TYPE pqchain_blocks_produced_total counter
@@ -288,6 +288,56 @@ pqchain_p2p_gossip_peer_score_last_sample_unix {gossip_peer_score_last_sample_un
         gossip_peer_score_highest = crate::p2p::gossip_telemetry().highest_score,
         gossip_peer_score_last_sample_unix = crate::p2p::gossip_telemetry().last_sample_unix,
     );
+
+    // External anchors (ADR-081).
+    {
+        use std::fmt::Write as _;
+        let (windows, last_window) = guard.anchor_index.coverage();
+        let status = guard
+            .anchor_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let _ = write!(
+            body,
+            "# HELP pqchain_anchor_enabled 1 when this node anchors block windows outside the chain (OpenTimestamps, RFC 3161). ADR-081.
+# TYPE pqchain_anchor_enabled gauge
+pqchain_anchor_enabled {enabled}
+# HELP pqchain_anchor_windows Block windows that have an anchor file.
+# TYPE pqchain_anchor_windows gauge
+pqchain_anchor_windows {windows}
+# HELP pqchain_anchor_last_window_end_height Last block of the newest anchored window (0 when none). Alert when the tip runs far ahead of it.
+# TYPE pqchain_anchor_last_window_end_height gauge
+pqchain_anchor_last_window_end_height {last_end}
+# HELP pqchain_anchor_ots_pending OpenTimestamps proofs still waiting for a Bitcoin block.
+# TYPE pqchain_anchor_ots_pending gauge
+pqchain_anchor_ots_pending {ots_pending}
+# HELP pqchain_anchor_ots_complete OpenTimestamps proofs that end in a Bitcoin block.
+# TYPE pqchain_anchor_ots_complete gauge
+pqchain_anchor_ots_complete {ots_complete}
+# HELP pqchain_anchor_tsa_tokens RFC 3161 time-stamps held.
+# TYPE pqchain_anchor_tsa_tokens gauge
+pqchain_anchor_tsa_tokens {tsa_tokens}
+# HELP pqchain_anchor_failures_total Failed requests to outside anchoring services since startup, by kind.
+# TYPE pqchain_anchor_failures_total counter
+pqchain_anchor_failures_total{{kind=\"ots_submit\"}} {ots_submit_failures}
+pqchain_anchor_failures_total{{kind=\"ots_upgrade\"}} {ots_upgrade_failures}
+pqchain_anchor_failures_total{{kind=\"tsa\"}} {tsa_failures}
+# HELP pqchain_anchor_last_run_unix UNIX seconds of the last pass of the anchoring task (0 before the first).
+# TYPE pqchain_anchor_last_run_unix gauge
+pqchain_anchor_last_run_unix {last_run}
+",
+            enabled = u8::from(status.enabled),
+            last_end = last_window.map_or(0, |(_, last)| last),
+            ots_pending = status.ots_pending,
+            ots_complete = status.ots_complete,
+            tsa_tokens = status.tsa_tokens,
+            ots_submit_failures = status.ots_submit_failures,
+            ots_upgrade_failures = status.ots_upgrade_failures,
+            tsa_failures = status.tsa_failures,
+            last_run = status.last_run_unix.unwrap_or(0),
+        );
+    }
 
     (
         StatusCode::OK,

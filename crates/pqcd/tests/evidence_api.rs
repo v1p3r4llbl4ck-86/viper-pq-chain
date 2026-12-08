@@ -173,6 +173,7 @@ fn node_config(
         genesis_accounts: vec![sender_genesis()],
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }
@@ -699,6 +700,7 @@ async fn evidence_is_built_served_and_verified_offline_across_validator_set_chan
         &VerifyOptions {
             genesis: Some(genesis),
             document: None,
+            ..VerifyOptions::default()
         },
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;

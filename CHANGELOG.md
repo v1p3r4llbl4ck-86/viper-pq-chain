@@ -8,6 +8,20 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.12.0 — block windows anchored outside the chain (2026-12-08)
+
+Compatible with 0.11.x: no consensus rule changes, same schedule, blocks and state roots byte-identical. Off by default.
+
+- **External anchors** (ADR-081, `specs/evidence.md` "External anchors"). A node with `"anchors": {"enabled": true}` in its configuration commits one digest per window of `window_blocks` blocks (default 600) to the Bitcoin chain through the public OpenTimestamps calendars and to RFC 3161 time-stamping authorities, and keeps the proofs in `<data_dir>/anchors/` (one JSON file per window). Pending OpenTimestamps proofs are completed by themselves when Bitcoin confirms. A failing service is a log line and `pqchain_anchor_failures_total{kind}`; consensus, block building and the API never wait on it.
+- **The evidence file carries them**: optional `anchors` section (window bounds, Merkle path from the block of the transaction to the window root, the proofs). The format is still `viper-evidence-v1`; a 0.11 verifier ignores the section. The report has an "external anchors" section and five more checks (`anchors.window`, `anchors.ots`, `anchors.bitcoin_header`, `anchors.tsa`, `anchors.tsa_trust`); the long-range limit in "what this does not establish" now says what the anchors of the file bound, or that there are none.
+- `pqcd evidence verify` gains `--bitcoin-header <hex|file>` (the 80-byte header of the Bitcoin block a proof ends in: Merkle root and proof of work are checked, its place in the Bitcoin chain is not) and `--tsa-cert <file>` (a certificate you trust for time-stamps; at least one must lead to it). Still no network.
+- `pqcd anchor run <node.json> [--max <n>]` anchors by hand on a **stopped** node; `pqcd anchor upgrade <node.json>` and `pqcd anchor status <node.json> [--json]` work beside a running one.
+- `GET /v1/status` has an `anchors` object (`enabled`, `window_blocks`, `windows`, `last_window`, `ots_pending`, `ots_complete`, `tsa_tokens`, `last_run_unix`, `last_error`). `/v1/metrics` has `pqchain_anchor_*`.
+- `crates/viper-evidence`: the window tree (`anchor`), the OpenTimestamps format (`ots`, written here: parse, replay, merge, serialize), and time-stamp verification through `pqc-tsa` behind the default feature `tsa`. `crates/pqc-tsa`: offline verification of RFC 3161 tokens (feature `verify`).
+- Limits, in `KNOWN-ISSUES.md` R-21: RSASSA-PSS tokens are refused, no revocation check, a pending proof proves nothing yet, a complete one must be compared with the Bitcoin block by the reader.
+
+**Operators.** Nothing changes unless `anchors.enabled` is set. Turn it on on a full node rather than on a validator: it makes outbound requests to the calendars and authorities listed in `anchors` (defaults in `docs/operators/RUNBOOK.md`), and the network policy must allow them. `<data_dir>/anchors/` is **not** derived data: an anchor cannot be made again with its original date. Back it up.
+
 ### 0.11.0 — evidence anyone can verify offline (2026-12-08)
 
 Compatible with 0.10.x: no consensus rule changes, same schedule, blocks and state roots byte-identical.

@@ -237,6 +237,7 @@ fn producer_config(
         genesis_accounts: vec![sender_genesis()],
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }
@@ -274,6 +275,7 @@ fn follower_config(
         genesis_accounts: vec![sender_genesis()],
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     }
@@ -1089,6 +1091,7 @@ async fn tx_submit_via_http_api_admitted_and_included() -> Result<()> {
         genesis_accounts: vec![sender_genesis()],
         rate_limit: Default::default(),
         libp2p: None,
+        anchors: Default::default(),
         sender_budget: Default::default(),
         api: Default::default(),
     };
@@ -2214,6 +2217,7 @@ async fn start_distributed_validators_with(
             genesis_accounts: genesis_accounts.clone(),
             rate_limit: Default::default(),
             libp2p: Some(build_libp2p_for(own_idx)),
+            anchors: Default::default(),
             sender_budget: Default::default(),
             api: Default::default(),
         }
@@ -3012,6 +3016,7 @@ async fn three_node_distributed_signing_20x_determinism() -> Result<()> {
                 genesis_accounts: Vec::new(),
                 rate_limit: Default::default(),
                 libp2p: Some(build_libp2p_for(own_idx)),
+                anchors: Default::default(),
                 sender_budget: Default::default(),
                 api: Default::default(),
             }
@@ -3443,6 +3448,7 @@ async fn external_validator_registers_and_participates_in_quorum() -> Result<()>
             genesis_accounts: vec![sender_genesis()],
             rate_limit: Default::default(),
             libp2p: Some(build_libp2p_for(own_idx)),
+            anchors: Default::default(),
             sender_budget: Default::default(),
             api: Default::default(),
         }

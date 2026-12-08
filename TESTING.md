@@ -68,7 +68,7 @@ authoritative one; it also includes doc-tests and macro-generated cases.
 | pqc-tsa | 11 | DER encoder |
 | pqc-keystore | 10 | keystore format, mnemonic, address derivation |
 
-Integration files under `crates/pqcd/tests/`: `api_test`,
+Integration files under `crates/pqcd/tests/`: `anchors_e2e`, `api_test`,
 `bft_consensus`, `consensus_key_rotation_producer`, `deprecation_drill`,
 `evidence_api`, `evidence_devnet`, `fault_injection`, `key_rotation_drill`, `keystore_verify_cli`,
 `load_test`, `malicious_node`, `multi_node_devnet`, `observability`,
