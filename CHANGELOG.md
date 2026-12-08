@@ -8,6 +8,18 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.12.1 — anchors read old blocks from disk (2026-12-08)
+
+- **Fix.** A node that had restarted holds in memory only the blocks above its
+  last checkpoint, and the anchoring task took block hashes from that memory
+  only: every window older than the tail was skipped without a word, and since
+  the newest due windows were always the ones tried, nothing was ever anchored
+  (seen on viper-testnet-7 right after the 0.12.0 upgrade). Hashes now come from
+  the in-memory tail when it has them and from the chain store on disk
+  otherwise; the live node reads them in chunks of 50 heights so the state lock
+  is never held for a whole window. `pqcd anchor run` reads the same way. A
+  window the node really does not hold is now logged at `info`, not `debug`.
+
 ### 0.12.0 — block windows anchored outside the chain (2026-12-08)
 
 Compatible with 0.11.x: no consensus rule changes, same schedule, blocks and state roots byte-identical. Off by default.

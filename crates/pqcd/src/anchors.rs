@@ -997,12 +997,8 @@ pub async fn run_from_config_path(
         report.tip = disk.height();
         for (first, last) in anchorer.due_windows(report.tip, now) {
             let hashes: Option<Vec<[u8; 32]>> = (first..=last)
-                .map(|height| {
-                    disk.chain()
-                        .get_metadata_by_height(height)
-                        .map(|m| m.block_hash.0)
-                })
-                .collect();
+                .map(|height| block_hash_at(&disk, height))
+                .collect::<Result<_>>()?;
             match hashes {
                 Some(hashes) => work.push((first, last, hashes)),
                 None => report.not_anchored.push((first, last)),
@@ -1053,3 +1049,21 @@ pub fn records_from_config_path(config_path: &Path) -> Result<(NodeConfig, Vec<A
 
 #[cfg(test)]
 mod tests;
+
+/// The hash of the block at `height`: from the in-memory tail of the chain
+/// when it is there, else from the chain store on disk. The in-memory index
+/// holds only the most recent blocks, so a window older than that tail must
+/// be read from disk. `None` when the node does not hold the block at all
+/// (pruned, or started from a snapshot).
+pub(crate) fn block_hash_at(
+    disk: &pqc_consensus::RocksDbChainStore,
+    height: u64,
+) -> Result<Option<[u8; 32]>> {
+    if let Some(metadata) = disk.chain().get_metadata_by_height(height) {
+        return Ok(Some(metadata.block_hash.0));
+    }
+    Ok(disk
+        .read_stored_block_at_height(height)
+        .with_context(|| format!("reading block {height}"))?
+        .map(|stored| stored.metadata.block_hash.0))
+}

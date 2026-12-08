@@ -13,20 +13,38 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use super::SharedLiveNodeState;
-use crate::anchors::{unix_now, Anchorer, SharedAnchorStatus};
+use crate::anchors::{block_hash_at, unix_now, Anchorer, SharedAnchorStatus};
 
-/// The block hashes of `first..=last` from the chain store, or `None` when
-/// the node does not hold them all.
+/// The block hashes of `first..=last`, or `None` when the node does not hold
+/// them all. Older blocks are read from disk, so the state lock is taken one
+/// chunk of heights at a time and the node keeps serving in between.
 async fn window_hashes(
     state: &SharedLiveNodeState,
     first: u64,
     last: u64,
 ) -> Option<Vec<[u8; 32]>> {
-    let guard = state.lock().await;
-    let chain = guard.disk.chain();
-    (first..=last)
-        .map(|height| chain.get_metadata_by_height(height).map(|m| m.block_hash.0))
-        .collect()
+    const CHUNK: u64 = 50;
+    let mut hashes = Vec::with_capacity((last - first + 1) as usize);
+    let mut from = first;
+    while from <= last {
+        let to = last.min(from.saturating_add(CHUNK - 1));
+        {
+            let guard = state.lock().await;
+            for height in from..=to {
+                match block_hash_at(&guard.disk, height) {
+                    Ok(Some(hash)) => hashes.push(hash),
+                    Ok(None) => return None,
+                    Err(e) => {
+                        tracing::warn!(height, error = %format!("{e:#}"), "anchors: block not readable");
+                        return None;
+                    }
+                }
+            }
+        }
+        tokio::task::yield_now().await;
+        from = to + 1;
+    }
+    Some(hashes)
 }
 
 fn publish(anchorer: &mut Anchorer, status: &SharedAnchorStatus, ran: bool) {
@@ -50,7 +68,7 @@ async fn pass(
     let tip = state.lock().await.disk.height();
     for (first, last) in anchorer.due_windows(tip, now) {
         let Some(hashes) = window_hashes(state, first, last).await else {
-            tracing::debug!(
+            tracing::info!(
                 first,
                 last,
                 "anchors: this node does not hold every block of the window; skipped"

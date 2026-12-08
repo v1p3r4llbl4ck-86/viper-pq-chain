@@ -572,3 +572,63 @@ async fn live_public_services_anchor_a_window() {
     println!("upgrade: {summary:?}");
     assert_eq!(summary.upgraded, 0);
 }
+
+/// A node reopened on its chain store holds in memory only the blocks above
+/// its last checkpoint. Windows older than that must still be anchored: the
+/// hashes come from disk (found on viper-testnet-7, where every window was
+/// skipped after a restart).
+#[test]
+fn block_hashes_behind_a_checkpoint_are_read_from_disk() {
+    use pqc_consensus::{AssemblyConfig, LocalProposer, LocalProposerConfig, RocksDbChainStore};
+    use pqc_mempool::Mempool;
+    use pqc_state::StateStore;
+    use pqc_types::block::BlockHash;
+
+    let anchor = BlockHash([0x11; 32]);
+    let dir = std::env::temp_dir().join(format!(
+        "pqcd-anchors-behind-checkpoint-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(dir.join("rocksdb")).expect("temp dir");
+    let mut live = StateStore::new();
+    let mut pool = Mempool::new();
+    let mut proposer = LocalProposer::new(
+        [0xA1; 32],
+        LocalProposerConfig {
+            assembly: AssemblyConfig::default(),
+            initial_prev_hash: anchor.clone(),
+        },
+    );
+    let mut expected = Vec::new();
+    {
+        let mut disk =
+            RocksDbChainStore::open(dir.join("rocksdb"), anchor.clone()).expect("chain store");
+        for _ in 0..6 {
+            let timestamp = 1_710_000_000 + live.block_height();
+            let result = proposer
+                .run_once(&mut live, &mut pool, timestamp)
+                .expect("block");
+            disk.append_block(&result, None).expect("append");
+        }
+        disk.write_trusted_checkpoint(&live).expect("checkpoint");
+        for height in 1..=6 {
+            expected.push(block_hash_at(&disk, height).expect("read").expect("held"));
+        }
+    }
+    let disk = RocksDbChainStore::open(dir.join("rocksdb"), anchor).expect("reopen");
+    assert!(
+        disk.chain().get_metadata_by_height(2).is_none(),
+        "the test needs block 2 to be out of the in-memory tail"
+    );
+    let read: Vec<[u8; 32]> = (1..=6)
+        .map(|height| block_hash_at(&disk, height).expect("read").expect("held"))
+        .collect();
+    assert_eq!(read, expected);
+    assert_eq!(block_hash_at(&disk, 7).expect("read"), None);
+    drop(disk);
+    let _ = std::fs::remove_dir_all(&dir);
+}
