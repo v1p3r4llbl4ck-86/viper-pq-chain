@@ -183,11 +183,11 @@ pub fn sync_index_at_startup(
         }
     } else {
         last > 0
-            && !disk
+            && disk
                 .read_stored_block_at_height(last)
                 .ok()
                 .flatten()
-                .is_some_and(|b| hex::encode(b.metadata.block_hash.0) == index.last_block_hash())
+                .is_none_or(|b| hex::encode(b.metadata.block_hash.0) != index.last_block_hash())
     };
     if start_over {
         tracing::warn!(
