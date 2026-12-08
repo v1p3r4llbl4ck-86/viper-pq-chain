@@ -24,8 +24,8 @@ use pqc_crypto::alg::AlgId;
 
 use crate::resolve_chain_id_flag;
 
-mod batch;
-mod long_term;
+pub(crate) mod batch;
+pub(crate) mod long_term;
 pub use batch::cmd_batch;
 pub use long_term::{cmd_wallet_attest_lt, cmd_wallet_lt_key_add};
 

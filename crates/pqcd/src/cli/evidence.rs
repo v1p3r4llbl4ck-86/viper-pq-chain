@@ -174,7 +174,9 @@ fn parse_verify_args(args: &[String]) -> Result<VerifyArgs> {
 /// The Bitcoin block headers of `--bitcoin-header` values: each value is a
 /// header in hex, or a file with one header in hex per line (blank lines
 /// and lines that start with `#` are skipped).
-fn read_bitcoin_headers(values: &[String]) -> Result<Vec<viper_evidence::BitcoinHeader>> {
+pub(crate) fn read_bitcoin_headers(
+    values: &[String],
+) -> Result<Vec<viper_evidence::BitcoinHeader>> {
     let mut headers = Vec::new();
     for value in values {
         let path = Path::new(value);
@@ -201,7 +203,7 @@ fn read_bitcoin_headers(values: &[String]) -> Result<Vec<viper_evidence::Bitcoin
 }
 
 /// The certificates of `--tsa-cert` files, DER.
-fn read_tsa_certs(paths: &[PathBuf]) -> Result<Vec<Vec<u8>>> {
+pub(crate) fn read_tsa_certs(paths: &[PathBuf]) -> Result<Vec<Vec<u8>>> {
     let mut certs = Vec::new();
     for path in paths {
         let bytes = std::fs::read(path)
@@ -270,11 +272,11 @@ fn run_verify(args: &VerifyArgs) -> std::result::Result<Report, VerifyFailure> {
 
 /// The network anchor of the report was compared with nothing: the build
 /// does not know the chain id and no genesis file was given.
-fn anchor_unverified(report: &Report) -> bool {
+pub(crate) fn anchor_unverified(report: &Report) -> bool {
     !report.network.known_network && report.network.genesis_file_sha256.is_none()
 }
 
-fn anchor_warning(chain_id: &str) -> String {
+pub(crate) fn anchor_warning(chain_id: &str) -> String {
     format!(
         "\
 ==============================================================================
@@ -325,7 +327,7 @@ fn cmd_evidence_verify(args: &[String]) -> Result<()> {
     }
 }
 
-fn read_batch_proof(path: &Path) -> Result<BatchProofFile> {
+pub(crate) fn read_batch_proof(path: &Path) -> Result<BatchProofFile> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
     serde_json::from_str(&text)
@@ -357,7 +359,7 @@ fn resolve_attestation(given: Option<&str>, proof: Option<&BatchProofFile>) -> R
 }
 
 /// `GET <node>/v1/evidence/<id>`, with the node's answer turned into words.
-async fn fetch_evidence(node: &str, id: &[u8; 32]) -> Result<Evidence> {
+pub(crate) async fn fetch_evidence(node: &str, id: &[u8; 32]) -> Result<Evidence> {
     let id_hex = hex::encode(id);
     let url = format!("{}/v1/evidence/{id_hex}", node.trim_end_matches('/'));
     let resp = reqwest::Client::new()

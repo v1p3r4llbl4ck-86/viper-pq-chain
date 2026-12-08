@@ -51,34 +51,34 @@ const OFFLINE_HINT: &str = "offline check, trusting only the network genesis: \
 const BATCH_FORMAT: &str = "viper-batch-v1";
 const PROOF_FORMAT: &str = "viper-batch-proof-v1";
 /// Hash of the tree. The only one this version knows.
-const TREE_HASH: &str = "sha3-384";
-const BATCH_FILE: &str = "batch.json";
-const PROOFS_DIR: &str = "proofs";
+pub(crate) const TREE_HASH: &str = "sha3-384";
+pub(crate) const BATCH_FILE: &str = "batch.json";
+pub(crate) const PROOFS_DIR: &str = "proofs";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct DocumentEntry {
-    index: usize,
-    name: String,
-    fingerprint_alg: String,
-    fingerprint: String,
+pub(crate) struct DocumentEntry {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) fingerprint_alg: String,
+    pub(crate) fingerprint: String,
 }
 
 /// Where a batch was anchored. Absent until the attestation is on chain.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct Anchor {
-    chain_id: String,
-    attestation_id: String,
+pub(crate) struct Anchor {
+    pub(crate) chain_id: String,
+    pub(crate) attestation_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct BatchFile {
-    format: String,
-    tree_hash: String,
-    root: String,
-    schema_id: String,
+pub(crate) struct BatchFile {
+    pub(crate) format: String,
+    pub(crate) tree_hash: String,
+    pub(crate) root: String,
+    pub(crate) schema_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    anchor: Option<Anchor>,
-    documents: Vec<DocumentEntry>,
+    pub(crate) anchor: Option<Anchor>,
+    pub(crate) documents: Vec<DocumentEntry>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -102,13 +102,13 @@ struct ProofFile {
     path: Vec<ProofStepJson>,
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut text = serde_json::to_string_pretty(value).context("failed to encode JSON")?;
     text.push('\n');
     std::fs::write(path, text).with_context(|| format!("failed to write {}", path.display()))
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
+pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
@@ -129,7 +129,7 @@ fn document_leaf(doc: &DocumentEntry) -> Result<BatchNode> {
 
 /// A file name that is safe inside `proofs/`: the document's own name with
 /// anything but letters, digits, `.`, `-` and `_` replaced.
-fn proof_file_name(index: usize, width: usize, name: &str) -> String {
+pub(crate) fn proof_file_name(index: usize, width: usize, name: &str) -> String {
     let safe: String = name
         .chars()
         .map(|c| {
@@ -155,7 +155,7 @@ fn proof_path_json(steps: &[BatchProofStep]) -> Vec<ProofStepJson> {
 }
 
 /// Build a batch over `files` and write it under `out`. Returns the root.
-fn build_batch(out: &Path, files: &[PathBuf], alg: FingerprintAlg) -> Result<BatchNode> {
+pub(crate) fn build_batch(out: &Path, files: &[PathBuf], alg: FingerprintAlg) -> Result<BatchNode> {
     if files.is_empty() {
         bail!("give at least one file\n{BATCH_USAGE}");
     }
@@ -239,15 +239,15 @@ fn build_batch(out: &Path, files: &[PathBuf], alg: FingerprintAlg) -> Result<Bat
 }
 
 /// A batch file read back and checked: its documents rebuild its root.
-pub(super) struct LoadedBatch {
-    pub(super) root: BatchNode,
-    pub(super) documents: usize,
-    pub(super) already_anchored: Option<String>,
+pub(crate) struct LoadedBatch {
+    pub(crate) root: BatchNode,
+    pub(crate) documents: usize,
+    pub(crate) already_anchored: Option<String>,
 }
 
 /// Read `batch.json` and recompute the root from the documents it lists. A
 /// wallet must not sign a root it has not recomputed.
-pub(super) fn load_batch(path: &Path) -> Result<LoadedBatch> {
+pub(crate) fn load_batch(path: &Path) -> Result<LoadedBatch> {
     let batch: BatchFile = read_json(path)?;
     if batch.format != BATCH_FORMAT || batch.tree_hash != TREE_HASH {
         bail!(
@@ -281,7 +281,7 @@ pub(super) fn load_batch(path: &Path) -> Result<LoadedBatch> {
 
 /// Write where the batch was anchored into `batch.json` and every proof under
 /// `dir`. Returns the number of proofs written.
-pub(super) fn stamp_batch(dir: &Path, chain_id: &str, attestation_id: &[u8; 32]) -> Result<usize> {
+pub(crate) fn stamp_batch(dir: &Path, chain_id: &str, attestation_id: &[u8; 32]) -> Result<usize> {
     let batch_path = dir.join(BATCH_FILE);
     let loaded = load_batch(&batch_path)?;
     let anchor = Anchor {

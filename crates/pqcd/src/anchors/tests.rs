@@ -252,8 +252,14 @@ async fn windows_are_anchored_then_completed() {
     .expect("the token is over the window digest, under the test authority");
     // A block outside any anchored window, and a node whose blocks differ.
     assert!(evidence_anchors(&index, &FORK, 9, |h| Some(block_hash(h))).is_none());
-    assert!(evidence_anchors(&index, &FORK, 6, |h| Some(block_hash(h + 100))).is_none());
-    assert!(evidence_anchors(&index, &FORK, 6, |_| None).is_none());
+    // The hashes of a closed window are kept once read (its blocks are
+    // final): a second request does not read the blocks again.
+    assert!(evidence_anchors(&index, &FORK, 6, |_| None).is_some());
+    // A node whose blocks differ, or that lacks them, starts from no cache.
+    let other = AnchorIndex::new(&dir.0);
+    assert!(evidence_anchors(&other, &FORK, 6, |h| Some(block_hash(h + 100))).is_none());
+    let other = AnchorIndex::new(&dir.0);
+    assert!(evidence_anchors(&other, &FORK, 6, |_| None).is_none());
 
     // Bitcoin has not confirmed: asked, still pending, nothing changes.
     let summary = anchorer.upgrade_pending(now).await;

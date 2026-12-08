@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod faucet;
 pub mod keygen;
 pub mod peer;
+pub mod renew;
 pub mod snapshot;
 pub mod validate;
 pub mod wallet;

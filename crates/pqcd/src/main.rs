@@ -29,6 +29,9 @@
 //!   node outside the chain (OpenTimestamps, RFC 3161), by hand (ADR-081)
 //! - `pqcd evidence reindex <node-config.json>` — rebuild the validator-set history index
 //!   of a stopped node (needed once on a node whose chain data predates the index)
+//! - `pqcd renew scan <dir|file>... --out <package>` / `renew anchor <package> --wallet <keystore> --node <url>` /
+//!   `renew verify <package>` — post-quantum renewal of an archive of classically signed documents
+//!   (`viper-renewal-v1`, specs/renewal.md)
 //! - `pqcd version`                     — print version
 
 use anyhow::{bail, Context, Result};
@@ -159,6 +162,7 @@ async fn main() -> Result<()> {
         },
         Some("batch") => cmd_batch(&args).await,
         Some("evidence") => cli::evidence::cmd_evidence(&args).await,
+        Some("renew") => cli::renew::cmd_renew(&args).await,
         Some("anchor") => cli::anchor::cmd_anchor(&args).await,
         Some("wallet") => {
             match args.get(2).map(String::as_str) {
@@ -194,7 +198,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }

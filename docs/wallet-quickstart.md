@@ -215,6 +215,55 @@ The file carries the transaction, its block, the validators' signatures and ever
 validator set since genesis. What it proves and what it does not:
 [specs/evidence.md](../specs/evidence.md).
 
+### Renewing an archive of signed documents
+
+An archive of PDFs signed with PAdES, `.p7m` and `.p7s` files, XAdES invoices and time-stamp
+tokens rests on RSA and ECDSA. Before those are broken (or simply expire), tie the exact bytes,
+signatures included, to a time with something that will still hold. One package per folder
+(from v0.13.0):
+
+```bash
+pqcd renew scan ./archive --out ./renewal-2026
+pqcd renew anchor ./renewal-2026 --wallet wallet.json --node https://pqchain.agwswebconsulting.it
+pqcd renew verify ./renewal-2026
+```
+
+`scan` touches no network. It fingerprints every file, builds a batch over the bytes as stored
+and writes `manifest.json` with what it found in them: for each signature the algorithm, whether
+a quantum computer breaks it, the signer certificate, the claimed signing time, and whether the
+signature matches the certificate inside the file (`verified`, `failed` or `not-checked` with the
+reason). `anchor` makes one long-lived attestation for the whole folder (the wallet needs its
+SLH-DSA key, see above) and saves one evidence file per document; if it is interrupted, run it
+again. `verify` needs no node: it recomputes every fingerprint, checks every evidence file
+against the network genesis and prints, per file, a sentence such as
+
+```
+=> the bytes of this file, including its RSA signature by CN=Mario Rossi dated
+   2024-03-01T09:30:00Z by the signer's own clock, existed no later than 2026-12-08T14:02:11Z
+   (block 81234 of viper-testnet-7), proven with ML-DSA-65 + SLH-DSA-SHAKE-192s, independent of RSA.
+```
+
+Change one byte of a file and `verify` fails naming it. Useful flags: `--copy` on `scan` puts
+the documents inside the package; `--root <dir>` on `verify` says where the archive is now;
+`--file <path>` checks one document; `--json` for a machine. Run `anchor` again some hours later
+(no wallet needed) to add the chain's external anchors, when the node has them, to the evidence
+files.
+
+In some years, when today's post-quantum algorithms age in their turn, renew the package itself:
+
+```bash
+pqcd renew scan ./renewal-2026 --out ./renewal-2041
+pqcd renew anchor ./renewal-2041 --wallet wallet.json --node <a node of that day>
+```
+
+The new package holds the documents again plus the manifest and the evidence files of the old
+one, and `verify` follows the generations back to the first block.
+
+What it does not do: it does not say the classical signature was *valid* (no trust lists, no
+revocation check: keep certificates and revocation data in the archive, they are renewed with
+it), and it proves existence from the day of the anchoring, not from the day of signing. Format,
+detection rules and limits: [specs/renewal.md](../specs/renewal.md).
+
 ## Limits worth knowing
 
 - One pending transaction per account: the nonce must match the one on chain, so wait for a

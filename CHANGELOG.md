@@ -8,6 +8,31 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.13.0 — post-quantum renewal of existing archives (2026-12-08)
+
+Compatible with 0.12.x: no consensus rule changes, no new transaction type, blocks and state roots byte-identical. Client side only.
+
+- **`pqcd renew`** (ADR-082, `specs/renewal.md`). One command on a folder of documents signed and time-stamped with classical cryptography, and a package (`viper-renewal-v1`) that proves with ML-DSA + SLH-DSA that those exact bytes, signatures included, existed at the time of a block.
+  - `pqcd renew scan <dir|file>... --out <package> [--copy]` touches no network. It fingerprints every file (SHA3-384 and SHA-256), builds a batch over the bytes as stored, and describes the classical protection it finds: CMS `SignedData` (`.p7m`, `.p7s`, CAdES; DER, BER, PEM or base64), the signatures and document time-stamps of a PDF (through `/ByteRange` and `/Contents`), RFC 3161 responses and tokens, OpenTimestamps proofs, XML signatures (XMLDSig, XAdES). For each signature: algorithm, family, whether a quantum computer breaks it, the signer certificate (subject, issuer, serial, validity, key), the time the signer claims, embedded signature time-stamps. Detached signatures, tokens and proofs are objects of their own, linked to the file they are about.
+  - Each signature gets one of three outcomes of a check against the certificate carried in the same file: `verified` (RSA PKCS#1 v1.5 from 2048 bits, ECDSA P-256/P-384, SHA-256/384/512), `failed`, or `not-checked` with the reason (SHA-1, RSASSA-PSS, EdDSA, DSA, XML signatures, a missing document). Nothing is called valid that was not checked, and `verified` says nothing about the certificate itself.
+  - `pqcd renew anchor <package> --wallet <keystore> --node <url>` anchors the batch with one long-lived attestation, waits for its block, and writes one evidence file per document under `<package>/evidence/`. Run again it continues where it stopped (`anchor-state.json`); on an anchored package it needs no wallet and replaces the evidence files when the node has external anchors to add.
+  - `pqcd renew verify <package> [--file <path>]... [--root <dir>] [--genesis ...] [--bitcoin-header ...] [--tsa-cert ...] [--json]` needs no node. It recomputes every fingerprint, verifies every evidence file, detects the protections again in the bytes just proven, and prints per file: the block, the external anchors, what the bytes carry, and one sentence, for example “the bytes of this file, including its RSA signature by CN=… dated … by the signer's own clock, existed no later than … (block … of viper-testnet-7), proven with ML-DSA-65 + SLH-DSA-SHAKE-192s, independent of RSA.” A changed file fails by name (`CHANGED`, with both fingerprints); the command exits non-zero.
+  - **Chain of renewals.** `pqcd renew scan <package> --out <new>` renews a package: its documents, its manifest and its evidence files become objects of generation `n+1` (it refuses if the earlier package does not verify that day). The verifier follows the generations back and states the oldest block. This is how a package is carried past the day ML-DSA and SLH-DSA themselves age.
+- `crates/pqc-tsa`: new `cms` module (feature `verify`) that describes any CMS `SignedData` and checks its signatures against the carried certificate; the DER reader has a BER mode used only there. The time-stamp verifier is unchanged and still DER only. `testing` gains a document signer and a signed-PDF builder.
+- `pqcd wallet attest-lt` is unchanged for users; its submission is now a function `renew anchor` shares.
+- No new dependency.
+- Run on `viper-testnet-7` on 2026-12-08 with a PDF and a `.p7m` signed with OpenSSL (RSA 2048) and a time-stamp from DigiCert's public authority: attestation `8cd2a5631032bd74199926bb66d431a77bc8e05ad35ee36281261889c98014e3` in block 10517, four evidence files, verified offline; one byte changed in the PDF fails by name. The package renewed as generation 2: attestation `c379a87ef00cbaf60b7d30b3defb79b277af7bc909b7d793c86f3014010c62a4`, block 10519.
+- Limits, in `KNOWN-ISSUES.md` R-22: this is not a signature validation service (no trust lists, no revocation), signatures are found without a PDF or XML parser, files over 256 MiB are renewed but not inspected, at most 2^20 files per package.
+
+- **Fix.** The evidence builder took the block hashes of the anchored window
+  from the in-memory tail of the chain only, so on a node that had restarted
+  the `anchors` section was left out for every window older than the last
+  checkpoint (seen on viper-testnet-7: all 17 windows anchored, none in the
+  files served). Hashes now come from disk when the tail does not hold them,
+  and the hashes of a window, final once it is closed, are kept in memory
+  (64 windows at most) so an evidence request does not read a whole window
+  of blocks under the state lock each time.
+
 ### 0.12.2 — windows never anchored come first (2026-12-08)
 
 - **Fix.** A window anchored without one of its services (an authority that

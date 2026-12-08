@@ -1033,12 +1033,16 @@ impl LiveNodeState {
         )?;
         // External anchors of the block of the transaction, when its window
         // has any. Their absence never fails the evidence.
-        let chain = self.disk.chain();
+        // Blocks older than the in-memory tail are read from disk.
         evidence.anchors = crate::anchors::evidence_anchors(
             &self.anchor_index,
             self.state.fork_digest().as_bytes(),
             evidence.inclusion.block.header.height,
-            |height| chain.get_metadata_by_height(height).map(|m| m.block_hash.0),
+            |height| {
+                crate::anchors::block_hash_at(&self.disk, height)
+                    .ok()
+                    .flatten()
+            },
         );
         Ok(evidence)
     }

@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: BUSL-1.1
+//! Post-quantum renewal of an archive, end to end, with the `pqcd` binary
+//! and a node (specs/renewal.md, ADR-082).
+//!
+//! A wallet is made with `pqcd wallet create`, funded at genesis and given
+//! its SLH-DSA key with `pqcd wallet lt-key-add`. Then, on a small archive
+//! (a PDF signed with ECDSA, an envelope signed with RSA, a document with a
+//! detached time-stamp):
+//!
+//! 1. `renew scan` writes the package;
+//! 2. `renew anchor` anchors it with one long-lived attestation and fetches
+//!    one evidence file per document; run again, it changes nothing;
+//! 3. `renew verify` checks it offline and states, for each file, what its
+//!    bytes carry and since when they are proven to exist;
+//! 4. one byte changed in the signed PDF makes `renew verify` fail naming
+//!    that file, and makes a renewal of the package refuse to start;
+//! 5. `renew scan` on the package makes a second generation, whose objects
+//!    include the manifest and the evidence files of the first, and whose
+//!    verification states the block of the first generation.
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::Result;
+use pqc_crypto::{ml_dsa_public_key_from_seed, AlgId};
+use pqc_tsa::testing::{signed_pdf, TestSigner, TestTsa};
+use pqc_tx::validate::FeeParams;
+use pqc_types::keyset::allowed_tx;
+use pqcd::{
+    devnet::start_from_config_path,
+    node::{
+        AnchorsConfig, DevnetConfig, GenesisAccountConfig, GenesisKeyConfig, GenesisKeyStatus,
+        NodeConfig, NodeRole, ValidatorConfig,
+    },
+};
+use sha2::Digest as _;
+use tokio::time::{self, Duration, Instant};
+
+#[path = "common/ports.rs"]
+mod ports;
+use ports::reserve_local_addr;
+
+const ANCHOR_PREV_HASH: [u8; 32] = [0x11; 32];
+/// A chain id no build knows: the verifier says the network is unknown.
+const CHAIN_ID: &[u8] = b"viper-renew-test";
+const PASSPHRASE: &str = "a passphrase only this test uses";
+const RSA_P7M: &[u8] = include_bytes!("../../pqc-tsa/tests/fixtures/cms-rsa-attached.p7m");
+const SIGNING_TIME: u64 = 1_750_000_000;
+
+fn scaled(d: Duration) -> Duration {
+    let factor = env::var("PQCD_TEST_TIME_SCALE")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|f| *f > 0.0)
+        .unwrap_or(1.0);
+    d.mul_f64(factor)
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = env::temp_dir().join(format!(
+            "pqcd-renew-e2e-{label}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path.canonicalize().unwrap())
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn validator_configs() -> Vec<ValidatorConfig> {
+    [
+        ("validator-1", [0xA1u8; 32], [0x11u8; 32]),
+        ("validator-2", [0xA2; 32], [0x22; 32]),
+        ("validator-3", [0xA3; 32], [0x33; 32]),
+    ]
+    .into_iter()
+    .map(|(node_id, address, seed)| ValidatorConfig {
+        node_id: node_id.to_owned(),
+        address_hex: hex::encode(address),
+        sig_alg_id: AlgId::MlDsa65.as_u16(),
+        public_key_hex: hex::encode(
+            ml_dsa_public_key_from_seed(AlgId::MlDsa65, &seed).expect("public key"),
+        ),
+        commit_seed_hex: Some(hex::encode(seed)),
+        archival_sk_hex: None,
+    })
+    .collect()
+}
+
+fn node_config(data_dir: &Path, account: GenesisAccountConfig) -> NodeConfig {
+    NodeConfig {
+        node_id: "producer".to_owned(),
+        data_dir: data_dir.to_path_buf(),
+        chain_id_hex: hex::encode(CHAIN_ID),
+        anchor_prev_hash_hex: hex::encode(ANCHOR_PREV_HASH),
+        fee_params: FeeParams::default(),
+        p2p_listen_addr: Some(reserve_local_addr()),
+        api_listen_addr: Some(reserve_local_addr()),
+        peers: Vec::new(),
+        devnet: DevnetConfig {
+            role: NodeRole::Validator,
+            sync_interval_ms: 50,
+            block_time_ms: 200,
+            proposer_address_hex: Some(hex::encode([0x99u8; 32])),
+            quorum_threshold: None,
+            validators: validator_configs(),
+            snapshot_source: None,
+            ..Default::default()
+        },
+        genesis_accounts: vec![account],
+        rate_limit: Default::default(),
+        libp2p: None,
+        anchors: AnchorsConfig::default(),
+        sender_budget: Default::default(),
+        api: Default::default(),
+    }
+}
+
+struct CliOutput {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+impl CliOutput {
+    fn all(&self) -> String {
+        format!("--- stdout\n{}\n--- stderr\n{}", self.stdout, self.stderr)
+    }
+}
+
+/// Run the `pqcd` binary off the async runtime (the node keeps serving).
+async fn pqcd(args: &[&str]) -> CliOutput {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    tokio::task::spawn_blocking(move || {
+        let output = Command::new(env!("CARGO_BIN_EXE_pqcd"))
+            .args(&args)
+            .env("RUST_LOG", "warn")
+            .env("VIPER_PASSPHRASE", PASSPHRASE)
+            .output()
+            .expect("spawn pqcd");
+        CliOutput {
+            success: output.status.success(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    })
+    .await
+    .expect("pqcd task")
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().expect("utf-8 path")
+}
+
+/// The value after `label` on a line of the form `label value`.
+fn field(output: &str, label: &str) -> String {
+    output
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(label))
+        .unwrap_or_else(|| panic!("no {label:?} in:\n{output}"))
+        .trim()
+        .to_string()
+}
+
+fn write_archive(root: &Path) {
+    fs::create_dir_all(root.join("deeds")).unwrap();
+    let signer = TestSigner::new(&[0x21; 32], "Anna Bianchi (test signer)").unwrap();
+    fs::write(
+        root.join("contract.pdf"),
+        signed_pdf(&signer, "The rent is 100 a month.", SIGNING_TIME),
+    )
+    .unwrap();
+    fs::write(root.join("contratto.txt.p7m"), RSA_P7M).unwrap();
+    let deed = b"I leave the house to my daughter.\n";
+    fs::write(root.join("deeds/deed.txt"), deed).unwrap();
+    let tsa = TestTsa::new(&[0x22; 32], "Test Time-Stamping Authority").unwrap();
+    fs::write(
+        root.join("deeds/deed.txt.tsr"),
+        tsa.stamp(&sha2::Sha256::digest(deed).into(), SIGNING_TIME + 60),
+    )
+    .unwrap();
+}
+
+/// `renew anchor` with a wallet, retried while the co-signing key of the
+/// account is not active yet.
+async fn anchor(package: &Path, wallet: &Path, api: &str) -> CliOutput {
+    let deadline = Instant::now() + scaled(Duration::from_secs(60));
+    loop {
+        let out = pqcd(&[
+            "renew",
+            "anchor",
+            text(package),
+            "--wallet",
+            text(wallet),
+            "--node",
+            api,
+            "--wait-secs",
+            "60",
+        ])
+        .await;
+        let not_ready = out.stderr.contains("becomes active at height")
+            || out.stderr.contains("has no SLH-DSA-SHAKE-192s key");
+        if out.success || !not_ready || Instant::now() >= deadline {
+            return out;
+        }
+        time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_archive_is_renewed_verified_tampered_and_renewed_again() -> Result<()> {
+    let dir = TempDir::new("flow");
+    let wallet = dir.path().join("wallet.json");
+
+    // A wallet of the test chain, made the way a user makes one.
+    let created = pqcd(&[
+        "wallet",
+        "create",
+        "--chain-id",
+        &hex::encode(CHAIN_ID),
+        "--output",
+        text(&wallet),
+    ])
+    .await;
+    assert!(created.success, "{}", created.stderr);
+    let shown = pqcd(&["wallet", "public-key", text(&wallet)]).await;
+    let public_key = field(&shown.stdout, "Public key (hex):");
+    let address = field(&created.stdout, "Address (hex):");
+
+    let cfg = dir.path().join("producer.json");
+    let account = GenesisAccountConfig {
+        address_hex: address.trim_start_matches("0x").to_string(),
+        balance: 1_000_000_000_000,
+        nonce: 0,
+        keys: vec![GenesisKeyConfig {
+            alg_id: AlgId::MlDsa65.as_u16(),
+            pk_hex: public_key,
+            key_version: 1,
+            valid_from_height: 0,
+            status: GenesisKeyStatus::Active,
+            allowed_tx_types: allowed_tx::ALL,
+        }],
+    };
+    fs::write(
+        &cfg,
+        serde_json::to_vec_pretty(&node_config(&dir.path().join("producer"), account))?,
+    )?;
+    let node = start_from_config_path(&cfg).await?;
+    node.wait_for_height(1, scaled(Duration::from_secs(10)))
+        .await?;
+    let api = format!("http://{}", node.api_addr.expect("api"));
+
+    let key_added = pqcd(&[
+        "wallet",
+        "lt-key-add",
+        text(&wallet),
+        "--node",
+        &api,
+        "--activate-in-blocks",
+        "40",
+    ])
+    .await;
+    assert!(key_added.success, "{}", key_added.all());
+
+    // 1. Scan.
+    let root = dir.path().join("archive");
+    write_archive(&root);
+    let package = dir.path().join("renewal-1");
+    let scanned = pqcd(&["renew", "scan", text(&root), "--out", text(&package)]).await;
+    assert!(scanned.success, "{}", scanned.all());
+    assert!(scanned.stdout.contains("objects: 4 (4 distinct"));
+    assert!(scanned
+        .stdout
+        .contains("classical signatures found: 3 (ECDSA, RSA), 3 quantum-vulnerable"));
+    assert!(scanned
+        .stdout
+        .contains("3 verified, 0 failed, 0 not checked"));
+
+    // Not anchored yet: nothing is proven, and verify says so.
+    let early = pqcd(&["renew", "verify", text(&package)]).await;
+    assert!(!early.success);
+    assert!(early.stdout.contains("NOT ANCHORED"), "{}", early.all());
+
+    // 2. Anchor, then again: the second run changes nothing.
+    let anchored = anchor(&package, &wallet, &api).await;
+    assert!(anchored.success, "{}", anchored.all());
+    let attestation_id = field(&anchored.stdout, "attestation_id:");
+    assert!(anchored
+        .stdout
+        .contains("evidence files: 4 written, 0 kept"));
+    assert!(!package.join("anchor-state.json").exists());
+    for name in [
+        "0-contract.pdf",
+        "1-contratto.txt.p7m",
+        "2-deed.txt",
+        "3-deed.txt.tsr",
+    ] {
+        assert!(package
+            .join(format!("evidence/{name}.evidence.json"))
+            .is_file());
+    }
+    let again = pqcd(&["renew", "anchor", text(&package), "--node", &api]).await;
+    assert!(again.success, "{}", again.all());
+    assert!(again.stdout.contains("already anchored"));
+    assert!(again.stdout.contains("evidence files: 0 written, 4 kept"));
+    assert_eq!(field(&again.stdout, "attestation_id:"), attestation_id);
+
+    // 3. Verify, offline.
+    let verified = pqcd(&["renew", "verify", text(&package)]).await;
+    assert!(verified.success, "{}", verified.all());
+    let out = &verified.stdout;
+    assert!(out.contains("checked: 4 file(s), 4 verified, 0 failed"));
+    assert!(out.contains(
+        "=> the bytes of this file, including its ECDSA signature by CN=Anna Bianchi (test \
+         signer) dated 2025-06-15T15:06:40Z by the signer's own clock, existed no later than "
+    ));
+    assert!(out.contains(
+        "of viper-renew-test), proven with ML-DSA-65 + SLH-DSA-SHAKE-192s, independent of ECDSA."
+    ));
+    assert!(out.contains("independent of RSA."));
+    assert!(out.contains(
+        "the ECDSA time-stamp by CN=Test Time-Stamping Authority dated 2025-06-15T15:07:40Z over \
+         deeds/deed.txt"
+    ));
+    assert!(out.contains("protected from outside by: deeds/deed.txt.tsr"));
+    assert!(out.contains(&attestation_id));
+
+    let one = pqcd(&[
+        "renew",
+        "verify",
+        text(&package),
+        "--file",
+        text(&root.join("contract.pdf")),
+        "--json",
+    ])
+    .await;
+    assert!(one.success, "{}", one.all());
+    let report: serde_json::Value = serde_json::from_str(&one.stdout)?;
+    assert_eq!(report["format"], "viper-renewal-report-v1");
+    assert_eq!(report["verified"], true);
+    assert_eq!(report["files"].as_array().map(Vec::len), Some(1));
+    let file = &report["files"][0];
+    assert_eq!(file["path"], "contract.pdf");
+    assert_eq!(file["anchored"]["attestation_id"], attestation_id.as_str());
+    assert_eq!(file["anchored"]["proven_with"][1], "SLH-DSA-SHAKE-192s");
+    assert_eq!(file["protections"][0]["signatures"][0]["check"], "verified");
+
+    // The package moved with its documents elsewhere still verifies.
+    let moved_root = dir.path().join("moved");
+    fs::rename(&root, &moved_root)?;
+    let moved = pqcd(&["renew", "verify", text(&package)]).await;
+    assert!(!moved.success);
+    assert!(moved.stdout.contains("MISSING"));
+    let moved = pqcd(&[
+        "renew",
+        "verify",
+        text(&package),
+        "--root",
+        text(&moved_root),
+    ])
+    .await;
+    assert!(moved.success, "{}", moved.all());
+    fs::rename(&moved_root, &root)?;
+
+    // 4. One byte of the signed PDF.
+    let pdf = root.join("contract.pdf");
+    let original = fs::read(&pdf)?;
+    let mut changed = original.clone();
+    let at = changed.windows(4).position(|w| w == b"rent").unwrap();
+    changed[at] ^= 0x20;
+    fs::write(&pdf, &changed)?;
+    let tampered = pqcd(&["renew", "verify", text(&package)]).await;
+    assert!(!tampered.success);
+    assert!(tampered.stdout.contains("[FAILED] contract.pdf"));
+    assert!(tampered.stdout.contains("CHANGED: the file is not the one"));
+    assert!(tampered
+        .stdout
+        .contains("checked: 4 file(s), 3 verified, 1 failed"));
+    assert!(
+        tampered
+            .stderr
+            .contains("NOT VERIFIED: 1 of 4 file(s) failed: contract.pdf"),
+        "{}",
+        tampered.stderr
+    );
+    // A package whose files changed is not renewed.
+    let refused = pqcd(&[
+        "renew",
+        "scan",
+        text(&package),
+        "--out",
+        text(&dir.path().join("refused")),
+    ])
+    .await;
+    assert!(!refused.success);
+    assert!(
+        refused.stderr.contains("does not verify") && refused.stderr.contains("contract.pdf"),
+        "{}",
+        refused.stderr
+    );
+    fs::write(&pdf, &original)?;
+
+    // An evidence file from elsewhere does not pass for this document.
+    let own = package.join("evidence/0-contract.pdf.evidence.json");
+    let own_bytes = fs::read(&own)?;
+    fs::copy(package.join("evidence/2-deed.txt.evidence.json"), &own)?;
+    let swapped = pqcd(&["renew", "verify", text(&package)]).await;
+    assert!(!swapped.success);
+    assert!(
+        swapped.stdout.contains("[FAILED] contract.pdf") && swapped.stdout.contains("NOT VERIFIED"),
+        "{}",
+        swapped.all()
+    );
+    fs::write(&own, own_bytes)?;
+
+    // 5. The package is renewed: a second generation.
+    let second = dir.path().join("renewal-2");
+    let rescanned = pqcd(&["renew", "scan", text(&package), "--out", text(&second)]).await;
+    assert!(rescanned.success, "{}", rescanned.all());
+    assert!(rescanned.stdout.contains("generation: 2"));
+    // 4 documents, the manifest, the batch and 4 evidence files of the first.
+    assert!(rescanned.stdout.contains("objects: 10 (10 distinct"));
+    assert!(rescanned.stdout.contains("6 file(s) of earlier renewals"));
+    assert_eq!(
+        fs::read(second.join("previous/gen-1/manifest.json"))?,
+        fs::read(package.join("manifest.json"))?
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(second.join("manifest.json"))?)?;
+    assert_eq!(manifest["generation"], 2);
+    assert_eq!(
+        manifest["previous"][0]["attestation_id"],
+        attestation_id.as_str()
+    );
+
+    let anchored_again = anchor(&second, &wallet, &api).await;
+    assert!(anchored_again.success, "{}", anchored_again.all());
+    let second_id = field(&anchored_again.stdout, "attestation_id:");
+    assert_ne!(second_id, attestation_id);
+
+    let chained = pqcd(&["renew", "verify", text(&second)]).await;
+    assert!(chained.success, "{}", chained.all());
+    let out = &chained.stdout;
+    assert!(out.contains("checked: 10 file(s), 10 verified, 0 failed"));
+    assert!(out.contains("[ok] previous/gen-1/manifest.json (renewal-manifest)"));
+    assert!(out.contains("[ok] previous/gen-1/evidence/0-contract.pdf.evidence.json"));
+    // Both generations are shown, and the statement rests on the first.
+    assert!(out.contains(&format!("attestation {attestation_id}")));
+    assert!(out.contains(&format!("attestation {second_id}")));
+    assert!(out.contains("generation 1 of 2 renewals), proven with ML-DSA-65"));
+
+    // The second generation stands without the first package on disk.
+    fs::remove_dir_all(&package)?;
+    let alone = pqcd(&["renew", "verify", text(&second)]).await;
+    assert!(alone.success, "{}", alone.all());
+
+    // A third, to see the chain carried along.
+    let third = dir.path().join("renewal-3");
+    let rescanned = pqcd(&["renew", "scan", text(&second), "--out", text(&third)]).await;
+    assert!(rescanned.success, "{}", rescanned.all());
+    assert!(rescanned.stdout.contains("generation: 3"));
+    assert!(third.join("previous/gen-1/manifest.json").is_file());
+    assert!(third.join("previous/gen-2/manifest.json").is_file());
+
+    node.shutdown().await?;
+    Ok(())
+}

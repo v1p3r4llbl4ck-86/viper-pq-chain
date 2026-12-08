@@ -61,6 +61,8 @@
 #![allow(clippy::indexing_slicing)]
 
 #[cfg(feature = "verify")]
+pub mod cms;
+#[cfg(feature = "verify")]
 mod der;
 #[cfg(feature = "testing")]
 pub mod testing;

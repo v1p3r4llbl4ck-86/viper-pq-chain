@@ -3265,3 +3265,147 @@ FreeTSA, a toy authority for the rest), `crates/pqcd/src/anchors/tests.rs` (cale
 authority on the loopback: anchoring, upgrade, failures and pauses, the host rule),
 `crates/pqcd/tests/anchors_e2e.rs` (a node with anchoring on, evidence over HTTP and from the
 command line, `/v1/status`, metrics, `pqcd anchor`).
+
+---
+
+## ADR-082 - Post-Quantum Renewal Of Existing Archives (`viper-renewal-v1`)
+
+**Date:** 2026-12-08 · **Status:** Accepted · No consensus rule changes, no new transaction type; a command and two file formats around what 0.5–0.12 already anchor and verify
+
+### Context
+
+Batches (v0.5.0), offline evidence (ADR-080) and external anchors (ADR-081) answer "this document
+existed, and here is a proof that needs no node". The archives that need this most are not
+piles of plain documents. They are PDFs signed with PAdES, `.p7m` envelopes, detached `.p7s`
+signatures, XAdES invoices, RFC 3161 time-stamp tokens: documents whose legal weight sits in an
+RSA or ECDSA signature. A quantum computer that breaks those algorithms, or just the passing of
+certificates and algorithm catalogues, turns each of them into bytes anyone could have produced
+the day before.
+
+The remedy is old and standard: before the algorithm falls, bind the signed object to a time
+with something stronger. RFC 4998 (ERS) calls it renewal; ETSI TS 119 511/512 and BSI TR-03125
+build preservation services on it, with a fresh time-stamp from an authority whose own
+signature is, today, classical again. The chain already has the stronger thing: an attestation
+signed with ML-DSA and co-signed with SLH-DSA, a block finalized by ML-DSA validators, an
+evidence file anyone verifies offline.
+
+What was missing is the step in front: a tool that takes a folder, sees what protects each
+file, and produces a package an archivist can keep and a third party can check in twenty years.
+The format and the algorithms are in `specs/renewal.md`. This record is about the choices.
+
+### Decision
+
+1. **Bytes, not signatures.** The leaf of an object is the SHA3-384 of the file exactly as
+   stored. An embedded signature, its certificates, an embedded time-stamp are bytes of the
+   file and are covered with it. Nothing is extracted or normalised: any transformation would
+   be one more thing a verifier of 2046 has to reproduce exactly. A detached signature or token
+   is a file, so it is an object with its own leaf, and the manifest says which object it is
+   about.
+2. **No new transaction and no new on-chain type.** A renewal is one `attestation_create_lt`
+   over a batch root, the same bytes `pqcd wallet attest-lt --batch` sends. The chain cannot
+   tell a renewal from any other batch and does not need to. `renew anchor` calls the same code
+   (the submission was split out of the `attest-lt` command, `attest_lt_submit`) and the same
+   evidence fetch and verifier.
+3. **The manifest is an index, never an authority.** It is not in the batch it describes and
+   nothing proves it in its own generation. So `renew verify` reads from it only where the
+   files are: fingerprints are recomputed, the chain is reached through the evidence file, and
+   the classical protection is detected again in the bytes just proven. The sentence a verifier
+   prints ("including its RSA signature by ... dated ...") comes from those bytes, not from
+   what a scan wrote years before. The manifest becomes proven when the package is renewed and
+   it turns into an object of the next one.
+4. **Describe, do not validate.** For every signature the scan records the algorithm, whether
+   Shor's algorithm breaks its family, the certificate the file carries, the time the signer
+   claims, and one of three outcomes of checking the signature against that carried
+   certificate: `verified`, `failed`, `not-checked` with the reason. There is no fourth state
+   and no default. What the code cannot verify (SHA-1 digests, RSASSA-PSS, EdDSA, XML
+   signatures, a detached signature whose document is missing) is `not-checked`, by name.
+   Validating a signature in the legal sense needs trust lists and revocation data and is the
+   job of a validation service; a tool that printed "valid" on the strength of the certificate
+   inside the file would be worse than one that prints nothing. A renewal preserves what is
+   there, including a broken signature, and says so.
+5. **CMS is read in `pqc-tsa`**, in a new `cms` module beside the time-stamp verifier, not with
+   a new dependency. It reuses the DER reader, the certificate handling and the RSA/ECDSA
+   verification of the `verify` feature. The reader gained a BER mode (indefinite lengths,
+   constructed octet strings) used only there: envelopes written by streaming signers are BER,
+   while the token verifier keeps refusing anything but DER. No dependency was added to the
+   workspace.
+6. **No PDF parser and no XML parser.** A PDF signature is found from `/ByteRange` and the hex
+   string in the hole it leaves: enough to hash the signed bytes and read the CMS. An XML
+   signature is found by scanning for the `Signature` element. Both can miss a signature (an
+   object stream, an encrypted PDF), and a miss costs nothing that matters: the file is renewed
+   bytes and all either way, and only the description is poorer. A parser would be a large
+   dependency reading hostile input for the sake of a label.
+7. **Files stay where they are.** An archive may be terabytes; the package references the
+   documents by path relative to a root and records the root as a hint. `--copy` makes a
+   self-contained package for small sets, `--root` at verification says where the documents
+   are now. The files of earlier generations, which are small and which nothing else keeps,
+   are always copied into the package.
+8. **Anchoring is resumable by a state file, not by guessing.** The attestation id is written to
+   `anchor-state.json` the moment the node accepts the transaction, before waiting for the
+   block. A run that dies or times out is continued by the next run; a second transaction is
+   sent only on `--resubmit`. One evidence request serves the whole package (the evidence of an
+   attestation is the same for all its documents; only the batch proof inside differs), and a
+   later run replaces the files when the node has external anchors to add.
+9. **A package can be renewed, and the earlier evidence is checked first.** `renew scan
+   <package>` makes generation `n+1` whose objects are the documents again plus the manifest,
+   the batch file and every evidence file of generation `n` (and the files of all generations
+   before it). It refuses if generation `n` does not verify on that day. The verifier follows
+   the generations back and states the time of the oldest one it can still verify.
+10. **One sentence, with the block time.** The statement gives the time of the attestation's
+    block and the two algorithms of the attestation. External anchors are printed beside it
+    with their own time and source, never merged in: one is the chain's statement, the other
+    somebody else's.
+
+### How this relates to the archival overlay (ADR-045)
+
+`crates/viper-archival-sidecar/src/renew.rs` also says "RFC 4998 renewal", about something
+else. ADR-045 protects **the chain's own history**: each epoch gets an `ArchivalRecord` signed
+with SLH-DSA and anchored with RFC 3161 tokens from qualified authorities, and
+`ArchivalRecordRenew` re-stamps a record before the horizon of its oldest token, on chain, as a
+consensus transaction, driven by a sidecar. Its direction is chain → classical authorities (a
+post-quantum record that also wants a legally recognised classical time).
+
+ADR-082 runs the other way: **users' classical documents → the chain**. It is a client-side
+tool, adds no state and no transaction, and its renewal chain lives in package files, not in
+chain state. The two share the idea (re-anchor before the old protection expires, and include
+the previous evidence in what is re-anchored) and one building block: the RFC 3161 code of
+`pqc-tsa`, which the sidecar uses to *request* tokens and the scan uses to *read* them. Nothing
+of `renew.rs` (the `VIPER-ARCHIVAL-ERS-V1` preimage, the bundle hash) is reused or duplicated:
+those are definitions of a consensus transaction. The external anchors of ADR-081 are where the
+two meet in practice: an evidence file in a package carries the time-stamps and OpenTimestamps
+proofs of its block window.
+
+An RFC 4998 `EvidenceRecord` in ASN.1 is not produced. The package is the same construction
+(hash tree, time evidence, chained renewals) in the formats this project already has and
+verifies; an ERS export would need an ASN.1 commitment and a time-stamp token where there is a
+chain signature. It can be added as an export without changing what is anchored.
+
+### What this does not establish
+
+In `specs/renewal.md` ("What a renewal does not give") and `KNOWN-ISSUES.md` R-22. In short:
+not the validity of the classical signature (keep the certificates and revocation data in the
+archive: they are renewed with it), not a time earlier than the anchoring, not more than the
+chain itself gives (ADR-080 trust limits, the long-range limit that ADR-081 bounds).
+
+### Consequences
+
+- `pqc-tsa` is no longer "RFC 3161 only": it reads any CMS `SignedData`. Its token verifier is
+  unchanged and still strict.
+- `pqcd wallet attest-lt` behaves as before; its body moved into `attest_lt_submit`.
+- A package holds names, certificate subjects and signing times of the archive. It is as
+  private as the archive.
+- Renewal has to be done by someone, before the algorithms of the current generation are
+  withdrawn. The chain does not do it and does not remind.
+- Per-file verification repeats the validator-signature checks of the same evidence for every
+  document. Correct and simple; slow on very large packages (R-22).
+
+### Tests
+
+`crates/pqc-tsa/src/cms.rs` (an RSA envelope made with OpenSSL in DER and in BER, a SHA-1
+signature that must stay `not-checked`, ECDSA attached and detached, a real DigiCert token read
+as CMS, one byte changed), `crates/pqcd/src/cli/renew/tests.rs` (an archive with a signed PDF,
+an RSA envelope, a detached signature, a time-stamp, an OpenTimestamps proof, a XAdES file and
+duplicates; manifest round trip; hostile paths; changed and missing files; the statement),
+`crates/pqcd/tests/renew_e2e.rs` (scan, anchor, verify with the binary against a node; one byte
+of the signed PDF; a swapped evidence file; a second and a third generation). On the public
+testnet: `viper-testnet-7`, see the changelog entry of 0.13.0.

@@ -217,7 +217,18 @@ impl AnchorStore {
 pub struct AnchorIndex {
     store: AnchorStore,
     cache: Mutex<IndexCache>,
+    /// Block hashes of anchored windows already read for an evidence file.
+    /// A closed window's blocks are final, so they never change; without
+    /// this, every evidence request read a whole window of blocks from disk
+    /// under the state lock.
+    window_hashes: Mutex<WindowHashes>,
 }
+
+/// first and last height of a window → the hashes of its blocks.
+type WindowHashes = HashMap<(u64, u64), Arc<Vec<[u8; 32]>>>;
+
+/// Windows whose hashes are kept in memory (32 bytes per block each).
+const WINDOW_HASHES_CACHED: usize = 64;
 
 #[derive(Debug, Default)]
 struct IndexCache {
@@ -238,6 +249,7 @@ impl AnchorIndex {
         Self {
             store: AnchorStore::new(data_dir),
             cache: Mutex::new(IndexCache::default()),
+            window_hashes: Mutex::new(HashMap::new()),
         }
     }
 
@@ -314,7 +326,28 @@ pub fn evidence_anchors(
     if record.ots.is_empty() && record.tsa.is_empty() {
         return None;
     }
-    let hashes: Vec<[u8; 32]> = (first..=last).map(&block_hash_at).collect::<Option<_>>()?;
+    let cached = index
+        .window_hashes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(first, last))
+        .cloned();
+    let hashes = match cached {
+        Some(hashes) => hashes,
+        None => {
+            let hashes: Arc<Vec<[u8; 32]>> =
+                Arc::new((first..=last).map(&block_hash_at).collect::<Option<_>>()?);
+            let mut cache = index
+                .window_hashes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.len() >= WINDOW_HASHES_CACHED {
+                cache.clear();
+            }
+            cache.insert((first, last), Arc::clone(&hashes));
+            hashes
+        }
+    };
     let root = anchor::window_root(first, &hashes)?;
     let digest = anchor::window_digest(fork_digest, first, last, &root);
     if record.digest.as_slice() != digest {

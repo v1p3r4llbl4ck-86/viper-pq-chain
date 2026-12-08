@@ -44,7 +44,7 @@ const FEE_MARGIN_PERCENT: u64 = 15;
 
 // ── Node access ─────────────────────────────────────────────────────────────
 
-pub(super) struct Node {
+pub(crate) struct Node {
     base: String,
     http: reqwest::Client,
 }
@@ -63,14 +63,14 @@ struct AccountInfo {
 }
 
 impl Node {
-    pub(super) fn new(url: &str) -> Self {
+    pub(crate) fn new(url: &str) -> Self {
         Self {
             base: url.trim_end_matches('/').to_string(),
             http: reqwest::Client::new(),
         }
     }
 
-    pub(super) async fn get_json(&self, path: &str) -> Result<Option<serde_json::Value>> {
+    pub(crate) async fn get_json(&self, path: &str) -> Result<Option<serde_json::Value>> {
         let url = format!("{}{path}", self.base);
         let resp = self
             .http
@@ -90,7 +90,7 @@ impl Node {
     }
 
     /// `(chain_id, height, fork_digest)` from `/v1/status`.
-    pub(super) async fn status(&self) -> Result<(Vec<u8>, u64, pqc_types::ForkDigest)> {
+    pub(crate) async fn status(&self) -> Result<(Vec<u8>, u64, pqc_types::ForkDigest)> {
         let body = self
             .get_json("/v1/status")
             .await?
@@ -206,7 +206,7 @@ impl Node {
     }
 
     /// Poll `/v1/txs/{hash}` until the transaction is in a block.
-    async fn wait_for(&self, tx_hash: &[u8; 32], wait_secs: u64) -> Result<bool> {
+    pub(crate) async fn wait_for(&self, tx_hash: &[u8; 32], wait_secs: u64) -> Result<bool> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait_secs);
         let path = format!("/v1/txs/{}", hex::encode(tx_hash));
         loop {
@@ -253,13 +253,13 @@ fn read_passphrase() -> Result<String> {
     rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")
 }
 
-pub(super) fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {
+pub(crate) fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {
     args.get(i + 1)
         .map(String::as_str)
         .with_context(|| format!("{flag} requires a value"))
 }
 
-pub(super) fn parse_hex32(value: &str, flag: &str) -> Result<[u8; 32]> {
+pub(crate) fn parse_hex32(value: &str, flag: &str) -> Result<[u8; 32]> {
     let bytes = hex::decode(value.trim_start_matches("0x"))
         .with_context(|| format!("{flag} must be hex"))?;
     <[u8; 32]>::try_from(bytes.as_slice())
@@ -491,7 +491,7 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
 
 // ── attest-lt ───────────────────────────────────────────────────────────────
 
-pub(super) fn parse_fingerprint_alg(name: &str) -> Result<FingerprintAlg> {
+pub(crate) fn parse_fingerprint_alg(name: &str) -> Result<FingerprintAlg> {
     match name {
         "sha3-384" => Ok(FingerprintAlg::Sha3_384),
         "sha-384" | "sha384" => Ok(FingerprintAlg::Sha384),
@@ -511,7 +511,7 @@ fn parse_attestation_type(value: &str) -> Result<u16> {
 }
 
 /// Hash a file with `alg`, streaming: the file may be larger than memory.
-pub(super) fn fingerprint_file(path: &std::path::Path, alg: FingerprintAlg) -> Result<Vec<u8>> {
+pub(crate) fn fingerprint_file(path: &std::path::Path, alg: FingerprintAlg) -> Result<Vec<u8>> {
     use sha2::Digest;
     use std::io::Read;
 
@@ -553,64 +553,29 @@ pub(super) fn fingerprint_file(path: &std::path::Path, alg: FingerprintAlg) -> R
     })
 }
 
-/// `pqcd wallet attest-lt` — anchor a long-lived attestation: a 384-bit or
-/// 512-bit fingerprint, signed with the account's ML-DSA key and co-signed
-/// with its SLH-DSA key.
-pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
+/// Build, sign and submit the `attestation_create_lt` of a request. Returns
+/// as soon as the node has accepted the transaction: the caller waits for
+/// the block. Prints what was signed.
+pub(crate) async fn attest_lt_submit(req: AttestLtRequest) -> Result<SubmittedAttestation> {
     use pqcd::wallet::Keystore;
 
-    let ks_path = args.get(3).context(ATTEST_LT_USAGE)?;
-    let mut node_url: Option<String> = None;
-    let mut file: Option<String> = None;
-    let mut fingerprint_hex: Option<String> = None;
-    let mut batch_path: Option<String> = None;
-    let mut hash_set = false;
-    let mut schema_set = false;
-    let mut hash_name = "sha3-384".to_string();
-    let mut type_name = "document_notarization".to_string();
-    let mut subject: Option<[u8; 32]> = None;
-    let mut schema_id = [0u8; 32];
-    let mut metadata_hash: Option<[u8; 32]> = None;
-    let mut expires_at_height: Option<u64> = None;
-    let mut fee_override: Option<u64> = None;
-    let mut wait_secs: u64 = 60;
-    let mut i = 4;
-    while i < args.len() {
-        let flag = args[i].as_str();
-        let value = flag_value(args, i, flag)?;
-        match flag {
-            "--node" => node_url = Some(value.to_string()),
-            "--file" => file = Some(value.to_string()),
-            "--fingerprint" => fingerprint_hex = Some(value.to_string()),
-            "--batch" => batch_path = Some(value.to_string()),
-            "--hash" => {
-                hash_set = true;
-                hash_name = value.to_string();
-            }
-            "--type" => type_name = value.to_string(),
-            "--subject" => subject = Some(parse_hex32(value, flag)?),
-            "--schema" => {
-                schema_set = true;
-                schema_id = parse_hex32(value, flag)?;
-            }
-            "--metadata-hash" => metadata_hash = Some(parse_hex32(value, flag)?),
-            "--expires-at" => {
-                expires_at_height = Some(
-                    value
-                        .parse()
-                        .context("--expires-at must be a block height")?,
-                );
-            }
-            "--fee" => fee_override = Some(value.parse().context("--fee must be an integer")?),
-            "--wait-secs" => {
-                wait_secs = value
-                    .parse()
-                    .context("--wait-secs must be a number of seconds")?;
-            }
-            _ => bail!("unknown flag: {flag}\n{ATTEST_LT_USAGE}"),
-        }
-        i += 2;
-    }
+    let AttestLtRequest {
+        keystore: ks_path,
+        node_url,
+        file,
+        fingerprint_hex,
+        batch_path,
+        hash_set,
+        schema_set,
+        hash_name,
+        type_name,
+        subject,
+        mut schema_id,
+        metadata_hash,
+        expires_at_height,
+        fee_override,
+    } = req;
+    let ks_path = &ks_path;
     let node = Node::new(&node_url.context("--node <url> is required")?);
     let fingerprint_alg = parse_fingerprint_alg(&hash_name)?;
     let attestation_type = parse_attestation_type(&type_name)?;
@@ -740,6 +705,113 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
     );
     println!("fee: {}", tx.fee);
     println!("attestation_id: {}", hex::encode(tx_hash));
+    Ok(SubmittedAttestation {
+        node,
+        tx_hash,
+        chain_name: String::from_utf8_lossy(&tx.chain_id).into_owned(),
+        batch,
+    })
+}
+
+/// `pqcd wallet attest-lt` — anchor a long-lived attestation: a 384-bit or
+/// 512-bit fingerprint, signed with the account's ML-DSA key and co-signed
+/// with its SLH-DSA key.
+/// What `attest-lt` is asked to anchor, after the command line is read.
+pub(crate) struct AttestLtRequest {
+    pub(crate) keystore: String,
+    pub(crate) node_url: Option<String>,
+    pub(crate) file: Option<String>,
+    pub(crate) fingerprint_hex: Option<String>,
+    pub(crate) batch_path: Option<String>,
+    pub(crate) hash_set: bool,
+    pub(crate) schema_set: bool,
+    pub(crate) hash_name: String,
+    pub(crate) type_name: String,
+    pub(crate) subject: Option<[u8; 32]>,
+    pub(crate) schema_id: [u8; 32],
+    pub(crate) metadata_hash: Option<[u8; 32]>,
+    pub(crate) expires_at_height: Option<u64>,
+    pub(crate) fee_override: Option<u64>,
+}
+
+impl AttestLtRequest {
+    pub(crate) fn new(keystore: &str) -> Self {
+        Self {
+            keystore: keystore.to_string(),
+            node_url: None,
+            file: None,
+            fingerprint_hex: None,
+            batch_path: None,
+            hash_set: false,
+            schema_set: false,
+            hash_name: "sha3-384".to_string(),
+            type_name: "document_notarization".to_string(),
+            subject: None,
+            schema_id: [0u8; 32],
+            metadata_hash: None,
+            expires_at_height: None,
+            fee_override: None,
+        }
+    }
+}
+
+/// A long-lived attestation the node accepted into its pool.
+pub(crate) struct SubmittedAttestation {
+    pub(crate) node: Node,
+    /// The transaction hash, which is the attestation id.
+    pub(crate) tx_hash: [u8; 32],
+    pub(crate) chain_name: String,
+    /// The batch that was anchored, when the request named one.
+    pub(crate) batch: Option<super::batch::LoadedBatch>,
+}
+
+pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
+    let mut req = AttestLtRequest::new(args.get(3).context(ATTEST_LT_USAGE)?);
+    let mut wait_secs: u64 = 60;
+    let mut i = 4;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let value = flag_value(args, i, flag)?;
+        match flag {
+            "--node" => req.node_url = Some(value.to_string()),
+            "--file" => req.file = Some(value.to_string()),
+            "--fingerprint" => req.fingerprint_hex = Some(value.to_string()),
+            "--batch" => req.batch_path = Some(value.to_string()),
+            "--hash" => {
+                req.hash_set = true;
+                req.hash_name = value.to_string();
+            }
+            "--type" => req.type_name = value.to_string(),
+            "--subject" => req.subject = Some(parse_hex32(value, flag)?),
+            "--schema" => {
+                req.schema_set = true;
+                req.schema_id = parse_hex32(value, flag)?;
+            }
+            "--metadata-hash" => req.metadata_hash = Some(parse_hex32(value, flag)?),
+            "--expires-at" => {
+                req.expires_at_height = Some(
+                    value
+                        .parse()
+                        .context("--expires-at must be a block height")?,
+                );
+            }
+            "--fee" => req.fee_override = Some(value.parse().context("--fee must be an integer")?),
+            "--wait-secs" => {
+                wait_secs = value
+                    .parse()
+                    .context("--wait-secs must be a number of seconds")?;
+            }
+            _ => bail!("unknown flag: {flag}\n{ATTEST_LT_USAGE}"),
+        }
+        i += 2;
+    }
+    let batch_path = req.batch_path.clone();
+    let SubmittedAttestation {
+        node,
+        tx_hash,
+        chain_name,
+        batch,
+    } = attest_lt_submit(req).await?;
     let (Some(batch), Some(batch_path)) = (batch, batch_path) else {
         return report_inclusion(&node, &tx_hash, wait_secs).await;
     };
@@ -747,7 +819,6 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
     // A batch: once the attestation is in a block, name it in every proof,
     // so a document's owner needs nothing but the document and its proof.
     println!("documents in the batch: {}", batch.documents);
-    let chain_name = String::from_utf8_lossy(&tx.chain_id).into_owned();
     let dir = std::path::Path::new(&batch_path)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

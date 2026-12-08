@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: BUSL-1.1
+//! The `viper-renewal-v1` manifest (specs/renewal.md): the index of a
+//! renewal package. It says which files the package renews, where each sits
+//! in the batch, and what classical protection the scan found in them.
+//!
+//! The manifest is an index and a record, not a proof. Nothing that
+//! `pqcd renew verify` states is read from it: fingerprints are recomputed
+//! from the files, the chain is checked through the evidence files, and the
+//! classical protection is detected again in the bytes that were just
+//! proven. A manifest becomes proven itself when its package is renewed in
+//! turn, as an object of the next one.
+
+use serde::{Deserialize, Serialize};
+
+pub(crate) const MANIFEST_FORMAT: &str = "viper-renewal-v1";
+pub(crate) const MANIFEST_FILE: &str = "manifest.json";
+pub(crate) const EVIDENCE_DIR: &str = "evidence";
+pub(crate) const OBJECTS_DIR: &str = "objects";
+pub(crate) const PREVIOUS_DIR: &str = "previous";
+pub(crate) const ANCHOR_STATE_FILE: &str = "anchor-state.json";
+
+/// Where the bytes of an object are found.
+pub(crate) const LOCATION_ROOT: &str = "root";
+pub(crate) const LOCATION_PACKAGE: &str = "package";
+
+pub(crate) const ROLE_DOCUMENT: &str = "document";
+pub(crate) const ROLE_DETACHED_SIGNATURE: &str = "detached-signature";
+pub(crate) const ROLE_TIMESTAMP: &str = "timestamp";
+pub(crate) const ROLE_OTS_PROOF: &str = "ots-proof";
+pub(crate) const ROLE_RENEWAL_MANIFEST: &str = "renewal-manifest";
+pub(crate) const ROLE_RENEWAL_BATCH: &str = "renewal-batch";
+pub(crate) const ROLE_RENEWAL_EVIDENCE: &str = "renewal-evidence";
+
+pub(crate) const CHECK_VERIFIED: &str = "verified";
+pub(crate) const CHECK_FAILED: &str = "failed";
+pub(crate) const CHECK_NOT_CHECKED: &str = "not-checked";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Manifest {
+    pub(crate) format: String,
+    /// 1 for a first renewal; one more than the package it renews otherwise.
+    pub(crate) generation: u32,
+    /// The program that scanned, for example `pqcd 0.13.0`.
+    pub(crate) created_by: String,
+    /// When the scan ran, by the clock of the machine that ran it. A note,
+    /// not a proof of anything.
+    pub(crate) scanned_at: String,
+    /// The directory the `root` objects were read from, as an absolute path
+    /// on the machine that scanned. A hint for `verify`; `--root` replaces it.
+    pub(crate) root_hint: String,
+    pub(crate) tree_hash: String,
+    /// The root of the batch over the objects, hex.
+    pub(crate) batch_root: String,
+    pub(crate) objects: Vec<ObjectEntry>,
+    /// The packages this one renews, oldest first. Empty for generation 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) previous: Vec<PreviousRenewal>,
+}
+
+/// A package renewed by this one. Its files are objects of this package,
+/// under `previous/gen-<generation>/`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct PreviousRenewal {
+    pub(crate) generation: u32,
+    /// Directory of its files inside this package.
+    pub(crate) path: String,
+    pub(crate) manifest_sha3_384: String,
+    pub(crate) batch_root: String,
+    pub(crate) chain_id: String,
+    pub(crate) attestation_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ObjectEntry {
+    pub(crate) index: usize,
+    /// Path with `/` separators, relative to the root or to the package.
+    pub(crate) path: String,
+    /// `root` or `package`.
+    pub(crate) location: String,
+    pub(crate) role: String,
+    pub(crate) size: u64,
+    pub(crate) sha3_384: String,
+    pub(crate) sha256: String,
+    /// Index of the object in the batch (`batch.json`). Absent for a file
+    /// whose bytes are those of an earlier object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) batch_index: Option<usize>,
+    /// The earlier object with the same bytes, which holds the leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) duplicate_of: Option<usize>,
+    /// Proof and evidence files of the leaf, relative to the package.
+    pub(crate) proof: String,
+    pub(crate) evidence: String,
+    /// Objects this one protects from outside: the file a detached
+    /// signature, a time-stamp token or an OpenTimestamps proof is about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) protects: Vec<usize>,
+    /// Why the content was not looked into, when it was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) not_inspected: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) protections: Vec<Protection>,
+}
+
+/// One classical protection found in the bytes of an object.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Protection {
+    /// `cms`, `pdf-signature`, `pdf-document-timestamp`, `rfc3161`,
+    /// `opentimestamps`, `xml-signature`.
+    pub(crate) kind: String,
+    /// Where in the file, and in what form.
+    pub(crate) container: String,
+    /// What the protection is over: `content inside the file`, `bytes
+    /// 0..N and M..L of this file`, the path of another object, or `not
+    /// found among the files scanned`.
+    pub(crate) covers: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) signatures: Vec<SignatureEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timestamp: Option<TimestampEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) opentimestamps: Option<OtsEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SignatureEntry {
+    /// For example `RSA PKCS#1 v1.5 with SHA-256`.
+    pub(crate) algorithm: String,
+    /// `RSA`, `ECDSA`, `EdDSA`, `DSA`, `ML-DSA`, `SLH-DSA`, `unknown`.
+    pub(crate) family: String,
+    /// Absent when the algorithm is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) quantum_vulnerable: Option<bool>,
+    pub(crate) digest_algorithm: String,
+    /// The time the signer states (its own clock), UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) claimed_signing_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) signer: Option<CertificateEntry>,
+    /// `verified`, `failed` or `not-checked`: the signature against the
+    /// certificate the file carries, and nothing about that certificate.
+    pub(crate) check: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) check_detail: Option<String>,
+    /// Time-stamps over this signature carried beside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) signature_timestamps: Vec<TimestampEntry>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct CertificateEntry {
+    pub(crate) subject: String,
+    pub(crate) issuer: String,
+    pub(crate) serial: String,
+    pub(crate) not_before: String,
+    pub(crate) not_after: String,
+    pub(crate) public_key_algorithm: String,
+    pub(crate) signature_algorithm: String,
+    pub(crate) sha256: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct TimestampEntry {
+    /// `genTime` of the token, UTC.
+    pub(crate) gen_time: String,
+    pub(crate) imprint_algorithm: String,
+    pub(crate) imprint: String,
+    pub(crate) serial: String,
+    pub(crate) policy: String,
+    /// What the imprint is the digest of, when that could be told.
+    pub(crate) covers: String,
+    /// The signature of the authority on the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) signature: Option<Box<SignatureEntry>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct OtsEntry {
+    pub(crate) digest_algorithm: String,
+    pub(crate) digest: String,
+    /// `complete` (ends in a Bitcoin block) or `pending`.
+    pub(crate) status: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) bitcoin_heights: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pending_calendars: Vec<String>,
+}
+
+/// A submission whose block has not been seen yet (`anchor-state.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct AnchorState {
+    pub(crate) chain_id: String,
+    pub(crate) attestation_id: String,
+    pub(crate) submitted_at: String,
+}

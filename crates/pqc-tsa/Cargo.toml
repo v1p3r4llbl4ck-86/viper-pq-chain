@@ -1,6 +1,6 @@
 [package]
 name = "pqc-tsa"
-description = "Minimal RFC 3161 TimeStampReq DER encoder shared by viper-archival-sidecar and pqcd cold-storage rotation"
+description = "RFC 3161: TimeStampReq DER encoder, offline verification of tokens, and a reader of CMS SignedData (feature verify)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,8 @@ path = "src/lib.rs"
 default = []
 # Offline verification of a time-stamp token (`token` module): the CMS
 # signature, the signer certificate, an optional chain to a certificate the
-# caller trusts. Off by default so the two callers that only *encode* a
+# caller trusts. Also the `cms` module: any CMS `SignedData` described
+# and its signatures checked against the certificate it carries. Off by default so the two callers that only *encode* a
 # request (archival sidecar, cold storage) keep a crate with no dependency.
 verify = ["dep:x509-cert", "dep:rsa", "dep:p256", "dep:p384", "dep:sha2", "dep:sha1"]
 # A toy time-stamping authority (ECDSA P-256, self-signed) for tests of this

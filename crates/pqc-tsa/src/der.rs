@@ -3,8 +3,11 @@
 //!
 //! It walks tag-length-value triples and hands back slices of the input, so
 //! the bytes a signature covers are the bytes that were received, never a
-//! re-encoding. Definite lengths only: a token in BER with indefinite
-//! lengths is refused, not guessed at.
+//! re-encoding. Definite lengths only by default: a token in BER with
+//! indefinite lengths is refused, not guessed at. A reader made with
+//! [`Reader::new_ber`] also walks indefinite lengths, for the one caller that
+//! describes files it did not ask for (`cms`): signed files written by
+//! streaming tools are BER.
 
 /// Universal tags used by a token.
 pub(crate) const TAG_INTEGER: u8 = 0x02;
@@ -27,24 +30,56 @@ pub(crate) struct Tlv<'a> {
     pub tag: u8,
     pub content: &'a [u8],
     pub raw: &'a [u8],
+    /// The reader this element came from accepts indefinite lengths, and so
+    /// do the readers made from it.
+    ber: bool,
 }
 
 impl<'a> Tlv<'a> {
     /// A reader over the elements inside this one.
     pub fn reader(&self) -> Reader<'a> {
-        Reader::new(self.content)
+        Reader {
+            rest: self.content,
+            ber: self.ber,
+            depth: 0,
+        }
+    }
+
+    /// The element was written with an indefinite length: `raw` ends with
+    /// the end-of-contents marker and is not DER.
+    pub fn is_indefinite(&self) -> bool {
+        self.raw.get(1) == Some(&0x80)
     }
 }
+
+/// Deepest nesting of indefinite lengths a BER reader follows.
+const MAX_INDEFINITE_DEPTH: u8 = 32;
 
 /// Reads elements one after the other from a byte slice.
 #[derive(Debug, Clone)]
 pub(crate) struct Reader<'a> {
     rest: &'a [u8],
+    ber: bool,
+    /// Nesting of indefinite lengths being walked to find their end.
+    depth: u8,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(data: &'a [u8]) -> Self {
-        Self { rest: data }
+        Self {
+            rest: data,
+            ber: false,
+            depth: 0,
+        }
+    }
+
+    /// A reader that also accepts indefinite lengths (BER).
+    pub fn new_ber(data: &'a [u8]) -> Self {
+        Self {
+            rest: data,
+            ber: true,
+            depth: 0,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -71,7 +106,39 @@ impl<'a> Reader<'a> {
         let (len, body) = if first < 0x80 {
             (usize::from(first), after_first)
         } else if first == 0x80 {
-            return Err("indefinite length (BER) is not supported; DER is required".to_string());
+            if !self.ber {
+                return Err("indefinite length (BER) is not supported; DER is required".to_string());
+            }
+            if tag & 0x20 == 0 {
+                return Err(format!(
+                    "tag {tag:#04x}: an indefinite length on a primitive element"
+                ));
+            }
+            if self.depth >= MAX_INDEFINITE_DEPTH {
+                return Err("indefinite lengths nested too deep".to_string());
+            }
+            // The content runs to the end-of-contents marker (two zero
+            // bytes) at this level: walk the elements inside to find it.
+            let mut inner = Reader {
+                rest: after_first,
+                ber: true,
+                depth: self.depth + 1,
+            };
+            while !inner.rest.starts_with(&[0, 0]) {
+                inner.any()?;
+            }
+            let content_len = after_first.len() - inner.rest.len();
+            let content = after_first.get(..content_len).unwrap_or(after_first);
+            let rest = inner.rest.get(2..).unwrap_or(&[]);
+            let consumed = all.len() - rest.len();
+            let raw = all.get(..consumed).unwrap_or(all);
+            self.rest = rest;
+            return Ok(Tlv {
+                tag,
+                content,
+                raw,
+                ber: true,
+            });
         } else {
             let count = usize::from(first & 0x7f);
             if count > 4 {
@@ -94,7 +161,12 @@ impl<'a> Reader<'a> {
         let consumed = all.len() - rest.len();
         let raw = all.get(..consumed).unwrap_or(all);
         self.rest = rest;
-        Ok(Tlv { tag, content, raw })
+        Ok(Tlv {
+            tag,
+            content,
+            raw,
+            ber: self.ber,
+        })
     }
 
     /// The next element, which must have this tag.

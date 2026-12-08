@@ -46,15 +46,17 @@ use crate::ImprintAlg;
 
 // Object identifiers, as the content bytes of their DER encoding.
 /// CMS signed-data content type (PKCS #7).
-const OID_SIGNED_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+pub(crate) const OID_SIGNED_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
 /// `id-ct-TSTInfo` (S/MIME content types).
-const OID_TST_INFO: &[u8] = &[
+pub(crate) const OID_TST_INFO: &[u8] = &[
     0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x04,
 ];
 /// PKCS #9 `contentType` attribute.
-const OID_ATTR_CONTENT_TYPE: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x03];
+pub(crate) const OID_ATTR_CONTENT_TYPE: &[u8] =
+    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x03];
 /// PKCS #9 `messageDigest` attribute.
-const OID_ATTR_MESSAGE_DIGEST: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04];
+pub(crate) const OID_ATTR_MESSAGE_DIGEST: &[u8] =
+    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04];
 /// `id-aa-signingCertificate` (RFC 2634, SHA-1 certificate hash).
 const OID_ATTR_SIGNING_CERT: &[u8] = &[
     0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x02, 0x0c,
@@ -66,24 +68,24 @@ const OID_ATTR_SIGNING_CERT_V2: &[u8] = &[
 /// `id-kp-timeStamping` extended key usage.
 const OID_KP_TIME_STAMPING: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x08];
 pub(crate) const OID_SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
-const OID_SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
-const OID_SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
+pub(crate) const OID_SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
+pub(crate) const OID_SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
 /// `rsaEncryption` (PKCS #1): an RSA key, or an RSA PKCS#1 v1.5 signature
 /// whose digest is named elsewhere.
-const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
-const OID_RSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
-const OID_RSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
-const OID_RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
-const OID_RSA_PSS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a];
+pub(crate) const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+pub(crate) const OID_RSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+pub(crate) const OID_RSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
+pub(crate) const OID_RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
+pub(crate) const OID_RSA_PSS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a];
 /// `id-ecPublicKey` (ANSI X9.62).
 pub(crate) const OID_EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
 /// The NIST P-256 curve (`prime256v1`).
 pub(crate) const OID_CURVE_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 /// The NIST P-384 curve (`secp384r1`).
-const OID_CURVE_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
+pub(crate) const OID_CURVE_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
 pub(crate) const OID_ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
-const OID_ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
-const OID_ECDSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04];
+pub(crate) const OID_ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+pub(crate) const OID_ECDSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04];
 
 /// A time-stamp answer larger than this is not read.
 pub const MAX_TOKEN_BYTES: usize = 64 * 1024;
@@ -140,7 +142,7 @@ impl core::fmt::Display for TokenError {
 
 impl std::error::Error for TokenError {}
 
-fn malformed(why: impl Into<String>) -> TokenError {
+pub(crate) fn malformed(why: impl Into<String>) -> TokenError {
     TokenError::Malformed(why.into())
 }
 
@@ -195,7 +197,7 @@ pub struct VerifiedToken {
     pub trust: Trust,
 }
 
-fn digest_alg(oid: &[u8]) -> Option<ImprintAlg> {
+pub(crate) fn digest_alg(oid: &[u8]) -> Option<ImprintAlg> {
     match oid {
         o if o == OID_SHA256 => Some(ImprintAlg::Sha256),
         o if o == OID_SHA384 => Some(ImprintAlg::Sha384),
@@ -204,7 +206,7 @@ fn digest_alg(oid: &[u8]) -> Option<ImprintAlg> {
     }
 }
 
-fn alg_name(alg: ImprintAlg) -> &'static str {
+pub(crate) fn alg_name(alg: ImprintAlg) -> &'static str {
     match alg {
         ImprintAlg::Sha256 => "SHA-256",
         ImprintAlg::Sha384 => "SHA-384",
@@ -212,7 +214,7 @@ fn alg_name(alg: ImprintAlg) -> &'static str {
     }
 }
 
-fn hash(alg: ImprintAlg, data: &[u8]) -> Vec<u8> {
+pub(crate) fn hash(alg: ImprintAlg, data: &[u8]) -> Vec<u8> {
     match alg {
         ImprintAlg::Sha256 => sha2::Sha256::digest(data).to_vec(),
         ImprintAlg::Sha384 => sha2::Sha384::digest(data).to_vec(),
@@ -226,20 +228,20 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 /// A certificate: the pieces of its DER the checks need, and its parsed form.
-struct Cert<'a> {
-    der: &'a [u8],
+pub(crate) struct Cert<'a> {
+    pub(crate) der: &'a [u8],
     /// `tbsCertificate`, tag and length included: what the issuer signed.
     tbs: &'a [u8],
-    signature_alg: AlgorithmId<'a>,
+    pub(crate) signature_alg: AlgorithmId<'a>,
     signature: &'a [u8],
-    issuer: Vec<u8>,
+    pub(crate) issuer: Vec<u8>,
     subject: Vec<u8>,
-    spki: Vec<u8>,
-    parsed: x509_cert::Certificate,
+    pub(crate) spki: Vec<u8>,
+    pub(crate) parsed: x509_cert::Certificate,
 }
 
 impl<'a> Cert<'a> {
-    fn parse(der: &'a [u8]) -> Result<Self, String> {
+    pub(crate) fn parse(der: &'a [u8]) -> Result<Self, String> {
         let parsed = x509_cert::Certificate::from_der(der)
             .map_err(|e| format!("not an X.509 certificate: {e}"))?;
         let mut outer = Reader::new(der);
@@ -272,15 +274,15 @@ impl<'a> Cert<'a> {
         })
     }
 
-    fn subject_text(&self) -> String {
+    pub(crate) fn subject_text(&self) -> String {
         self.parsed.tbs_certificate().subject().to_string()
     }
 
-    fn issuer_text(&self) -> String {
+    pub(crate) fn issuer_text(&self) -> String {
         self.parsed.tbs_certificate().issuer().to_string()
     }
 
-    fn validity(&self) -> (u64, u64) {
+    pub(crate) fn validity(&self) -> (u64, u64) {
         let validity = self.parsed.tbs_certificate().validity();
         (
             validity.not_before.to_unix_duration().as_secs(),
@@ -322,7 +324,7 @@ impl<'a> Cert<'a> {
 /// `signature_alg` is the algorithm the signature names. `rsaEncryption`
 /// names no digest: `fallback_digest` (the digest algorithm of the CMS
 /// signer) is used then. Returns the digest used and a name for the scheme.
-fn verify_signature(
+pub(crate) fn verify_signature(
     spki: &[u8],
     signature_alg: &AlgorithmId<'_>,
     fallback_digest: Option<ImprintAlg>,
@@ -785,16 +787,16 @@ fn parse_signed_attributes<'a>(attrs: &Tlv<'a>) -> Result<SignedAttributes<'a>, 
 }
 
 /// What a `TSTInfo` (RFC 3161 §2.4.2) says.
-struct TstInfo<'a> {
-    policy: &'a [u8],
-    imprint_alg: &'a [u8],
-    imprint: &'a [u8],
-    serial: &'a [u8],
-    gen_time_unix: u64,
-    gen_time: String,
+pub(crate) struct TstInfo<'a> {
+    pub(crate) policy: &'a [u8],
+    pub(crate) imprint_alg: &'a [u8],
+    pub(crate) imprint: &'a [u8],
+    pub(crate) serial: &'a [u8],
+    pub(crate) gen_time_unix: u64,
+    pub(crate) gen_time: String,
 }
 
-fn parse_tst_info(content: &[u8]) -> Result<TstInfo<'_>, TokenError> {
+pub(crate) fn parse_tst_info(content: &[u8]) -> Result<TstInfo<'_>, TokenError> {
     let mut outer = Reader::new(content);
     let info = outer.expect(TAG_SEQUENCE, "TSTInfo").map_err(malformed)?;
     outer.finish("TSTInfo").map_err(malformed)?;
