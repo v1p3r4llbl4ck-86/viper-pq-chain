@@ -35,6 +35,10 @@ token_economics = [
 [dev-dependencies]
 pqc-crypto = { path = "../pqc-crypto", features = ["stub-verifier"] }
 criterion.workspace = true
+# The offline evidence verifier re-implements the block hash, the tx root and
+# the commit preimages; src/evidence_cross_tests.rs holds the two together.
+viper-evidence = { path = "../viper-evidence" }
+serde_json = "1"
 
 [[bench]]
 name = "block_throughput"

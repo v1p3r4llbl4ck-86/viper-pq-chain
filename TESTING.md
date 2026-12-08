@@ -70,7 +70,7 @@ authoritative one; it also includes doc-tests and macro-generated cases.
 
 Integration files under `crates/pqcd/tests/`: `api_test`,
 `bft_consensus`, `consensus_key_rotation_producer`, `deprecation_drill`,
-`fault_injection`, `key_rotation_drill`, `keystore_verify_cli`,
+`evidence_api`, `evidence_devnet`, `fault_injection`, `key_rotation_drill`, `keystore_verify_cli`,
 `load_test`, `malicious_node`, `multi_node_devnet`, `observability`,
 `product_workflows`, `rate_limit`, `reqwest_pq_provider`,
 `scenario_runner`, `sender_budget`, `snapshot_sync`,

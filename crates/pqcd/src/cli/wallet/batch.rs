@@ -12,6 +12,10 @@
 //! - `pqcd batch verify --proof <file> (--file <doc> | --fingerprint <hex>)
 //!   [--node <url>]` checks a document against its proof and, with a node,
 //!   against the attestation on chain.
+//! - `pqcd evidence fetch --node <url> --batch-proof <proof> --out <file>`
+//!   then `pqcd evidence verify <file> --file <doc>` is the same check with
+//!   no node to trust: the evidence file carries the proof and the chain's
+//!   own signatures, and is verified offline against the network genesis.
 //!
 //! The owner of a document needs the document and its proof file, nothing
 //! else of the batch: a proof names no other document.
@@ -32,7 +36,17 @@ const BATCH_USAGE: &str = "Usage:
   pqcd batch build --out <dir> [--hash sha3-384|sha-384|sha3-512|sha-512] <file>...
   pqcd batch stamp <dir> --attestation <id> --chain <chain-id>
   pqcd batch verify --proof <proof.json> (--file <document> | --fingerprint <hex>) \
-[--node <url>] [--attestation <id>] [--issuer <address>]";
+[--node <url>] [--attestation <id>] [--issuer <address>]
+
+`batch verify --node` believes what that node answers. For a check that needs no
+node and trusts only the network genesis, put the proof in an evidence file:
+  pqcd evidence fetch --node <url> --batch-proof <proof.json> --out <evidence.json>
+  pqcd evidence verify <evidence.json> --file <document>";
+
+/// Where to go for a check that does not rest on a node's word.
+const OFFLINE_HINT: &str = "offline check, trusting only the network genesis: \
+    `pqcd evidence fetch --node <url> --batch-proof <proof.json> --out <evidence.json>` once, \
+    then `pqcd evidence verify <evidence.json> --file <document>` anywhere.";
 
 const BATCH_FORMAT: &str = "viper-batch-v1";
 const PROOF_FORMAT: &str = "viper-batch-proof-v1";
@@ -435,6 +449,7 @@ async fn cmd_batch_verify(args: &[String]) -> Result<()> {
             "chain: NOT CHECKED (no --node). The proof alone shows the document is in a batch \
              with this root, not that anyone anchored it."
         );
+        println!("{OFFLINE_HINT}");
         return Ok(());
     };
     let attestation_id = match (&attestation, &checked.anchor) {
@@ -474,6 +489,11 @@ async fn cmd_batch_verify(args: &[String]) -> Result<()> {
     );
     println!("issuer: {}", body["issuer"].as_str().unwrap_or_default());
     println!("anchored and not revoked: yes");
+    println!(
+        "note: this is what the node at {node_url} answered; nothing here checks the node \
+         itself."
+    );
+    println!("{OFFLINE_HINT}");
     if issuer.is_none() {
         println!(
             "note: anyone can anchor a batch. Check that the issuer above is the party you \

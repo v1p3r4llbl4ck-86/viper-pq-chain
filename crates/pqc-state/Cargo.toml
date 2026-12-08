@@ -48,3 +48,7 @@ token_economics = []
 
 [dev-dependencies]
 pqc-crypto = { path = "../pqc-crypto", features = ["stub-verifier"] }
+# The offline evidence verifier re-implements the state leaf hashes and the
+# witness check; tests/evidence_cross.rs holds the two implementations together.
+viper-evidence = { path = "../viper-evidence" }
+serde_json = "1"

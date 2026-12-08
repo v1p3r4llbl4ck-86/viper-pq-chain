@@ -13,12 +13,13 @@ members = [
     "crates/pqc-keystore",
     "crates/pqcd",
     "crates/viper-archival-sidecar",
+    "crates/viper-evidence",
     "tools/viper-ricordi",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.10.1"
+version = "0.11.0"
 edition = "2021"
 authors = ["Alberto Galassi <agalassi@agwswebconsulting.it>"]
 license = "Apache-2.0"

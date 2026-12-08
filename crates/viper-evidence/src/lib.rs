@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+//! viper-evidence — offline verification of `viper-evidence-v1` files.
+//!
+//! An evidence file proves that an attestation is on a Viper PQ Chain
+//! network, to someone who has only the file and the network's genesis. No
+//! node is contacted: [`verify`] is a pure function of the file and the
+//! options.
+//!
+//! ```text
+//! genesis validators ──► fork digest
+//!        │
+//!        ▼   (each change: a block finalized by the previous set, whose
+//!        │    state root commits to the complete new set)
+//! validator set in force
+//!        │
+//!        ├─► block H finalized ──► transaction in H ──► attestation id
+//!        │
+//!        └─► block T finalized ──► state root ──► account (public keys)
+//!                                             └─► attestation (status)
+//!                                                      │
+//!                 signatures on the transaction ◄──────┘
+//! ```
+//!
+//! The crate depends on the permissively licensed protocol crates only
+//! (`pqc-crypto`, `pqc-types`, `pqc-tx`). Everything the node computes in
+//! its state and consensus crates is re-implemented in [`hashing`] and
+//! [`witness`], and compared with the node's code by the node's tests.
+//!
+//! # Trust limits
+//!
+//! See [`TRUST_LIMITS`]: the root of trust is the genesis validator set and
+//! the ML-DSA signatures that finalize blocks; a quorum of the keys of a past
+//! validator set could sign another history; the status is as of the state
+//! block in the file.
+
+pub mod hashing;
+mod hex;
+pub mod networks;
+pub mod report;
+pub mod types;
+pub mod verify;
+pub mod witness;
+
+pub use crate::hex::HexBytes;
+pub use networks::{known_network, KnownNetwork, KNOWN_NETWORKS};
+pub use report::{Check, CheckOutcome, CheckStatus, Report, VerifyError, TRUST_LIMITS};
+pub use types::*;
+pub use verify::{
+    fingerprint_reader, parse_evidence, verify, DocumentCheck, GenesisFile, VerifyOptions,
+};
+
+#[cfg(test)]
+mod tests;

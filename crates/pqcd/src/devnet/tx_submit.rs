@@ -41,7 +41,11 @@ pub(super) struct TxSubmitErrorBody {
 /// Client address for the per-IP limit: the configured proxy header when it
 /// holds a valid address (first entry of a comma-separated list), otherwise
 /// the TCP peer.
-fn client_ip(header: Option<&str>, headers: &axum::http::HeaderMap, peer: IpAddr) -> IpAddr {
+pub(super) fn client_ip(
+    header: Option<&str>,
+    headers: &axum::http::HeaderMap,
+    peer: IpAddr,
+) -> IpAddr {
     header
         .and_then(|name| headers.get(name))
         .and_then(|v| v.to_str().ok())

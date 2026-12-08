@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a successful verification established, for people and for programs.
+
+use serde::Serialize;
+
+/// A named verification step.
+///
+/// The names are stable: they appear in the error of a failed verification,
+/// in the report, and in `specs/evidence.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Check {
+    Format,
+    NetworkAnchor,
+    NetworkRulesSchedule,
+    NetworkKnown,
+    NetworkGenesisFile,
+    HandoffsOrder,
+    HandoffsHeader,
+    HandoffsQuorum,
+    HandoffsWitness,
+    HandoffsRecords,
+    HandoffsChange,
+    InclusionHeader,
+    InclusionQuorum,
+    InclusionTxIndex,
+    InclusionTxHash,
+    TxDecode,
+    TxChainId,
+    TxMsgType,
+    StateHeight,
+    StateHeader,
+    StateQuorum,
+    BlocksConsistent,
+    StateValidatorsWitness,
+    StateValidatorsRecords,
+    StateValidatorSet,
+    StateAccountWitness,
+    StateAccountLeaf,
+    StateAccountSender,
+    StateAttestationWitness,
+    StateAttestationLeaf,
+    StateAttestationMatchesTx,
+    SignatureKey,
+    SignatureEnvelope,
+    CosignatureKey,
+    CosignatureSignature,
+    BatchProof,
+    BatchAnchored,
+    DocumentFingerprint,
+}
+
+impl Check {
+    /// Every check, in the order the verifier runs them.
+    pub const ALL: &'static [Check] = &[
+        Check::Format,
+        Check::NetworkAnchor,
+        Check::NetworkRulesSchedule,
+        Check::NetworkKnown,
+        Check::NetworkGenesisFile,
+        Check::HandoffsOrder,
+        Check::HandoffsHeader,
+        Check::HandoffsQuorum,
+        Check::HandoffsWitness,
+        Check::HandoffsRecords,
+        Check::HandoffsChange,
+        Check::InclusionHeader,
+        Check::InclusionQuorum,
+        Check::InclusionTxIndex,
+        Check::InclusionTxHash,
+        Check::TxDecode,
+        Check::TxChainId,
+        Check::TxMsgType,
+        Check::StateHeight,
+        Check::StateHeader,
+        Check::StateQuorum,
+        Check::BlocksConsistent,
+        Check::StateValidatorsWitness,
+        Check::StateValidatorsRecords,
+        Check::StateValidatorSet,
+        Check::StateAccountWitness,
+        Check::StateAccountLeaf,
+        Check::StateAccountSender,
+        Check::StateAttestationWitness,
+        Check::StateAttestationLeaf,
+        Check::StateAttestationMatchesTx,
+        Check::SignatureKey,
+        Check::SignatureEnvelope,
+        Check::CosignatureKey,
+        Check::CosignatureSignature,
+        Check::BatchProof,
+        Check::BatchAnchored,
+        Check::DocumentFingerprint,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Check::Format => "format",
+            Check::NetworkAnchor => "network.anchor",
+            Check::NetworkRulesSchedule => "network.rules_schedule",
+            Check::NetworkKnown => "network.known",
+            Check::NetworkGenesisFile => "network.genesis_file",
+            Check::HandoffsOrder => "handoffs.order",
+            Check::HandoffsHeader => "handoffs.header",
+            Check::HandoffsQuorum => "handoffs.quorum",
+            Check::HandoffsWitness => "handoffs.witness",
+            Check::HandoffsRecords => "handoffs.records",
+            Check::HandoffsChange => "handoffs.change",
+            Check::InclusionHeader => "inclusion.header",
+            Check::InclusionQuorum => "inclusion.quorum",
+            Check::InclusionTxIndex => "inclusion.tx_index",
+            Check::InclusionTxHash => "inclusion.tx_hash",
+            Check::TxDecode => "tx.decode",
+            Check::TxChainId => "tx.chain_id",
+            Check::TxMsgType => "tx.msg_type",
+            Check::StateHeight => "state.height",
+            Check::StateHeader => "state.header",
+            Check::StateQuorum => "state.quorum",
+            Check::BlocksConsistent => "blocks.consistent",
+            Check::StateValidatorsWitness => "state.validators.witness",
+            Check::StateValidatorsRecords => "state.validators.records",
+            Check::StateValidatorSet => "state.validator_set",
+            Check::StateAccountWitness => "state.account.witness",
+            Check::StateAccountLeaf => "state.account.leaf",
+            Check::StateAccountSender => "state.account.sender",
+            Check::StateAttestationWitness => "state.attestation.witness",
+            Check::StateAttestationLeaf => "state.attestation.leaf",
+            Check::StateAttestationMatchesTx => "state.attestation.matches_tx",
+            Check::SignatureKey => "signature.key",
+            Check::SignatureEnvelope => "signature.envelope",
+            Check::CosignatureKey => "cosignature.key",
+            Check::CosignatureSignature => "cosignature.signature",
+            Check::BatchProof => "batch.proof",
+            Check::BatchAnchored => "batch.anchored",
+            Check::DocumentFingerprint => "document.fingerprint",
+        }
+    }
+
+    /// One line saying what the check establishes.
+    pub const fn describes(self) -> &'static str {
+        match self {
+            Check::Format => "the file is a viper-evidence-v1 file",
+            Check::NetworkAnchor => "the genesis validator set is well formed",
+            Check::NetworkRulesSchedule => "the rules upgrades are in order",
+            Check::NetworkKnown => "the genesis matches the network this build knows by that name",
+            Check::NetworkGenesisFile => "the genesis matches the genesis file given",
+            Check::HandoffsOrder => "validator-set changes are in ascending block order",
+            Check::HandoffsHeader => "each validator-set change block is well formed",
+            Check::HandoffsQuorum => {
+                "each validator-set change was finalized by the set in force before it"
+            }
+            Check::HandoffsWitness => "each new validator set is complete in its block's state",
+            Check::HandoffsRecords => "each validator record matches its state leaf",
+            Check::HandoffsChange => "each listed change does change the active set",
+            Check::InclusionHeader => "the block of the transaction is well formed",
+            Check::InclusionQuorum => {
+                "the block of the transaction was finalized by the set in force"
+            }
+            Check::InclusionTxIndex => "the block lists the transaction at the stated position",
+            Check::InclusionTxHash => "the transaction bytes hash to the attestation id",
+            Check::TxDecode => "the transaction is canonically encoded",
+            Check::TxChainId => "the transaction was made for this network",
+            Check::TxMsgType => "the transaction creates an attestation",
+            Check::StateHeight => "the state block is at or after the block of the transaction",
+            Check::StateHeader => "the state block is well formed",
+            Check::StateQuorum => "the state block was finalized by the set in force",
+            Check::BlocksConsistent => "no two blocks in the file claim the same height",
+            Check::StateValidatorsWitness => "the validator set of the state block is complete",
+            Check::StateValidatorsRecords => "each validator record matches its state leaf",
+            Check::StateValidatorSet => {
+                "the chain of validator-set changes ends in the set of the state block"
+            }
+            Check::StateAccountWitness => "the attester's account is in the state",
+            Check::StateAccountLeaf => "the account record matches its state leaf",
+            Check::StateAccountSender => "the account is the sender of the transaction",
+            Check::StateAttestationWitness => "the attestation is in the state",
+            Check::StateAttestationLeaf => "the attestation record matches its state leaf",
+            Check::StateAttestationMatchesTx => "the attestation is the one the transaction made",
+            Check::SignatureKey => "the signing key belongs to the attester and was valid",
+            Check::SignatureEnvelope => "the attester's signature on the transaction verifies",
+            Check::CosignatureKey => "the co-signing key belongs to the attester and was valid",
+            Check::CosignatureSignature => "the hash-based co-signature verifies",
+            Check::BatchProof => "the document leads to the batch root",
+            Check::BatchAnchored => "the attestation anchors that batch root",
+            Check::DocumentFingerprint => "the document given is the one attested",
+        }
+    }
+}
+
+impl std::fmt::Display for Check {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A verification that did not go through: the first check that failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("check `{check}` failed: {detail}")]
+pub struct VerifyError {
+    pub check: Check,
+    pub detail: String,
+}
+
+impl VerifyError {
+    pub fn new(check: Check, detail: impl Into<String>) -> Self {
+        Self {
+            check,
+            detail: detail.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckStatus {
+    Passed,
+    Skipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckOutcome {
+    pub check: &'static str,
+    pub status: CheckStatus,
+    /// Why a check was skipped, or a detail worth showing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NetworkReport {
+    pub chain_id: String,
+    pub fork_version: u32,
+    pub fork_digest: String,
+    pub genesis_validators_root: String,
+    pub genesis_validators: usize,
+    /// The chain id is one this build knows, and the genesis matches it.
+    pub known_network: bool,
+    /// SHA-256 of the genesis file the anchor was compared with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub genesis_file_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockReport {
+    pub height: u64,
+    pub block_hash: String,
+    /// The header timestamp as written.
+    pub timestamp: u64,
+    /// `ns` (Unix nanoseconds, rules version 2 and later) or `s`.
+    pub timestamp_unit: &'static str,
+    pub timestamp_unix_seconds: u64,
+    pub rules_version: u16,
+    /// Validators whose commit signature on this block was verified.
+    pub signed_by: Vec<SignerReport>,
+    pub validator_set_size: usize,
+    pub quorum: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignerReport {
+    pub address: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyReport {
+    /// `envelope` or `cosignature`.
+    pub role: &'static str,
+    pub algorithm: String,
+    pub alg_id: u16,
+    pub key_version: u32,
+    pub valid_from_height: u64,
+    /// `active` or `revoked`, as of the state block.
+    pub status_at_state_block: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RevocationReport {
+    pub revoked_at_height: u64,
+    pub revoker: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revocation_reason_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttestationReport {
+    pub attestation_id: String,
+    /// `attestation_create` or `attestation_create_lt`.
+    pub kind: &'static str,
+    pub attester: String,
+    pub subject: String,
+    pub attestation_type: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attestation_type_name: Option<&'static str>,
+    pub schema_id: String,
+    pub content_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint_alg: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at_height: Option<u64>,
+    /// `active` or `revoked`, as of the state block.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revocation: Option<RevocationReport>,
+    /// The state block is at or past `expires_at_height`.
+    pub expired_at_state_block: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BatchReport {
+    pub root: String,
+    pub document_index: usize,
+    pub document_name: String,
+    pub document_fingerprint_alg: String,
+    pub document_fingerprint: String,
+    pub count: usize,
+}
+
+/// The outcome of a successful verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub format: &'static str,
+    /// Always `true`: a failed verification returns an error, not a report.
+    pub verified: bool,
+    pub network: NetworkReport,
+    pub attestation: AttestationReport,
+    /// The block that contains the transaction.
+    pub block: BlockReport,
+    /// The later block whose state the status is read from.
+    pub state_block: BlockReport,
+    /// Heights at which the validator set changed, up to the state block.
+    pub validator_set_changes: Vec<u64>,
+    pub keys: Vec<KeyReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<BatchReport>,
+    /// A local document or fingerprint was given and it matched.
+    pub document_matched: bool,
+    pub checks: Vec<CheckOutcome>,
+    /// Things that did not fail the verification but a reader should know.
+    pub warnings: Vec<String>,
+    /// What this verification does not establish.
+    pub trust_limits: Vec<&'static str>,
+}
+
+/// What no evidence file can establish by itself. Shown with every report.
+pub const TRUST_LIMITS: &[&str] = &[
+    "The root of trust is the genesis validator set and the ML-DSA signatures that finalize \
+     blocks. Check that the genesis is the right one: a known network name, or a genesis file \
+     from a source you trust.",
+    "A quorum of the keys of a past validator set could sign an alternative history \
+     (long-range attack). Nothing outside the chain anchors it yet.",
+    "The status (active or revoked) is as of the state block in the file, not as of today.",
+    "The testnet is run by a single operator.",
+];
+
+fn unix_seconds_utc(seconds: u64) -> String {
+    // Civil-from-days (proleptic Gregorian), no time-zone database needed.
+    let days = seconds / 86_400;
+    let rem = seconds % 86_400;
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
+}
+
+impl Report {
+    /// The report as pretty-printed JSON.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_else(|_| String::from("{}"))
+    }
+
+    /// The report as plain text for a terminal.
+    pub fn render_text(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        let a = &self.attestation;
+        let _ = writeln!(out, "VERIFIED: the attestation is on the chain.");
+        let _ = writeln!(out);
+        let _ = writeln!(out, "network:        {}", self.network.chain_id);
+        let _ = writeln!(
+            out,
+            "fork digest:    {} ({})",
+            self.network.fork_digest,
+            if self.network.known_network {
+                "matches the network this build knows by that name"
+            } else if self.network.genesis_file_sha256.is_some() {
+                "matches the genesis file given"
+            } else {
+                "NOT compared with anything: unknown network, no genesis file given"
+            }
+        );
+        if let Some(sha) = &self.network.genesis_file_sha256 {
+            let _ = writeln!(out, "genesis file:   sha256 {sha}");
+        }
+        let _ = writeln!(out, "attestation:    {}", a.attestation_id);
+        let _ = writeln!(out, "kind:           {}", a.kind);
+        let _ = writeln!(out, "attester:       {}", a.attester);
+        match (&a.fingerprint_alg, &a.fingerprint) {
+            (Some(alg), Some(fingerprint)) => {
+                let _ = writeln!(out, "fingerprint:    {fingerprint} ({alg})");
+            }
+            _ => {
+                let _ = writeln!(out, "content hash:   {}", a.content_hash);
+            }
+        }
+        let _ = writeln!(
+            out,
+            "type:           {:#06x}{}",
+            a.attestation_type,
+            a.attestation_type_name
+                .map(|n| format!(" ({n})"))
+                .unwrap_or_default()
+        );
+        let _ = writeln!(out, "schema:         {}", a.schema_id);
+        let b = &self.block;
+        let _ = writeln!(out, "block:          {} ({})", b.height, b.block_hash);
+        let _ = writeln!(
+            out,
+            "block time:     {} (header timestamp {} {})",
+            unix_seconds_utc(b.timestamp_unix_seconds),
+            b.timestamp,
+            b.timestamp_unit
+        );
+        let _ = writeln!(
+            out,
+            "signed by:      {} of {} validators (quorum {})",
+            b.signed_by.len(),
+            b.validator_set_size,
+            b.quorum
+        );
+        for signer in &b.signed_by {
+            let _ = writeln!(
+                out,
+                "                {}{}",
+                signer.address,
+                signer
+                    .node_id
+                    .as_ref()
+                    .map(|n| format!(" ({n})"))
+                    .unwrap_or_default()
+            );
+        }
+        let s = &self.state_block;
+        let _ = writeln!(
+            out,
+            "status:         {} as of block {} ({})",
+            a.status,
+            s.height,
+            unix_seconds_utc(s.timestamp_unix_seconds)
+        );
+        if let Some(r) = &a.revocation {
+            let _ = writeln!(
+                out,
+                "revoked:        at block {} by {}{}",
+                r.revoked_at_height,
+                r.revoker,
+                r.revocation_reason_hash
+                    .as_ref()
+                    .map(|h| format!(", reason hash {h}"))
+                    .unwrap_or_default()
+            );
+        }
+        if let Some(expires) = a.expires_at_height {
+            let _ = writeln!(
+                out,
+                "expires:        at block {expires}{}",
+                if a.expired_at_state_block {
+                    " (reached at the state block)"
+                } else {
+                    ""
+                }
+            );
+        }
+        for key in &self.keys {
+            let _ = writeln!(
+                out,
+                "{:<15} {} key version {}, valid from block {}, {} as of block {}",
+                format!("{} key:", key.role),
+                key.algorithm,
+                key.key_version,
+                key.valid_from_height,
+                key.status_at_state_block,
+                s.height
+            );
+        }
+        if !self.validator_set_changes.is_empty() {
+            let heights: Vec<String> = self
+                .validator_set_changes
+                .iter()
+                .map(u64::to_string)
+                .collect();
+            let _ = writeln!(out, "set changes:    at blocks {}", heights.join(", "));
+        }
+        if let Some(batch) = &self.batch {
+            let _ = writeln!(out, "batch root:     {}", batch.root);
+            let _ = writeln!(
+                out,
+                "document:       {} (index {} of {}), {} {}",
+                batch.document_name,
+                batch.document_index,
+                batch.count,
+                batch.document_fingerprint_alg,
+                batch.document_fingerprint
+            );
+        }
+        let _ = writeln!(
+            out,
+            "local document: {}",
+            if self.document_matched {
+                "matches"
+            } else {
+                "not given, not checked"
+            }
+        );
+        let _ = writeln!(out);
+        let _ = writeln!(out, "checks:");
+        for check in &self.checks {
+            let _ = writeln!(
+                out,
+                "  [{}] {}{}",
+                match check.status {
+                    CheckStatus::Passed => "ok",
+                    CheckStatus::Skipped => "--",
+                },
+                check.check,
+                check
+                    .note
+                    .as_ref()
+                    .map(|n| format!(": {n}"))
+                    .unwrap_or_default()
+            );
+        }
+        if !self.warnings.is_empty() {
+            let _ = writeln!(out);
+            let _ = writeln!(out, "warnings:");
+            for warning in &self.warnings {
+                let _ = writeln!(out, "  - {warning}");
+            }
+        }
+        let _ = writeln!(out);
+        let _ = writeln!(out, "what this does not establish:");
+        for limit in &self.trust_limits {
+            let _ = writeln!(out, "  - {limit}");
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_rendering_of_known_instants() {
+        assert_eq!(unix_seconds_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(unix_seconds_utc(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(unix_seconds_utc(1_796_688_000), "2026-12-08T00:00:00Z");
+        assert_eq!(unix_seconds_utc(1_796_774_399), "2026-12-08T23:59:59Z");
+    }
+
+    #[test]
+    fn check_names_are_unique_and_listed() {
+        let names: std::collections::HashSet<&str> = Check::ALL.iter().map(|c| c.name()).collect();
+        assert_eq!(names.len(), Check::ALL.len());
+        assert_eq!(Check::ALL.len(), 38);
+    }
+}

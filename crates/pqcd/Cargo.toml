@@ -30,6 +30,9 @@ pqc-p2p       = { path = "../pqc-p2p", default-features = false, features = ["li
 pqc-tsa       = { path = "../pqc-tsa" }
 pqc-hsm       = { path = "../pqc-hsm" }
 pqc-keystore  = { path = "../pqc-keystore" }
+# Evidence files (`viper-evidence-v1`): the node builds them with the types of
+# the offline verifier crate, and `pqcd evidence verify` is that verifier.
+viper-evidence = { path = "../viper-evidence" }
 anyhow.workspace = true
 base64.workspace = true
 getrandom.workspace = true

@@ -292,6 +292,7 @@ pub(super) async fn producer_loop(
                         .disk
                         .append_block_trusted(&result)
                         .context("persisting produced block failed")?;
+                    guard.index_committed_block();
                     guard.last_sync_error = None;
                     guard.blocks_produced += 1;
                     // Write a trusted checkpoint every CHECKPOINT_INTERVAL blocks.
@@ -958,6 +959,7 @@ pub(super) async fn consensus_loop(
                         .disk
                         .append_block_trusted(&result)
                         .context("consensus: persisting produced block failed")?;
+                    guard.index_committed_block();
                     guard.last_sync_error = None;
                     guard.blocks_produced += 1;
                     if block_height.is_multiple_of(CHECKPOINT_INTERVAL) {

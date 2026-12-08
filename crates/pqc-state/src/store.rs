@@ -500,6 +500,12 @@ pub struct StateStore {
 mod state_merkle;
 use state_merkle::*;
 
+mod witness;
+pub use witness::{
+    verify_state_category_witness, verify_state_range_witness, StateLeaf, StateRangeWitness,
+    StateWitnessError,
+};
+
 impl StateStore {
     pub fn new() -> Self {
         use pqc_crypto::registry::phase1_registry;
@@ -1697,20 +1703,38 @@ impl StateStore {
     /// roughly `2N` hashes for `N` total leaves.
     pub fn state_root(&self) -> [u8; 32] {
         let mut leaves: Vec<[u8; 32]> = Vec::new();
+        self.for_each_state_leaf(|category, sort_key, leaf_hash| {
+            leaves.push(state_merkle_leaf(category, sort_key, leaf_hash));
+        });
+        binary_merkle_root(&leaves, STATE_BRANCH_DOMAIN)
+    }
 
+    /// Enumerate every leaf of the state Merkle tree in canonical order.
+    ///
+    /// This is the single source of the leaf list: [`Self::state_root`] folds
+    /// it into the root and the witness generator
+    /// ([`Self::state_leaf_witness`], [`Self::state_category_witness`]) builds
+    /// proofs from it, so the two cannot drift apart. `visit` receives the
+    /// category, the sort key and the category leaf payload (a 32-byte
+    /// category leaf hash, except for the block-height leaf whose payload is
+    /// the 8-byte big-endian height).
+    ///
+    /// Order: ascending category discriminant, then ascending sort key bytes.
+    /// The order, the keys and the payloads are consensus-critical.
+    fn for_each_state_leaf(&self, mut visit: impl FnMut(StateCategory, &[u8], &[u8])) {
         // category 0x00: block_height (singleton, empty sort_key)
-        leaves.push(state_merkle_leaf(
+        visit(
             StateCategory::BlockHeight,
             b"",
             &self.block_height.to_be_bytes(),
-        ));
+        );
 
         // category 0x01: accounts (sort by 32-byte address)
         let mut account_leaves: Vec<(&[u8; 32], &[u8; 32])> =
             self.account_leaf_hashes.iter().collect();
         account_leaves.sort_by_key(|(addr, _)| *addr);
         for (addr, leaf) in &account_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::Account, *addr, *leaf));
+            visit(StateCategory::Account, *addr, *leaf);
         }
 
         // category 0x02: attestations (sort by AttestationId bytes)
@@ -1718,7 +1742,7 @@ impl StateStore {
             self.attestation_leaf_hashes.iter().collect();
         attestation_leaves.sort_by_key(|(id, _)| *id);
         for (id, leaf) in &attestation_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::Attestation, &id.0, *leaf));
+            visit(StateCategory::Attestation, &id.0, *leaf);
         }
 
         // category 0x03: proof anchors (sort by AnchorId bytes)
@@ -1726,7 +1750,7 @@ impl StateStore {
             self.proof_anchor_leaf_hashes.iter().collect();
         proof_anchor_leaves.sort_by_key(|(id, _)| *id);
         for (id, leaf) in &proof_anchor_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::ProofAnchor, &id.0, *leaf));
+            visit(StateCategory::ProofAnchor, &id.0, *leaf);
         }
 
         // category 0x04: consensus key rotations (sort by 32-byte address)
@@ -1734,22 +1758,14 @@ impl StateStore {
             self.consensus_rotation_leaf_hashes.iter().collect();
         rotation_leaves.sort_by_key(|(addr, _)| *addr);
         for (addr, leaf) in &rotation_leaves {
-            leaves.push(state_merkle_leaf(
-                StateCategory::ConsensusRotation,
-                *addr,
-                *leaf,
-            ));
+            visit(StateCategory::ConsensusRotation, *addr, *leaf);
         }
 
         // category 0x05: algorithm registry (sort by u16 alg_id, big-endian)
         let mut alg_leaves: Vec<(&u16, &[u8; 32])> = self.alg_leaf_hashes.iter().collect();
         alg_leaves.sort_by_key(|(alg_id, _)| *alg_id);
         for (alg_id, leaf) in &alg_leaves {
-            leaves.push(state_merkle_leaf(
-                StateCategory::AlgRegistry,
-                &alg_id.to_be_bytes(),
-                *leaf,
-            ));
+            visit(StateCategory::AlgRegistry, &alg_id.to_be_bytes(), *leaf);
         }
 
         // category 0x06: governance receipts (sort by TxHash bytes)
@@ -1757,7 +1773,7 @@ impl StateStore {
             self.receipt_leaf_hashes.iter().collect();
         receipt_leaves.sort_by_key(|(id, _)| id.0);
         for (id, leaf) in &receipt_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::Receipt, &id.0, *leaf));
+            visit(StateCategory::Receipt, &id.0, *leaf);
         }
 
         // category 0x07: validators (sort by 32-byte address)
@@ -1765,7 +1781,7 @@ impl StateStore {
             self.validator_leaf_hashes.iter().collect();
         validator_leaves.sort_by_key(|(addr, _)| *addr);
         for (addr, leaf) in &validator_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::Validator, *addr, *leaf));
+            visit(StateCategory::Validator, *addr, *leaf);
         }
 
         // category 0x08: pending governance proposals (sort by TxHash bytes) — TASK-100
@@ -1773,7 +1789,7 @@ impl StateStore {
             self.proposal_leaf_hashes.iter().collect();
         proposal_leaves.sort_by_key(|(id, _)| id.0);
         for (id, leaf) in &proposal_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::Proposal, &id.0, *leaf));
+            visit(StateCategory::Proposal, &id.0, *leaf);
         }
 
         // category 0x09: pending software upgrades (sort by TxHash bytes) — ADR-031
@@ -1781,43 +1797,35 @@ impl StateStore {
             self.upgrade_leaf_hashes.iter().collect();
         upgrade_leaves.sort_by_key(|(id, _)| id.0);
         for (id, leaf) in &upgrade_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::Upgrade, &id.0, *leaf));
+            visit(StateCategory::Upgrade, &id.0, *leaf);
         }
 
         // category 0x0A: fee market (singleton) — SPEC-FEE-002 §10, ADR-053 §T2.1
-        leaves.push(state_merkle_leaf(
-            StateCategory::FeeMarket,
-            b"",
-            &self.fee_market_leaf_hash,
-        ));
+        visit(StateCategory::FeeMarket, b"", &self.fee_market_leaf_hash);
 
         // category 0x0B: storage fund (singleton) — ADR-053 §T2.2
         // Elided in tokenless builds — viper-research-1 state_root has no
         // storage-fund leaf, by design (different chain, different root).
         #[cfg(feature = "token_economics")]
-        leaves.push(state_merkle_leaf(
+        visit(
             StateCategory::StorageFund,
             b"",
             &self.storage_fund_leaf_hash,
-        ));
+        );
 
         // category 0x0C: recent-slashes ledger (singleton) — SPEC-SLASH-001 §17.4
-        leaves.push(state_merkle_leaf(
+        visit(
             StateCategory::RecentSlashes,
             b"",
             &self.recent_slashes_leaf_hash,
-        ));
+        );
 
         // category 0x0D: PeerId bindings (sort by 32-byte address) — ADR-047
         let mut peer_binding_leaves: Vec<(&[u8; 32], &[u8; 32])> =
             self.peer_id_binding_leaf_hashes.iter().collect();
         peer_binding_leaves.sort_by_key(|(addr, _)| *addr);
         for (addr, leaf) in &peer_binding_leaves {
-            leaves.push(state_merkle_leaf(
-                StateCategory::PeerIdBinding,
-                *addr,
-                *leaf,
-            ));
+            visit(StateCategory::PeerIdBinding, *addr, *leaf);
         }
 
         // category 0x0E: slashing-verifier registry (sort by u8 evidence_type) — ADR-050
@@ -1825,11 +1833,11 @@ impl StateStore {
             self.slashing_registry_leaf_hashes.iter().collect();
         slashing_leaves.sort_by_key(|(ev_type, _)| *ev_type);
         for (ev_type, leaf) in &slashing_leaves {
-            leaves.push(state_merkle_leaf(
+            visit(
                 StateCategory::SlashingRegistry,
                 std::slice::from_ref(*ev_type),
                 *leaf,
-            ));
+            );
         }
 
         // category 0x0F: hash-function registry (sort by u8 hash_id) — ADR-053 §T1.4
@@ -1837,11 +1845,11 @@ impl StateStore {
             self.hash_registry_leaf_hashes.iter().collect();
         hash_leaves.sort_by_key(|(hash_id, _)| *hash_id);
         for (hash_id, leaf) in &hash_leaves {
-            leaves.push(state_merkle_leaf(
+            visit(
                 StateCategory::HashRegistry,
                 std::slice::from_ref(*hash_id),
                 *leaf,
-            ));
+            );
         }
 
         // category 0x10: archival records (sort by u64 epoch, big-endian) — SPEC-ARCHIVAL-001 §5
@@ -1849,11 +1857,7 @@ impl StateStore {
             self.archival_record_leaf_hashes.iter().collect();
         archival_record_leaves.sort_by_key(|(ep, _)| *ep);
         for (ep, leaf) in &archival_record_leaves {
-            leaves.push(state_merkle_leaf(
-                StateCategory::ArchivalRecord,
-                &ep.to_be_bytes(),
-                *leaf,
-            ));
+            visit(StateCategory::ArchivalRecord, &ep.to_be_bytes(), *leaf);
         }
 
         // category 0x11: archival keys (sort by 32-byte address) — SPEC-ARCHIVAL-001 §5
@@ -1861,10 +1865,8 @@ impl StateStore {
             self.archival_key_leaf_hashes.iter().collect();
         archival_key_leaves.sort_by_key(|(addr, _)| *addr);
         for (addr, leaf) in &archival_key_leaves {
-            leaves.push(state_merkle_leaf(StateCategory::ArchivalKey, *addr, *leaf));
+            visit(StateCategory::ArchivalKey, *addr, *leaf);
         }
-
-        binary_merkle_root(&leaves, STATE_BRANCH_DOMAIN)
     }
 
     /// Return the current adaptive base fee for the compute dimension

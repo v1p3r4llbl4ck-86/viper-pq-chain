@@ -26,6 +26,8 @@ pub mod storage;
 pub mod storage_rocksdb;
 
 #[cfg(test)]
+mod evidence_cross_tests;
+#[cfg(test)]
 pub(crate) mod test_support;
 
 pub use archival::{

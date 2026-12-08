@@ -47,6 +47,7 @@ Runtime router (`pqcd devnet-serve`), always on:
 | GET | `/v1/blocks/{height}` | finalized block by height |
 | GET | `/v1/txs/{hash}` | finalized transaction lookup |
 | GET | `/v1/attestations/{id}` | finalized attestation record |
+| GET | `/v1/evidence/{attestation_id}` | evidence file of an attestation, verifiable offline (node runtime only) |
 | GET | `/v1/proofs/{anchor_id}` | proof anchor (`anchor_id` = tx hash hex) |
 | GET | `/v1/validators` | validator set with `peer_id_hex` |
 | GET | `/v1/validators/{address}` | one validator |
@@ -214,6 +215,21 @@ Returns account state by address (hex-encoded 32-byte address, 64 chars).
 funds but cannot sign, see ADR-073). `key_list` (since v0.4.0) describes each key — algorithm,
 version, activation height, status, permission mask — without the key material: a wallet reads
 it to pick the next free `key_version` and to find its SLH-DSA co-signing key (ADR-074). Returns `400` for malformed address, `404` if not found.
+
+### GET /v1/evidence/{attestation_id}
+
+The evidence file of an attestation (`viper-evidence-v1`, [specs/evidence.md](specs/evidence.md)): the transaction, its block and the validators' signatures on it, every change of the validator set since genesis, and the attester's account and the attestation record proven against the state root of the tip. It can be checked with no node: `pqcd evidence verify <file>`. Served by the node runtime (`pqcd devnet-serve`) only; `pqcd api-serve` has no validator-set history and does not have the route.
+
+| Status | Body | When |
+|---|---|---|
+| 200 | the evidence file | |
+| 400 | `{"error": "attestation_id must be 64 hex chars"}` | malformed id |
+| 404 | `{"error": "NOT_FOUND", "attestation_id": ...}` | no such attestation (also on a node that cannot build evidence) |
+| 429 | `{"error": "RATE_LIMITED", "message": ...}` | per-IP limit, the counter of `POST /v1/txs` (`rate_limit` in `node.json`) |
+| 503 | `{"error": "EVIDENCE_UNAVAILABLE", "message": ...}` | the node's validator-set history does not reach back to genesis (run `pqcd evidence reindex <node.json>` with the node stopped), is a block behind (ask again), or a block it needs was pruned |
+| 500 | `{"error": "EVIDENCE_INCONSISTENT", "message": ...}` | state, chain store and index disagree; nothing is served |
+
+The state block of the file is the tip at the time of the request: the status in it is as of that block. `GET /v1/status` carries `evidence: { available, index_contiguous_from_genesis, index_height, validator_set_changes, gap_reason }`.
 
 ### GET /v1/attestations/{id}
 

@@ -228,6 +228,10 @@ struct LiveNodeState {
     /// `(Instant, u64)` ≈ 24 B → < 4 KB total). Empty until the first
     /// `/v1/metrics` scrape.
     chain_size_samples: VecDeque<(Instant, u64)>,
+    /// Validator-set history index behind `GET /v1/evidence/{id}`: told of
+    /// every committed block by `index_committed_block`. See
+    /// `crate::evidence::index`.
+    evidence_index: crate::evidence::index::ValidatorSetIndex,
 }
 
 /// ADR-054 §Stage 4 — outcome of a single `import_remote_block` call.
@@ -589,6 +593,20 @@ impl DevnetNodeHandle {
 
     /// Return the current lifecycle state of an algorithm in the registry, or `None`
     /// if the algorithm id is not known.
+    /// The evidence file (`viper-evidence-v1`) of an attestation as of this
+    /// node's tip: what `GET /v1/evidence/{attestation_id}` serves.
+    pub async fn evidence(
+        &self,
+        attestation_id: &pqc_types::attestation::AttestationId,
+    ) -> std::result::Result<viper_evidence::Evidence, crate::evidence::EvidenceError> {
+        self.state.lock().await.build_evidence(&attestation_id.0)
+    }
+
+    /// Coverage of this node's validator-set history index.
+    pub async fn evidence_index_coverage(&self) -> crate::evidence::index::IndexCoverage {
+        self.state.lock().await.evidence_index.coverage()
+    }
+
     pub async fn alg_lifecycle(&self, alg_id: pqc_crypto::AlgId) -> Option<pqc_crypto::Lifecycle> {
         let guard = self.state.lock().await;
         guard.state.alg_entry(alg_id).map(|e| e.lifecycle)
@@ -995,6 +1013,69 @@ impl LiveNodeState {
         needs_fetch
     }
 
+    /// The evidence file of an attestation as of the tip. The caller holds
+    /// the state lock, so state, chain store and index are one view.
+    pub(super) fn build_evidence(
+        &self,
+        attestation_id: &[u8; 32],
+    ) -> std::result::Result<viper_evidence::Evidence, crate::evidence::EvidenceError> {
+        crate::evidence::build_evidence(
+            &self.config,
+            &self.state,
+            &self.disk,
+            &self.evidence_index,
+            attestation_id,
+        )
+    }
+
+    /// Tell the evidence index of the block just committed: the tip of the
+    /// chain store, whose post-state is `self.state`. Called by every path
+    /// that commits a block (own blocks and imported ones) right after the
+    /// block is persisted and the state advanced, and before a checkpoint of
+    /// that height is written. A path that forgets it does not corrupt the
+    /// index: the next call sees a height it did not expect and marks the
+    /// index incomplete.
+    pub(super) fn index_committed_block(&mut self) {
+        let Some(meta) = self
+            .disk
+            .chain()
+            .tip_hash()
+            .and_then(|h| self.disk.chain().get_metadata_by_hash(h))
+            .cloned()
+        else {
+            self.evidence_index.mark_incomplete(
+                "a block was committed but the chain store has no tip".to_string(),
+            );
+            return;
+        };
+        use crate::evidence::index::Recorded;
+        let outcome = self.evidence_index.record_block(
+            meta.height,
+            &meta.block_hash.0,
+            &meta.state_root.0,
+            &self.state,
+        );
+        if outcome == Recorded::Incomplete {
+            return;
+        }
+        if outcome == Recorded::Handoff {
+            tracing::info!(
+                height = meta.height,
+                active_validators = self.state.active_validator_count(),
+                "evidence index: validator-set change recorded"
+            );
+        }
+        // Durable when a change was recorded and at the heights a checkpoint
+        // is written at: a restart replays from the checkpoint, which must
+        // never be ahead of the index on disk.
+        let durable =
+            outcome == Recorded::Handoff || meta.height.is_multiple_of(CHECKPOINT_INTERVAL);
+        if let Err(e) = self.evidence_index.persist_meta(durable) {
+            self.evidence_index
+                .mark_incomplete(format!("the index metadata could not be written: {e:#}"));
+        }
+    }
+
     /// ADR-054 §Stage 4 (LinkAtTip) — the historical happy path.
     fn append_canonical_link_at_tip(&mut self, stored: StoredBlock) -> Result<()> {
         let prev_hash = self
@@ -1050,6 +1131,7 @@ impl LiveNodeState {
             .append_stored_block(stored, policy_from_state.as_ref())
             .context("persisting remote block failed")?;
         self.state = replay.state;
+        self.index_committed_block();
         for (sender, next_nonce) in &settled {
             self.mempool.evict_stale(sender, *next_nonce);
         }
@@ -1160,7 +1242,11 @@ impl LiveNodeState {
                 proposer.advance_tip(candidate_hash.clone());
             }
             // State is unchanged (sibling has identical state_root by
-            // pre-condition), so we do NOT touch self.state here.
+            // pre-condition), so we do NOT touch self.state here. The
+            // evidence index holds no block data either; it only tracks the
+            // hash of the tip it is level with.
+            self.evidence_index
+                .note_tip_replaced(height, &candidate_hash.0);
             self.last_sync_error = None;
             self.blocks_imported += 1;
             tracing::warn!(
@@ -1474,6 +1560,24 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         );
     }
 
+    // Validator-set history index (offline evidence): level it with the
+    // chain store, or record that this node's history has a gap. Never
+    // fatal: a node without a complete index runs, and answers 503 on
+    // `GET /v1/evidence/{id}`.
+    let mut evidence_index = crate::evidence::index::ValidatorSetIndex::open(&config.data_dir)
+        .context("failed to open the evidence index")?;
+    crate::evidence::sync_index_at_startup(
+        &mut evidence_index,
+        &disk,
+        &recovery,
+        &crate::evidence::ReplayParams {
+            genesis_state: &genesis_state,
+            anchor_prev_hash: &anchor_prev_hash,
+            fee_params: &config.fee_params,
+            validator_pool: &validator_pool,
+        },
+    );
+
     // Phase 6 required an HTTP P2P endpoint for every multi-node role
     // (the producer served blocks + snapshots over /internal/p2p/*,
     // followers polled it). Phase 8 M1 replaces that with libp2p gossip
@@ -1720,6 +1824,7 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             pqc_consensus::BLOCK_TREE_CACHE_TTL,
         ),
         chain_size_samples: VecDeque::new(),
+        evidence_index,
     }));
 
     // TASK-135 step 11: inbound-block consumer. Decoded Block envelopes
@@ -1995,6 +2100,7 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
         .route("/v1/blocks/latest", get(handle_block_latest))
         .route("/v1/blocks/{height}", get(handle_block))
         .route("/v1/attestations/{id}", get(handle_attestation))
+        .route("/v1/evidence/{attestation_id}", get(handle_evidence))
         .route("/v1/proofs/{anchor_id}", get(handle_get_proof_anchor))
         .route("/v1/algorithms", get(handle_algorithms_list))
         .route("/v1/algorithms/{alg_id}", get(handle_algorithm_get))
@@ -2077,9 +2183,9 @@ mod read_api;
 use read_api::{
     handle_account_attestations, handle_account_nonce, handle_algorithm_get,
     handle_algorithms_list, handle_archival_record_by_epoch, handle_archival_records_list,
-    handle_attestation, handle_block, handle_block_latest, handle_fee_market, handle_proposal_get,
-    handle_proposal_votes, handle_proposals_list, handle_status, handle_tx_lookup,
-    handle_validator_get, handle_validators,
+    handle_attestation, handle_block, handle_block_latest, handle_evidence, handle_fee_market,
+    handle_proposal_get, handle_proposal_votes, handle_proposals_list, handle_status,
+    handle_tx_lookup, handle_validator_get, handle_validators,
 };
 
 mod tx_submit;

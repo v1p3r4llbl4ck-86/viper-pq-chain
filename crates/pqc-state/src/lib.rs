@@ -35,6 +35,10 @@ pub use store::{
     BASE_FEE_MAX, BASE_FEE_MIN, COMPUTE_FEE_UPDATE_FRACTION, COMPUTE_RESERVE_FLOOR,
     DEFAULT_BASE_FEE, DEFAULT_BLOCK_GAS_LIMIT, DEFAULT_COMPUTE_TARGET,
 };
+pub use store::{
+    verify_state_category_witness, verify_state_range_witness, StateCategory, StateLeaf,
+    StateRangeWitness, StateWitnessError,
+};
 pub use upgrade::{global_registry, UpgradeHandler, UpgradeRegistry};
 
 #[cfg(test)]

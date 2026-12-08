@@ -21,6 +21,12 @@
 //! - `pqcd keystore verify <keystore.json>` — operator pre-deploy sanity check:
 //!   parses a keystore.json with the production loader, prints the per-entry
 //!   summary, exits non-zero on parse failure or zero validators
+//! - `pqcd evidence fetch --node <url> --attestation <id> [--batch-proof <proof.json>] --out <evidence.json>` —
+//!   ask a node for the offline evidence file (`viper-evidence-v1`) of an attestation
+//! - `pqcd evidence verify <evidence.json> [--file <document> | --fingerprint <hex>] [--genesis <genesis.json>] [--json]` —
+//!   check an evidence file with no node and no network, against the network genesis alone
+//! - `pqcd evidence reindex <node-config.json>` — rebuild the validator-set history index
+//!   of a stopped node (needed once on a node whose chain data predates the index)
 //! - `pqcd version`                     — print version
 
 use anyhow::{bail, Context, Result};
@@ -150,6 +156,7 @@ async fn main() -> Result<()> {
             _ => bail!("Usage: pqcd keystore verify <keystore.json>"),
         },
         Some("batch") => cmd_batch(&args).await,
+        Some("evidence") => cli::evidence::cmd_evidence(&args).await,
         Some("wallet") => {
             match args.get(2).map(String::as_str) {
                 Some("create") => cmd_wallet_create(&args),
@@ -184,7 +191,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }

@@ -202,6 +202,19 @@ anyone anchored it. Three things a batch does not give: documents cannot be revo
 `batch.json`), and all documents share one anchoring time. Format and test vector:
 [specs/document-batch.md](../specs/document-batch.md).
 
+With `--node` the answer is that node's word. To keep a proof that needs no node, fetch the
+evidence file once and check it offline (from v0.11.0):
+
+```bash
+pqcd evidence fetch --node https://pqchain.agwswebconsulting.it \
+  --batch-proof 000-a.pdf.proof.json --out a.pdf.evidence.json
+pqcd evidence verify a.pdf.evidence.json --file a.pdf
+```
+
+The file carries the transaction, its block, the validators' signatures and every change of the
+validator set since genesis. What it proves and what it does not:
+[specs/evidence.md](../specs/evidence.md).
+
 ## Limits worth knowing
 
 - One pending transaction per account: the nonce must match the one on chain, so wait for a

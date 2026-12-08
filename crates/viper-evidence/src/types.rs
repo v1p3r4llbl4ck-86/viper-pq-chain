@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The `viper-evidence-v1` file.
+//!
+//! Conventions: byte strings are lowercase hex ([`HexBytes`]), `u128` amounts
+//! are decimal strings, algorithm identifiers are their `u16` registry
+//! numbers, enumerations are lowercase names. Optional fields are omitted
+//! when absent.
+//!
+//! Every type here is plain data. Nothing is trusted because it parses: the
+//! checks are in [`crate::verify`].
+
+use serde::{Deserialize, Serialize};
+
+use crate::hex::{u128_string, HexBytes};
+
+/// Value of the `format` field.
+pub const EVIDENCE_FORMAT: &str = "viper-evidence-v1";
+
+/// Value of the `format` field of an embedded batch proof.
+pub const BATCH_PROOF_FORMAT: &str = "viper-batch-proof-v1";
+
+/// Tree hash named by a batch proof.
+pub const BATCH_TREE_HASH: &str = "sha3-384";
+
+/// A self-contained proof that an attestation is on the chain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Evidence {
+    /// Always [`EVIDENCE_FORMAT`].
+    pub format: String,
+    /// The attestation this file is about (32 bytes). Equal to the hash of
+    /// the transaction that created it.
+    pub attestation_id: HexBytes,
+    /// The trust anchor: what defines the network at genesis.
+    pub network: NetworkAnchor,
+    /// Every change of the validator set up to the state block, oldest first.
+    pub handoffs: Vec<Handoff>,
+    /// The block that contains the transaction.
+    pub inclusion: Inclusion,
+    /// The state at a later block (the tip when the file was made).
+    pub state: StateAtTip,
+    /// Proof that a document is part of the batch this attestation anchors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_proof: Option<BatchProofFile>,
+}
+
+/// What defines the network. The verifier derives the fork digest from it and
+/// trusts nothing else.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkAnchor {
+    pub chain_id: String,
+    pub fork_version: u32,
+    /// The entries of `genesis_validators` in the network's `genesis.json`.
+    pub genesis_validators: Vec<GenesisValidator>,
+    /// Rules upgrades of the network, oldest first. Empty when the network
+    /// still runs the rules it started with.
+    #[serde(default)]
+    pub rules_schedule: Vec<RulesUpgrade>,
+}
+
+/// One entry of `genesis_validators`, as in `genesis.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GenesisValidator {
+    pub address: HexBytes,
+    pub consensus_alg_id: u16,
+    pub consensus_pk: HexBytes,
+    /// Informative: not part of the fork digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    /// Informative: not part of the fork digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bond: Option<serde_json::Value>,
+}
+
+/// "From `activation_height` on, blocks follow `rules_version`."
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RulesUpgrade {
+    pub rules_version: u16,
+    pub activation_height: u64,
+}
+
+/// A block: header, transaction hashes and the signatures that finalized it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceBlock {
+    pub header: EvidenceHeader,
+    pub tx_hashes: Vec<HexBytes>,
+    pub commit_signatures: Vec<EvidenceCommitSig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceHeader {
+    pub header_version: u16,
+    pub height: u64,
+    pub prev_hash: HexBytes,
+    pub state_root: HexBytes,
+    pub tx_root: HexBytes,
+    /// Unix nanoseconds from rules version 2, Unix seconds before.
+    pub timestamp: u64,
+    pub proposer: HexBytes,
+    pub extension_root: HexBytes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceCommitSig {
+    pub validator_address: HexBytes,
+    pub sig_alg_id: u16,
+    pub round: u32,
+    pub signature: HexBytes,
+}
+
+/// A contiguous run of leaves of the state tree with the sibling hashes that
+/// fold it up to a block's `state_root`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateWitness {
+    /// Number of leaves in the whole tree.
+    pub leaf_count: u64,
+    /// Index of the first revealed leaf.
+    pub first_index: u64,
+    pub leaves: Vec<WitnessLeaf>,
+    /// Sibling hashes on the left edge, bottom layer first.
+    pub left: Vec<HexBytes>,
+    /// Sibling hashes on the right edge, bottom layer first.
+    pub right: Vec<HexBytes>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WitnessLeaf {
+    pub category: u8,
+    pub sort_key: HexBytes,
+    pub leaf_hash: HexBytes,
+}
+
+impl StateWitness {
+    /// Build from the parts a node's witness generator returns.
+    pub fn from_parts(
+        leaf_count: u64,
+        first_index: u64,
+        leaves: impl IntoIterator<Item = (u8, Vec<u8>, Vec<u8>)>,
+        left: &[[u8; 32]],
+        right: &[[u8; 32]],
+    ) -> Self {
+        Self {
+            leaf_count,
+            first_index,
+            leaves: leaves
+                .into_iter()
+                .map(|(category, sort_key, leaf_hash)| WitnessLeaf {
+                    category,
+                    sort_key: sort_key.into(),
+                    leaf_hash: leaf_hash.into(),
+                })
+                .collect(),
+            left: left.iter().map(HexBytes::from).collect(),
+            right: right.iter().map(HexBytes::from).collect(),
+        }
+    }
+}
+
+/// Every validator record of a state, with the witness that the list is
+/// complete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidatorSetProof {
+    /// All validator records (every status), ascending by operator address.
+    pub records: Vec<ValidatorEntry>,
+    /// Range witness over the validator category (`0x07`) with one neighbour
+    /// leaf on each side.
+    pub witness: StateWitness,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ValidatorStatusName {
+    Candidate,
+    Active,
+    Jailed,
+    Unbonding,
+    Exited,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidatorEntry {
+    pub operator: HexBytes,
+    pub node_id: String,
+    pub consensus_alg_id: u16,
+    pub consensus_pk: HexBytes,
+    #[serde(with = "u128_string")]
+    pub self_bond: u128,
+    pub status: ValidatorStatusName,
+    /// Present exactly when `status` is `unbonding`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unbonding_start_height: Option<u64>,
+    pub registered_height: u64,
+    pub tombstoned: bool,
+}
+
+/// A block after which the active validator set is different.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handoff {
+    pub block: EvidenceBlock,
+    /// The validator records of the state after this block.
+    pub validators: ValidatorSetProof,
+}
+
+/// Where the transaction is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inclusion {
+    pub block: EvidenceBlock,
+    /// Position of the transaction in `block.tx_hashes`.
+    pub tx_index: u64,
+    /// The transaction in its canonical encoding.
+    pub tx_bytes: HexBytes,
+}
+
+/// The state after a block at or after the inclusion block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StateAtTip {
+    pub block: EvidenceBlock,
+    pub account: AccountProof,
+    pub attestation: AttestationProof,
+    pub validators: ValidatorSetProof,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountProof {
+    pub record: AccountEntry,
+    /// Witness of the single account leaf (category `0x01`).
+    pub witness: StateWitness,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttestationProof {
+    pub record: AttestationEntry,
+    /// Witness of the single attestation leaf (category `0x02`).
+    pub witness: StateWitness,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountEntry {
+    pub address: HexBytes,
+    #[serde(with = "u128_string")]
+    pub balance: u128,
+    pub nonce: u64,
+    pub keys: Vec<AccountKeyEntry>,
+    pub policy_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_hash: Option<HexBytes>,
+    pub verifier_template_id: u16,
+    pub auth_data: HexBytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyStatusName {
+    Pending,
+    Active,
+    Revoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountKeyEntry {
+    pub alg_id: u16,
+    pub key_version: u32,
+    pub valid_from_height: u64,
+    pub status: KeyStatusName,
+    pub allowed_tx_types: u32,
+    pub public_key: HexBytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttestationStatusName {
+    Active,
+    Revoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttestationEntry {
+    pub attestation_id: HexBytes,
+    pub attester: HexBytes,
+    pub subject: HexBytes,
+    pub attestation_type: u16,
+    pub content_hash: HexBytes,
+    pub schema_id: HexBytes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_hash: Option<HexBytes>,
+    pub anchor_height: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_height: Option<u64>,
+    pub status: AttestationStatusName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation: Option<RevocationEntry>,
+    /// Present for an attestation made with `attestation_create_lt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_term: Option<LongTermEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevocationEntry {
+    pub revoked_at_height: u64,
+    pub revoker: HexBytes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_reason_hash: Option<HexBytes>,
+}
+
+/// Hash function of a document fingerprint, by its usual name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FingerprintAlgName {
+    #[serde(rename = "sha3-384")]
+    Sha3_384,
+    #[serde(rename = "sha-384")]
+    Sha384,
+    #[serde(rename = "sha3-512")]
+    Sha3_512,
+    #[serde(rename = "sha-512")]
+    Sha512,
+}
+
+impl FingerprintAlgName {
+    /// The one-byte identifier used on chain.
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Sha3_384 => 1,
+            Self::Sha384 => 2,
+            Self::Sha3_512 => 3,
+            Self::Sha512 => 4,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sha3_384 => "sha3-384",
+            Self::Sha384 => "sha-384",
+            Self::Sha3_512 => "sha3-512",
+            Self::Sha512 => "sha-512",
+        }
+    }
+
+    pub const fn digest_len(self) -> usize {
+        match self {
+            Self::Sha3_384 | Self::Sha384 => 48,
+            Self::Sha3_512 | Self::Sha512 => 64,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Sha3_384, Self::Sha384, Self::Sha3_512, Self::Sha512]
+            .into_iter()
+            .find(|alg| alg.name() == name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LongTermEntry {
+    pub fingerprint_alg: FingerprintAlgName,
+    pub fingerprint: HexBytes,
+    pub sig_alg_id: u16,
+    pub sig_key_version: u32,
+    pub cosig_alg_id: u16,
+    pub cosig_key_version: u32,
+}
+
+/// A `viper-batch-proof-v1` file (specs/document-batch.md), embedded as is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchProofFile {
+    pub format: String,
+    pub tree_hash: String,
+    pub root: String,
+    pub schema_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<BatchAnchor>,
+    /// Number of documents in the batch. Informative.
+    pub count: usize,
+    pub document: BatchDocument,
+    pub path: Vec<BatchPathStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchAnchor {
+    pub chain_id: String,
+    pub attestation_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchDocument {
+    pub index: usize,
+    pub name: String,
+    pub fingerprint_alg: String,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchPathStep {
+    /// Side the sibling sits on: `left` or `right`.
+    pub side: String,
+    pub hash: String,
+}
+
+// ── Conversions from the node's types ───────────────────────────────────────
+//
+// For the node, which builds evidence from what it stores. The verifier does
+// not use them: it hashes the evidence types directly.
+
+impl From<&pqc_types::block::Block> for EvidenceBlock {
+    fn from(block: &pqc_types::block::Block) -> Self {
+        Self {
+            header: EvidenceHeader {
+                header_version: block.header.header_version,
+                height: block.header.height,
+                prev_hash: block.header.prev_hash.0.into(),
+                state_root: block.header.state_root.0.into(),
+                tx_root: block.header.tx_root.0.into(),
+                timestamp: block.header.timestamp,
+                proposer: block.header.proposer.clone().into(),
+                extension_root: block.header.extension_root.into(),
+            },
+            tx_hashes: block.tx_hashes.iter().map(|h| h.0.into()).collect(),
+            commit_signatures: block
+                .commit_signatures
+                .iter()
+                .map(|commit| EvidenceCommitSig {
+                    validator_address: commit.validator_address.clone().into(),
+                    sig_alg_id: commit.sig_alg_id.as_u16(),
+                    round: commit.round,
+                    signature: commit.signature.clone().into(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<&pqc_types::validator::ValidatorRecord> for ValidatorEntry {
+    fn from(record: &pqc_types::validator::ValidatorRecord) -> Self {
+        use pqc_types::validator::ValidatorStatus;
+        let (status, unbonding_start_height) = match &record.status {
+            ValidatorStatus::Candidate => (ValidatorStatusName::Candidate, None),
+            ValidatorStatus::Active => (ValidatorStatusName::Active, None),
+            ValidatorStatus::Jailed => (ValidatorStatusName::Jailed, None),
+            ValidatorStatus::Unbonding { start_height } => {
+                (ValidatorStatusName::Unbonding, Some(*start_height))
+            }
+            ValidatorStatus::Exited => (ValidatorStatusName::Exited, None),
+        };
+        Self {
+            operator: record.operator.0.into(),
+            node_id: record.node_id.clone(),
+            consensus_alg_id: record.consensus_alg_id.as_u16(),
+            consensus_pk: record.consensus_pk.clone().into(),
+            self_bond: record.self_bond,
+            status,
+            unbonding_start_height,
+            registered_height: record.registered_height,
+            tombstoned: record.tombstoned,
+        }
+    }
+}
+
+impl From<&pqc_types::account::Account> for AccountEntry {
+    fn from(account: &pqc_types::account::Account) -> Self {
+        use pqc_types::keyset::KeyStatus;
+        Self {
+            address: account.address.0.into(),
+            balance: account.balance,
+            nonce: account.nonce,
+            keys: account
+                .keys
+                .0
+                .iter()
+                .map(|key| AccountKeyEntry {
+                    alg_id: key.alg_id.as_u16(),
+                    key_version: key.key_version,
+                    valid_from_height: key.valid_from_height,
+                    status: match key.status {
+                        KeyStatus::Pending => KeyStatusName::Pending,
+                        KeyStatus::Active => KeyStatusName::Active,
+                        KeyStatus::Revoked => KeyStatusName::Revoked,
+                    },
+                    allowed_tx_types: key.allowed_tx_types,
+                    public_key: key.pk_bytes.to_vec().into(),
+                })
+                .collect(),
+            policy_version: account.policy_version,
+            policy_hash: account.policy_hash.map(HexBytes::from),
+            verifier_template_id: account.verifier_template_id,
+            auth_data: account.auth_data.clone().into(),
+        }
+    }
+}
+
+impl From<pqc_types::attestation::FingerprintAlg> for FingerprintAlgName {
+    fn from(alg: pqc_types::attestation::FingerprintAlg) -> Self {
+        use pqc_types::attestation::FingerprintAlg;
+        match alg {
+            FingerprintAlg::Sha3_384 => Self::Sha3_384,
+            FingerprintAlg::Sha384 => Self::Sha384,
+            FingerprintAlg::Sha3_512 => Self::Sha3_512,
+            FingerprintAlg::Sha512 => Self::Sha512,
+        }
+    }
+}
+
+impl From<FingerprintAlgName> for pqc_types::attestation::FingerprintAlg {
+    fn from(alg: FingerprintAlgName) -> Self {
+        match alg {
+            FingerprintAlgName::Sha3_384 => Self::Sha3_384,
+            FingerprintAlgName::Sha384 => Self::Sha384,
+            FingerprintAlgName::Sha3_512 => Self::Sha3_512,
+            FingerprintAlgName::Sha512 => Self::Sha512,
+        }
+    }
+}
+
+impl From<&pqc_types::attestation::Attestation> for AttestationEntry {
+    fn from(attestation: &pqc_types::attestation::Attestation) -> Self {
+        use pqc_types::attestation::AttestationStatus;
+        Self {
+            attestation_id: attestation.attestation_id.0.into(),
+            attester: attestation.attester.0.into(),
+            subject: attestation.subject.into(),
+            attestation_type: attestation.attestation_type,
+            content_hash: attestation.content_hash.into(),
+            schema_id: attestation.schema_id.into(),
+            metadata_hash: attestation.metadata_hash.map(HexBytes::from),
+            anchor_height: attestation.anchor_height,
+            expires_at_height: attestation.expires_at_height,
+            status: match attestation.status {
+                AttestationStatus::Active => AttestationStatusName::Active,
+                AttestationStatus::Revoked => AttestationStatusName::Revoked,
+            },
+            revocation: attestation
+                .revocation
+                .as_ref()
+                .map(|revocation| RevocationEntry {
+                    revoked_at_height: revocation.revoked_at_height,
+                    revoker: revocation.revoker.0.into(),
+                    revocation_reason_hash: revocation.revocation_reason_hash.map(HexBytes::from),
+                }),
+            long_term: attestation.long_term.as_ref().map(|lt| LongTermEntry {
+                fingerprint_alg: lt.fingerprint_alg.into(),
+                fingerprint: lt.fingerprint.clone().into(),
+                sig_alg_id: lt.sig_alg_id.as_u16(),
+                sig_key_version: lt.sig_key_version,
+                cosig_alg_id: lt.cosig_alg_id.as_u16(),
+                cosig_key_version: lt.cosig_key_version,
+            }),
+        }
+    }
+}
+
+impl GenesisValidator {
+    /// An entry with only the fields the fork digest commits to.
+    pub fn new(address: &[u8; 32], consensus_alg_id: u16, consensus_pk: &[u8]) -> Self {
+        Self {
+            address: address.into(),
+            consensus_alg_id,
+            consensus_pk: consensus_pk.into(),
+            node_id: None,
+            bond: None,
+        }
+    }
+}

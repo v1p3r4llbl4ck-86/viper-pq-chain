@@ -46,10 +46,21 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
             "activation_height": u.activation_height,
         })
     });
+    // Whether this node can hand out offline evidence
+    // (`GET /v1/evidence/{attestation_id}`), and why not if it cannot.
+    let index = guard.evidence_index.coverage();
+    let evidence = serde_json::json!({
+        "available": guard.evidence_index.covers(height).is_ok(),
+        "index_contiguous_from_genesis": index.contiguous_from_genesis,
+        "index_height": index.last_height,
+        "validator_set_changes": index.handoffs,
+        "gap_reason": index.gap_reason,
+    });
     (
         StatusCode::OK,
         Json(serde_json::json!({
             "height": height,
+            "evidence": evidence,
             // Rules the next block is built under, and the next scheduled
             // change of rules if there is one (UPGRADES.md).
             "rules_version": schedule.rules_version_at(height + 1),
@@ -708,6 +719,87 @@ pub(super) async fn handle_attestation(
             Json(serde_json::json!({"error": "NOT_FOUND", "attestation_id": id_hex})),
         )
             .into_response(),
+    }
+}
+
+/// GET /v1/evidence/:attestation_id — the offline evidence file
+/// (`viper-evidence-v1`) of an attestation as of this node's tip: everything
+/// `pqcd evidence verify` needs to check it against the network genesis with
+/// no node at hand.
+///
+/// - 200: the evidence file.
+/// - 400: the id is not 64 hex characters.
+/// - 404: no such attestation in the state.
+/// - 429: per-IP limit (the one of `POST /v1/txs`; building evidence walks
+///   the whole state three times under the state lock).
+/// - 503: this node cannot build evidence — its validator-set history index
+///   does not reach back to genesis, or a block it needs was pruned. The
+///   message says which, and what the operator does about it.
+/// - 500: state, chain store and index disagree; nothing is served.
+pub(super) async fn handle_evidence(
+    AxumPath(id_hex): AxumPath<String>,
+    State(state): State<SharedLiveNodeState>,
+    axum::extract::ConnectInfo(peer_addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    use crate::evidence::EvidenceError;
+
+    let id: [u8; 32] = match hex::decode(&id_hex).ok().and_then(|b| b.try_into().ok()) {
+        Some(id) => id,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": "attestation_id must be 64 hex chars"})),
+            )
+                .into_response();
+        }
+    };
+    let mut guard = state.lock().await;
+    let client_ip = super::tx_submit::client_ip(
+        guard.rate_limit.client_ip_header.as_deref(),
+        &headers,
+        peer_addr.ip(),
+    );
+    if guard.check_and_record_ip_request(client_ip) {
+        let window_secs = guard.rate_limit.window_secs;
+        let max = guard.rate_limit.max_requests_per_window;
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "error": "RATE_LIMITED",
+                "message": format!(
+                    "rate limit exceeded: max {max} requests per {window_secs}s per IP"
+                ),
+            })),
+        )
+            .into_response();
+    }
+    let built = guard.build_evidence(&id);
+    drop(guard);
+    match built {
+        Ok(evidence) => (StatusCode::OK, Json(evidence)).into_response(),
+        Err(EvidenceError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "NOT_FOUND", "attestation_id": id_hex})),
+        )
+            .into_response(),
+        Err(EvidenceError::Unavailable(message)) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error": "EVIDENCE_UNAVAILABLE", "message": message})),
+        )
+            .into_response(),
+        Err(EvidenceError::Inconsistent(message)) => {
+            tracing::error!(
+                attestation_id = %id_hex,
+                reason = %message,
+                "evidence: state, chain store and index disagree"
+            );
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "EVIDENCE_INCONSISTENT", "message": message})),
+            )
+                .into_response()
+        }
     }
 }
 

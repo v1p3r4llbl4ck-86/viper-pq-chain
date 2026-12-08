@@ -3037,3 +3037,101 @@ Until step 4 a node still accepts an Ed25519 peer, so the weakness is closed onl
 `crates/pqc-p2p/tests/ml_dsa_identity.rs`: which pairs of identities connect and which do not, over
 TCP/TLS and over QUIC; no elliptic-curve key in the certificate; a tampered certificate is refused;
 `ml-dsa-65-only` offers one key exchange.
+
+## ADR-080 - Evidence Anyone Can Verify Offline
+
+**Date:** 2026-12-08 · **Status:** Accepted · No consensus rule changes; additive (a route, a crate, an index next to the chain data)
+
+### Context
+
+An attestation was checked by asking a node: `GET /v1/attestations/{id}`, `pqcd batch verify --node`.
+The answer is that node's word. The chain does hold everything needed to do without it — the
+transaction, the block, the validators' signatures on the block, the state root the block commits
+to — but two things were missing. A signer's public key is only in the state, and nothing proved a
+record against a state root. And the validators of a block are those of its parent state: to know
+who had to sign block `H` one must know every change of the validator set since genesis, which no
+node kept.
+
+The format and the verification algorithm are in `specs/evidence.md`. This record is about the
+choices.
+
+### Decision
+
+1. **One witness form: a run of consecutive leaves of the state tree.** The state root is a binary
+   tree over an ordered list of leaves (category, key). A proof of one record is a run of one leaf;
+   a proof of *all* records of a category is the run of that category plus one neighbour on each
+   side. The verifier requires (category, key) to increase strictly along the run, which also
+   closes the duplicated-last-node ambiguity of this tree (CVE-2012-2459 class). `state_root()` and
+   the witness generator read the leaves from one enumerator, so they cannot drift; two golden
+   roots computed before the refactor pin it. `leaf_count` in a witness is not authenticated and
+   nothing rests on it.
+2. **The validator-set history is an index of JSON files, not a RocksDB column family**
+   (`<data_dir>/evidence-index/`). The node opens RocksDB with the list of column families it
+   knows; a binary that does not know one refuses the database. A new column family would have
+   made 0.11 a release one cannot step back from. A directory is ignored by an older binary. The
+   index holds, for every block that changes the active set, all validator records and their
+   witness; headers and signatures are read from the chain store when a file is built, so a block
+   replaced at the tip needs no repair. It is written on every path that advances the state (own
+   blocks, imported blocks, start-up) and refuses to continue past a block it did not see: a gap is
+   recorded and never heals by itself.
+3. **`pqcd evidence reindex <node.json>`** rebuilds the index of a stopped node by replaying its
+   stored blocks from genesis, checking each state root against the stored header. A node that
+   upgrades with more than 1 000 blocks (past its first checkpoint) needs it once; below that the
+   node catches up by itself at start. A node without the blocks from height 1 (bootstrapped from
+   a snapshot, or pruned) cannot reindex: it serves evidence only after syncing again from genesis
+   with an empty data directory and no snapshot source. Until then it answers 503 on the route and
+   everything else works.
+4. **The state block `T` is the tip.** The three witnesses come from one locked state and are
+   checked against the tip's state root before the answer leaves; if state, store and index
+   disagree the node answers 500 and serves nothing. The status in a file is as of `T`.
+5. **Below `header_version` 3 either commit preimage is accepted.** Which of the two a node signed
+   (legacy commit, or precommit) was a setting of the node, not something a block records. Both
+   bind the validator to the same height and block hash. From version 3 the rule is on chain and
+   only precommits count. The verifier decides on `header_version`, which is part of the block
+   hash, not on the schedule the file states.
+6. **Keys are judged at the block of the transaction, reported at `T`.** A signature needs exactly
+   one key of the account with the named version and algorithm, valid from a height not above `H`,
+   allowed to sign attestations. A key revoked by `T` does not fail the file — the block was
+   decided while it was good — and is reported as revoked. Possible because a key's fields other
+   than its status never change and keys are never removed.
+7. **The verifier is its own crate** (`viper-evidence`, Apache-2.0) with no storage, state or
+   network code, and re-implements every hash it checks; tests in the node crates compare each one
+   with the node's.
+8. **The route shares the per-IP limit of `POST /v1/txs`.** Building a file walks the state three
+   times under the state lock. No new setting.
+9. **`pqcd api-serve` does not have the route.** It reads a store and has no index.
+
+### What it does not prove
+
+- The root of trust is the genesis validator set and the ML-DSA signatures that finalize blocks.
+  A file states its own genesis: the reader must know the real one (a network the verifier has
+  compiled in, or `--genesis`). Without either the verifier still runs and says, loudly, that the
+  anchor was compared with nothing.
+- A quorum of the keys of a *past* validator set can sign another history from that point on
+  (long-range forgery), and a file built on it verifies. Anchoring the chain outside itself comes
+  later.
+- `viper-testnet-7` is run by one operator: a quorum there is one party.
+- The status is as of block `T`. A revocation after `T` is not in the file.
+
+### Consequences
+
+- An attestation outlives the nodes: file, genesis and `specs/evidence.md` are enough.
+- The evidence shows the attester's account leaf (balance, nonce, public keys), also where
+  `api.expose_token_state` is off. Acceptable on a public test network; a deployment that hides
+  token state must decide before exposing the route.
+- One more thing on disk to keep level with the chain. It is derived data: deleting it (node
+  stopped) costs a reindex.
+- Cost of a request and of a reindex grows with the state; not measured on a large state yet. If
+  it matters the three witnesses can come from one pass.
+- A new public network or a new upgrade must be added to `viper_evidence::networks` as well as to
+  `BUILTIN_SCHEDULES`; a test fails otherwise.
+
+### Tests
+
+`crates/viper-evidence/src/tests.rs`; `crates/pqc-state/src/store/witness.rs`,
+`crates/pqc-state/tests/evidence_cross.rs`, `crates/pqc-consensus/src/evidence_cross_tests.rs`;
+`crates/pqcd/src/evidence/` (index, start-up levelling); `crates/pqcd/tests/evidence_api.rs`
+(two validator-set changes, HTTP, command line, gap and reindex) and
+`crates/pqcd/tests/evidence_devnet.rs` (four independent validators under rules version 4, one
+joining at block 60, a long-term attestation of a document batch, every section of the real file
+damaged in turn, reindex).

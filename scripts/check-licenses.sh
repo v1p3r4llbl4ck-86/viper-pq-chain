@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PP="pqc-crypto pqc-types pqc-tx pqc-tsa pqc-light-client pqc-keystore"
+PP="pqc-crypto pqc-types pqc-tx pqc-tsa pqc-light-client pqc-keystore viper-evidence"
 PB="pqc-consensus pqc-state pqc-mempool pqc-p2p pqc-hsm pqcd viper-archival-sidecar"
 fail=0
 say() { echo "check-licenses: $*" >&2; fail=1; }

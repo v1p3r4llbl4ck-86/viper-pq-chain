@@ -902,6 +902,22 @@ impl RocksDbChainStore {
         }
     }
 
+    /// The latest readable trusted checkpoint together with its state: the
+    /// base [`Self::recover_tip_with_checkpoint`] replays the tail from.
+    /// `None` when the store holds no checkpoint for this chain. Read-only;
+    /// used by the node to rebuild per-block states of the tail (validator-set
+    /// history index).
+    pub fn latest_checkpoint_state(
+        &self,
+        genesis_state: &StateStore,
+    ) -> Result<Option<(TrustedCheckpointMetadata, StateStore)>, StorageError> {
+        find_latest_checkpoint_with_state(
+            &self.db,
+            genesis_state.chain_id(),
+            genesis_state.fork_digest(),
+        )
+    }
+
     /// Return `true` if at least one trusted checkpoint exists.
     pub fn has_checkpoint(&self) -> bool {
         let checkpoints_cf = self.db.cf_handle(CF_CHECKPOINTS).expect("checkpoints CF");

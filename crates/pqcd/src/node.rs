@@ -162,8 +162,9 @@ pub struct PeerConfig {
 
 /// Per-IP request rate limit for the public transaction submission API.
 ///
-/// Applied to `POST /v1/txs` only. Read endpoints and internal P2P endpoints
-/// are not subject to this limit. The limiter tracks request counts per source
+/// Applied to `POST /v1/txs` and to `GET /v1/evidence/{attestation_id}` (one
+/// shared count per IP). The other read endpoints and the internal P2P
+/// endpoints are not subject to this limit. The limiter tracks request counts per source
 /// IP address within a rolling time window.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RateLimitConfig {

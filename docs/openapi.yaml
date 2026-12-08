@@ -484,6 +484,75 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /v1/evidence/{attestation_id}:
+    get:
+      tags: [Attestations]
+      summary: Get the evidence file of an attestation
+      description: >
+        Returns a `viper-evidence-v1` file (specs/evidence.md): the
+        transaction that created the attestation, its block with the
+        validators' commit signatures, every change of the validator set
+        since genesis, and the attester's account and the attestation
+        record proven against the state root of the tip. The file is
+        verified offline with `pqcd evidence verify`; the status in it is
+        as of the state block (the tip when the request was served).
+        Shares the per-IP rate limit of `POST /v1/txs`. Node runtime only
+        (`crates/pqcd/src/devnet/read_api.rs::handle_evidence`); the
+        api-only server does not have this route.
+      operationId: getEvidence
+      parameters:
+        - name: attestation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+          description: Attestation id (64 hex characters)
+      responses:
+        "200":
+          description: The evidence file
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidenceFile"
+        "400":
+          description: Invalid attestation id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Attestation not found (`error` is `NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limited (`error` is `RATE_LIMITED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: >
+            State, chain store and validator-set index disagree
+            (`error` is `EVIDENCE_INCONSISTENT`); nothing is served.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: >
+            The node cannot build evidence (`error` is
+            `EVIDENCE_UNAVAILABLE`): its validator-set history does not
+            reach back to genesis (run `pqcd evidence reindex` with the
+            node stopped), is one block behind (ask again), or a block it
+            needs was pruned. `message` says which.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   # ── Proofs ───────────────────────────────────────────────────────────────────
   /v1/proofs/{anchor_id}:
     get:
@@ -1168,6 +1237,8 @@ components:
               type: integer
             activation_height:
               type: integer
+              format: int64
+              description: First block built under `rules_version`.
         block_time_ms:
           type: integer
           description: Interval between blocks while transactions are waiting.
@@ -1175,8 +1246,6 @@ components:
           type: integer
           nullable: true
           description: Idle heartbeat. With an empty mempool the node builds a block only when the tip is this old. Null when it builds a block every block_time_ms regardless.
-              format: int64
-              description: First block built under `rules_version`.
         height:
           type: integer
           format: int64
@@ -1196,6 +1265,57 @@ components:
         epoch_length_blocks:
           type: integer
           format: int64
+        evidence:
+          type: object
+          description: >
+            Whether this node can serve GET /v1/evidence/{attestation_id}
+            (since v0.11.0).
+          properties:
+            available:
+              type: boolean
+            index_contiguous_from_genesis:
+              type: boolean
+              description: The validator-set history index covers every block from genesis.
+            index_height:
+              type: integer
+              format: int64
+            validator_set_changes:
+              type: integer
+              description: Number of validator-set changes recorded.
+            gap_reason:
+              type: string
+              nullable: true
+              description: Why the index is not complete, when it is not.
+
+    EvidenceFile:
+      type: object
+      description: >
+        A `viper-evidence-v1` file. The byte-exact format and the
+        verification algorithm are in specs/evidence.md.
+      required: [format, attestation_id, network, handoffs, inclusion, state]
+      properties:
+        format:
+          type: string
+          enum: [viper-evidence-v1]
+        attestation_id:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        network:
+          type: object
+          description: "Trust anchor: chain_id, fork_version, genesis_validators, rules_schedule."
+        handoffs:
+          type: array
+          description: Every validator-set change up to the state block, oldest first.
+          items:
+            type: object
+        inclusion:
+          type: object
+          description: The block of the transaction, tx_index and tx_bytes.
+        state:
+          type: object
+          description: >
+            The tip block with the account, the attestation record and the
+            validator records, each with a witness against its state root.
 
     BlockResponse:
       type: object

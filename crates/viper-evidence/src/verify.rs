@@ -1,0 +1,1606 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The verification algorithm.
+//!
+//! Input: an [`Evidence`] file and nothing else. No network, no node, no
+//! database. Trust starts at the genesis validator set in the file's
+//! `network` section, which the caller ties to the real network either by
+//! its name (compiled-in table) or by a genesis file they obtained themselves.
+//!
+//! From there every step is a signature or a hash:
+//!
+//! 1. the genesis validators give the fork digest that scopes all signatures;
+//! 2. each validator-set change is a block finalized by the set before it,
+//!    whose state root commits to the complete new set;
+//! 3. the block of the transaction is finalized by the set in force then;
+//! 4. a later block is finalized by the set in force then, and its state
+//!    root commits to the attester's account (with its public keys) and to
+//!    the attestation record (with its status);
+//! 5. the attester's signatures on the transaction verify under those keys.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+
+use pqc_crypto::{AlgId, MlDsaVerifier, PqVerifier, PublicKey, Signature, SignatureVerifier};
+use pqc_types::attestation_lt::{is_cosig_alg, is_lt_envelope_alg, AttestationCreateLtPayload};
+use pqc_types::transaction::{MsgType, Transaction};
+use pqc_types::ForkDigest;
+
+use crate::hashing;
+use crate::networks::known_network;
+use crate::report::{
+    AttestationReport, BatchReport, BlockReport, Check, CheckOutcome, CheckStatus, KeyReport,
+    NetworkReport, Report, RevocationReport, SignerReport, VerifyError, TRUST_LIMITS,
+};
+use crate::types::{
+    AccountEntry, AccountKeyEntry, AttestationEntry, AttestationStatusName, BatchProofFile,
+    Evidence, EvidenceBlock, FingerprintAlgName, GenesisValidator, KeyStatusName, NetworkAnchor,
+    RulesUpgrade, StateWitness, ValidatorSetProof, ValidatorStatusName, BATCH_PROOF_FORMAT,
+    BATCH_TREE_HASH, EVIDENCE_FORMAT,
+};
+use crate::witness::{verify_category_witness, verify_witness};
+
+/// The first rules version under which commit signatures are always
+/// precommits (the vote preimage with a round). Below it a network may have
+/// used either preimage, depending on node configuration that is not on
+/// chain, so the verifier accepts a signature valid under either.
+pub const PRECOMMIT_RULES_VERSION: u16 = 3;
+
+/// The first rules version whose header timestamps are Unix nanoseconds.
+pub const NANOSECOND_RULES_VERSION: u16 = 2;
+
+/// A `genesis.json` to compare the evidence's anchor with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GenesisFile {
+    /// SHA-256 of the file's bytes, for the report.
+    pub sha256: [u8; 32],
+    pub chain_id: String,
+    pub fork_version: u32,
+    pub genesis_validators: Vec<GenesisValidator>,
+}
+
+impl GenesisFile {
+    /// Parse the bytes of a `genesis.json`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        use sha2::Digest;
+        #[derive(serde::Deserialize)]
+        struct Raw {
+            chain_id: String,
+            fork_version: u32,
+            genesis_validators: Vec<GenesisValidator>,
+        }
+        let raw: Raw =
+            serde_json::from_slice(bytes).map_err(|err| format!("not a genesis file: {err}"))?;
+        Ok(Self {
+            sha256: sha2::Sha256::digest(bytes).into(),
+            chain_id: raw.chain_id,
+            fork_version: raw.fork_version,
+            genesis_validators: raw.genesis_validators,
+        })
+    }
+
+    /// Read and parse a `genesis.json`.
+    pub fn from_path(path: &std::path::Path) -> Result<Self, String> {
+        let bytes = std::fs::read(path)
+            .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+        Self::from_bytes(&bytes)
+    }
+}
+
+/// A document to compare with what was attested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentCheck {
+    /// The document's fingerprint, already computed.
+    Fingerprint(Vec<u8>),
+    /// A file to fingerprint with the algorithm the attestation (or the
+    /// batch proof) names.
+    File(PathBuf),
+}
+
+/// What to check beyond the evidence file itself.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VerifyOptions {
+    /// Compare the anchor with this genesis file.
+    pub genesis: Option<GenesisFile>,
+    /// Compare this document with the attested fingerprint (or with the
+    /// document of the batch proof).
+    pub document: Option<DocumentCheck>,
+}
+
+/// Parse a `viper-evidence-v1` file.
+pub fn parse_evidence(json: &[u8]) -> Result<Evidence, VerifyError> {
+    serde_json::from_slice(json)
+        .map_err(|err| VerifyError::new(Check::Format, format!("not an evidence file: {err}")))
+}
+
+/// Fingerprint a stream with one of the four document hash functions.
+pub fn fingerprint_reader(
+    alg: FingerprintAlgName,
+    mut reader: impl std::io::Read,
+) -> std::io::Result<Vec<u8>> {
+    use sha2::Digest;
+    enum Hasher {
+        Sha3_384(sha3::Sha3_384),
+        Sha384(sha2::Sha384),
+        Sha3_512(sha3::Sha3_512),
+        Sha512(sha2::Sha512),
+    }
+    let mut hasher = match alg {
+        FingerprintAlgName::Sha3_384 => Hasher::Sha3_384(sha3::Sha3_384::new()),
+        FingerprintAlgName::Sha384 => Hasher::Sha384(sha2::Sha384::new()),
+        FingerprintAlgName::Sha3_512 => Hasher::Sha3_512(sha3::Sha3_512::new()),
+        FingerprintAlgName::Sha512 => Hasher::Sha512(sha2::Sha512::new()),
+    };
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let chunk = buf.get(..n).unwrap_or(&[]);
+        match &mut hasher {
+            Hasher::Sha3_384(h) => h.update(chunk),
+            Hasher::Sha384(h) => h.update(chunk),
+            Hasher::Sha3_512(h) => h.update(chunk),
+            Hasher::Sha512(h) => h.update(chunk),
+        }
+    }
+    Ok(match hasher {
+        Hasher::Sha3_384(h) => h.finalize().to_vec(),
+        Hasher::Sha384(h) => h.finalize().to_vec(),
+        Hasher::Sha3_512(h) => h.finalize().to_vec(),
+        Hasher::Sha512(h) => h.finalize().to_vec(),
+    })
+}
+
+/// Name of a signature algorithm by its registry number.
+pub fn alg_name(alg_id: u16) -> String {
+    match AlgId::from_u16(alg_id) {
+        Some(AlgId::MlDsa44) => "ML-DSA-44".into(),
+        Some(AlgId::MlDsa65) => "ML-DSA-65".into(),
+        Some(AlgId::MlDsa87) => "ML-DSA-87".into(),
+        Some(AlgId::FnDsaPadded512) => "FN-DSA-512".into(),
+        Some(AlgId::SlhDsaSha2128s) => "SLH-DSA-SHA2-128s".into(),
+        Some(AlgId::SlhDsaShake128s) => "SLH-DSA-SHAKE-128s".into(),
+        Some(AlgId::SlhDsaShake192s) => "SLH-DSA-SHAKE-192s".into(),
+        Some(AlgId::SlhDsaShake256s) => "SLH-DSA-SHAKE-256s".into(),
+        Some(AlgId::MlKem768) => "ML-KEM-768".into(),
+        None => format!("algorithm {alg_id:#06x}"),
+    }
+}
+
+/// Number of signatures that finalize a block under a set of `n` validators.
+pub fn quorum_size(n: usize) -> usize {
+    (2 * n) / 3 + 1
+}
+
+/// The rules version in force at `height` under `schedule`.
+pub fn rules_version_at(schedule: &[RulesUpgrade], height: u64) -> u16 {
+    schedule
+        .iter()
+        .rev()
+        .find(|u| u.activation_height <= height)
+        .map_or(1, |u| u.rules_version)
+}
+
+/// Active validators: operator address to (signature algorithm, public key).
+type ValidatorSet = BTreeMap<Vec<u8>, (u16, Vec<u8>)>;
+
+fn fail<T>(check: Check, detail: impl Into<String>) -> Result<T, VerifyError> {
+    Err(VerifyError::new(check, detail))
+}
+
+fn ensure(
+    condition: bool,
+    check: Check,
+    detail: impl FnOnce() -> String,
+) -> Result<(), VerifyError> {
+    if condition {
+        Ok(())
+    } else {
+        Err(VerifyError::new(check, detail()))
+    }
+}
+
+fn arr32(bytes: &[u8], check: Check, what: &str) -> Result<[u8; 32], VerifyError> {
+    <[u8; 32]>::try_from(bytes).map_err(|_| {
+        VerifyError::new(
+            check,
+            format!("{what} must be 32 bytes, got {}", bytes.len()),
+        )
+    })
+}
+
+#[derive(Default)]
+struct CheckLog {
+    outcomes: Vec<CheckOutcome>,
+}
+
+impl CheckLog {
+    fn record(&mut self, check: Check, status: CheckStatus, note: Option<String>) {
+        // Checks that run once per handoff are listed once.
+        if let Some(existing) = self.outcomes.iter_mut().find(|o| o.check == check.name()) {
+            if note.is_some() {
+                existing.note = note;
+            }
+            return;
+        }
+        self.outcomes.push(CheckOutcome {
+            check: check.name(),
+            status,
+            note,
+        });
+    }
+
+    fn passed(&mut self, check: Check) {
+        self.record(check, CheckStatus::Passed, None);
+    }
+
+    fn passed_with(&mut self, check: Check, note: impl Into<String>) {
+        self.record(check, CheckStatus::Passed, Some(note.into()));
+    }
+
+    fn skipped(&mut self, check: Check, why: impl Into<String>) {
+        self.record(check, CheckStatus::Skipped, Some(why.into()));
+    }
+}
+
+fn check_anchor(anchor: &NetworkAnchor) -> Result<ValidatorSet, VerifyError> {
+    let check = Check::NetworkAnchor;
+    ensure(!anchor.chain_id.is_empty(), check, || {
+        "chain_id is empty".into()
+    })?;
+    ensure(!anchor.genesis_validators.is_empty(), check, || {
+        "no genesis validators".into()
+    })?;
+    let mut set = ValidatorSet::new();
+    for validator in &anchor.genesis_validators {
+        arr32(
+            validator.address.as_slice(),
+            check,
+            "genesis validator address",
+        )?;
+        ensure(!validator.consensus_pk.0.is_empty(), check, || {
+            format!(
+                "genesis validator {} has no public key",
+                validator.address.to_hex()
+            )
+        })?;
+        let previous = set.insert(
+            validator.address.0.clone(),
+            (validator.consensus_alg_id, validator.consensus_pk.0.clone()),
+        );
+        ensure(previous.is_none(), check, || {
+            format!(
+                "genesis validator {} is listed twice",
+                validator.address.to_hex()
+            )
+        })?;
+    }
+    Ok(set)
+}
+
+fn check_schedule(schedule: &[RulesUpgrade]) -> Result<(), VerifyError> {
+    let check = Check::NetworkRulesSchedule;
+    let mut previous_version = 1u16;
+    let mut previous_height = 0u64;
+    for upgrade in schedule {
+        ensure(
+            previous_version.checked_add(1) == Some(upgrade.rules_version),
+            check,
+            || {
+                format!(
+                    "rules version {} follows {previous_version}; versions go up by one",
+                    upgrade.rules_version
+                )
+            },
+        )?;
+        ensure(upgrade.activation_height > previous_height, check, || {
+            format!(
+                "rules version {} activates at block {}, not after the previous upgrade",
+                upgrade.rules_version, upgrade.activation_height
+            )
+        })?;
+        previous_version = upgrade.rules_version;
+        previous_height = upgrade.activation_height;
+    }
+    Ok(())
+}
+
+fn same_validators(a: &[GenesisValidator], b: &[GenesisValidator]) -> bool {
+    let key = |v: &GenesisValidator| {
+        (
+            v.address.0.clone(),
+            v.consensus_alg_id,
+            v.consensus_pk.0.clone(),
+        )
+    };
+    let mut left: Vec<_> = a.iter().map(key).collect();
+    let mut right: Vec<_> = b.iter().map(key).collect();
+    left.sort();
+    right.sort();
+    left == right
+}
+
+/// A block whose header was checked: its hash and its place in the chain.
+struct CheckedBlock {
+    height: u64,
+    hash: [u8; 32],
+    state_root: [u8; 32],
+    rules_version: u16,
+}
+
+/// Header consistency: field sizes, `tx_root` recomputed from the listed
+/// transaction hashes, `header_version` equal to the rules version in force
+/// at that height. Returns the block hash.
+fn check_header(
+    block: &EvidenceBlock,
+    schedule: &[RulesUpgrade],
+    check: Check,
+) -> Result<CheckedBlock, VerifyError> {
+    let header = &block.header;
+    ensure(header.height >= 1, check, || {
+        "height 0 is the genesis block: it has no commit signatures".into()
+    })?;
+    arr32(header.prev_hash.as_slice(), check, "prev_hash")?;
+    let state_root = arr32(header.state_root.as_slice(), check, "state_root")?;
+    let tx_root = arr32(header.tx_root.as_slice(), check, "tx_root")?;
+    arr32(header.extension_root.as_slice(), check, "extension_root")?;
+    for tx_hash in &block.tx_hashes {
+        arr32(tx_hash.as_slice(), check, "transaction hash")?;
+    }
+    let computed = hashing::tx_root(
+        &block
+            .tx_hashes
+            .iter()
+            .map(|h| h.as_slice())
+            .collect::<Vec<_>>(),
+    );
+    ensure(computed == tx_root, check, || {
+        format!(
+            "block {}: tx_root is {}, the listed transactions give {}",
+            header.height,
+            hex::encode(tx_root),
+            hex::encode(computed)
+        )
+    })?;
+    let rules_version = rules_version_at(schedule, header.height);
+    ensure(header.header_version == rules_version, check, || {
+        format!(
+            "block {} states rules version {}, but version {rules_version} is in force at that \
+             height",
+            header.height, header.header_version
+        )
+    })?;
+    Ok(CheckedBlock {
+        height: header.height,
+        hash: hashing::block_hash(block),
+        state_root,
+        rules_version,
+    })
+}
+
+/// Commit quorum of a block under `set`, mirroring the node's rule: every
+/// commit signature must come from a distinct validator of the set and must
+/// verify (ML-DSA); at least `floor(2n/3) + 1` of them.
+///
+/// Preimage: the precommit digest (with the signature's own round) from
+/// rules version 3; below it, the precommit digest or the legacy commit
+/// digest. Returns the signers.
+fn check_quorum(
+    block: &EvidenceBlock,
+    checked: &CheckedBlock,
+    set: &ValidatorSet,
+    fork_digest: &[u8; 4],
+    check: Check,
+) -> Result<Vec<Vec<u8>>, VerifyError> {
+    let height = checked.height;
+    ensure(!set.is_empty(), check, || {
+        format!("block {height}: the validator set in force is empty")
+    })?;
+    ensure(!block.commit_signatures.is_empty(), check, || {
+        format!("block {height} carries no commit signatures")
+    })?;
+    let legacy = (block.header.header_version < PRECOMMIT_RULES_VERSION)
+        .then(|| hashing::legacy_commit_digest(fork_digest, height, &checked.hash));
+    let mut signers: Vec<Vec<u8>> = Vec::new();
+    let mut seen: HashSet<&[u8]> = HashSet::new();
+    for commit in &block.commit_signatures {
+        let address = commit.validator_address.as_slice();
+        let address_hex = commit.validator_address.to_hex();
+        ensure(seen.insert(address), check, || {
+            format!("block {height}: validator {address_hex} signed twice")
+        })?;
+        let Some((alg_id, public_key)) = set.get(address) else {
+            return fail(
+                check,
+                format!(
+                    "block {height}: signer {address_hex} is not in the validator set in force"
+                ),
+            );
+        };
+        let (Some(key_alg), Some(sig_alg)) =
+            (AlgId::from_u16(*alg_id), AlgId::from_u16(commit.sig_alg_id))
+        else {
+            return fail(
+                check,
+                format!("block {height}: unknown signature algorithm for {address_hex}"),
+            );
+        };
+        let public_key = PublicKey {
+            alg_id: key_alg,
+            bytes: public_key.clone(),
+        };
+        let signature = Signature {
+            alg_id: sig_alg,
+            bytes: commit.signature.0.clone(),
+        };
+        let precommit = hashing::precommit_digest(fork_digest, height, commit.round, &checked.hash);
+        let valid = MlDsaVerifier
+            .verify(&public_key, &precommit, &signature)
+            .is_ok()
+            || legacy.is_some_and(|digest| {
+                MlDsaVerifier
+                    .verify(&public_key, &digest, &signature)
+                    .is_ok()
+            });
+        ensure(valid, check, || {
+            format!("block {height}: the commit signature of {address_hex} does not verify")
+        })?;
+        signers.push(address.to_vec());
+    }
+    let required = quorum_size(set.len());
+    ensure(signers.len() >= required, check, || {
+        format!(
+            "block {height}: {} of {} validators signed, {required} are needed",
+            signers.len(),
+            set.len()
+        )
+    })?;
+    Ok(signers)
+}
+
+/// A complete validator list against a state root. Returns the active set.
+fn check_validator_set_proof(
+    proof: &ValidatorSetProof,
+    state_root: &[u8; 32],
+    height: u64,
+    witness_check: Check,
+    records_check: Check,
+) -> Result<ValidatorSet, VerifyError> {
+    verify_category_witness(&proof.witness, hashing::CATEGORY_VALIDATOR, state_root).map_err(
+        |err| {
+            VerifyError::new(
+                witness_check,
+                format!("validators at block {height}: {err}"),
+            )
+        },
+    )?;
+    let leaves: Vec<_> = proof
+        .witness
+        .leaves
+        .iter()
+        .filter(|l| l.category == hashing::CATEGORY_VALIDATOR)
+        .collect();
+    ensure(leaves.len() == proof.records.len(), records_check, || {
+        format!(
+            "validators at block {height}: {} records for {} state leaves",
+            proof.records.len(),
+            leaves.len()
+        )
+    })?;
+    let mut active = ValidatorSet::new();
+    for (record, leaf) in proof.records.iter().zip(leaves) {
+        let operator = record.operator.to_hex();
+        arr32(
+            record.operator.as_slice(),
+            records_check,
+            "validator operator",
+        )?;
+        ensure(record.operator == leaf.sort_key, records_check, || {
+            format!(
+                "validators at block {height}: record {operator} sits where the state has {}",
+                leaf.sort_key.to_hex()
+            )
+        })?;
+        let Some(leaf_hash) = hashing::validator_leaf_hash(record) else {
+            return fail(
+                records_check,
+                format!(
+                    "validators at block {height}: record {operator} has an unbonding start \
+                     height that does not fit its status"
+                ),
+            );
+        };
+        ensure(
+            leaf_hash.as_slice() == leaf.leaf_hash.as_slice(),
+            records_check,
+            || {
+                format!(
+                "validators at block {height}: record {operator} does not hash to its state leaf"
+            )
+            },
+        )?;
+        if record.status == ValidatorStatusName::Active {
+            active.insert(
+                record.operator.0.clone(),
+                (record.consensus_alg_id, record.consensus_pk.0.clone()),
+            );
+        }
+    }
+    Ok(active)
+}
+
+/// A single leaf against a state root: exactly one leaf, of the expected
+/// category and key. Returns the category leaf hash it carries.
+fn check_leaf_witness(
+    witness: &StateWitness,
+    state_root: &[u8; 32],
+    category: u8,
+    sort_key: &[u8],
+    check: Check,
+) -> Result<Vec<u8>, VerifyError> {
+    verify_witness(witness, state_root).map_err(|err| VerifyError::new(check, err.to_string()))?;
+    let mut leaves = witness.leaves.iter();
+    let (Some(leaf), None) = (leaves.next(), leaves.next()) else {
+        return fail(check, "the witness must reveal exactly one leaf");
+    };
+    ensure(
+        leaf.category == category && leaf.sort_key.as_slice() == sort_key,
+        check,
+        || {
+            format!(
+                "the witness is for leaf {:#04x}/{}, not {category:#04x}/{}",
+                leaf.category,
+                leaf.sort_key.to_hex(),
+                hex::encode(sort_key)
+            )
+        },
+    )?;
+    Ok(leaf.leaf_hash.0.clone())
+}
+
+/// The payload of `attestation_create`: a CBOR map with integer keys
+/// 1 subject, 2 attestation_type, 3 content_hash, 4 schema_id,
+/// 5 metadata_hash (optional), 6 expires_at_height (optional).
+struct PlainPayload {
+    subject: [u8; 32],
+    attestation_type: u16,
+    content_hash: [u8; 32],
+    schema_id: [u8; 32],
+    metadata_hash: Option<[u8; 32]>,
+    expires_at_height: Option<u64>,
+}
+
+fn decode_plain_payload(payload: &[u8]) -> Result<PlainPayload, String> {
+    use ciborium::value::Value;
+    let value: Value = ciborium::from_reader(payload).map_err(|err| err.to_string())?;
+    let Value::Map(map) = value else {
+        return Err("payload must be a CBOR map".into());
+    };
+    let hash32 = |value: Value| -> Result<[u8; 32], String> {
+        match value {
+            Value::Bytes(bytes) => <[u8; 32]>::try_from(bytes.as_slice())
+                .map_err(|_| "expected a 32-byte string".to_string()),
+            _ => Err("expected a byte string".into()),
+        }
+    };
+    let integer = |value: Value| -> Result<i128, String> {
+        match value {
+            Value::Integer(integer) => Ok(i128::from(integer)),
+            _ => Err("expected an integer".into()),
+        }
+    };
+    let mut subject = None;
+    let mut attestation_type = None;
+    let mut content_hash = None;
+    let mut schema_id = None;
+    let mut metadata_hash = None;
+    let mut expires_at_height = None;
+    for (key, value) in map {
+        match integer(key)? {
+            1 => subject = Some(hash32(value)?),
+            2 => {
+                attestation_type = Some(
+                    u16::try_from(integer(value)?)
+                        .map_err(|_| "attestation_type out of range".to_string())?,
+                );
+            }
+            3 => content_hash = Some(hash32(value)?),
+            4 => schema_id = Some(hash32(value)?),
+            5 => metadata_hash = Some(hash32(value)?),
+            6 => {
+                expires_at_height = Some(
+                    u64::try_from(integer(value)?)
+                        .map_err(|_| "expires_at_height out of range".to_string())?,
+                );
+            }
+            other => return Err(format!("unknown payload key {other}")),
+        }
+    }
+    Ok(PlainPayload {
+        subject: subject.ok_or("missing subject")?,
+        attestation_type: attestation_type.ok_or("missing attestation_type")?,
+        content_hash: content_hash.ok_or("missing content_hash")?,
+        schema_id: schema_id.ok_or("missing schema_id")?,
+        metadata_hash,
+        expires_at_height,
+    })
+}
+
+/// What the transaction says the attestation is.
+enum Payload {
+    Plain(PlainPayload),
+    LongTerm(AttestationCreateLtPayload),
+}
+
+/// The key the account holds under `key_version`, as the node's key lookup
+/// selects it, with the conditions that can still be checked later:
+///
+/// * exactly one key has that version and its algorithm is the one named;
+/// * `valid_from_height` is at or before the block of the transaction;
+/// * the key may sign attestations;
+/// * the key is not still `pending` at the state block.
+///
+/// A key that is `revoked` at the state block is accepted: the block of the
+/// transaction was finalized, so the key was active then, and it was revoked
+/// afterwards. The report says so.
+fn lookup_key(
+    account: &AccountEntry,
+    key_version: u32,
+    alg_id: u16,
+    inclusion_height: u64,
+    check: Check,
+) -> Result<&AccountKeyEntry, VerifyError> {
+    let mut matching = account.keys.iter().filter(|k| k.key_version == key_version);
+    let (Some(key), None) = (matching.next(), matching.next()) else {
+        return fail(
+            check,
+            format!("the account does not hold exactly one key with version {key_version}"),
+        );
+    };
+    ensure(key.alg_id == alg_id, check, || {
+        format!(
+            "key version {key_version} is a {} key, the signature names {}",
+            alg_name(key.alg_id),
+            alg_name(alg_id)
+        )
+    })?;
+    ensure(key.valid_from_height <= inclusion_height, check, || {
+        format!(
+            "key version {key_version} is valid from block {}, after the transaction's block \
+             {inclusion_height}",
+            key.valid_from_height
+        )
+    })?;
+    ensure(
+        key.allowed_tx_types & pqc_types::keyset::allowed_tx::ATTESTATION != 0,
+        check,
+        || format!("key version {key_version} may not sign attestations"),
+    )?;
+    ensure(key.status != KeyStatusName::Pending, check, || {
+        format!("key version {key_version} is still pending at the state block")
+    })?;
+    Ok(key)
+}
+
+fn key_report(role: &'static str, key: &AccountKeyEntry) -> KeyReport {
+    KeyReport {
+        role,
+        algorithm: alg_name(key.alg_id),
+        alg_id: key.alg_id,
+        key_version: key.key_version,
+        valid_from_height: key.valid_from_height,
+        status_at_state_block: match key.status {
+            KeyStatusName::Revoked => "revoked",
+            KeyStatusName::Active | KeyStatusName::Pending => "active",
+        },
+    }
+}
+
+fn verify_signature(
+    key: &AccountKeyEntry,
+    message: &[u8],
+    sig_alg: AlgId,
+    signature: &[u8],
+) -> Result<(), String> {
+    let key_alg = AlgId::from_u16(key.alg_id)
+        .ok_or_else(|| format!("unknown key algorithm {:#06x}", key.alg_id))?;
+    PqVerifier
+        .verify(
+            &PublicKey {
+                alg_id: key_alg,
+                bytes: key.public_key.0.clone(),
+            },
+            message,
+            &Signature {
+                alg_id: sig_alg,
+                bytes: signature.to_vec(),
+            },
+        )
+        .map_err(|err| err.to_string())
+}
+
+fn block_report(
+    block: &EvidenceBlock,
+    checked: &CheckedBlock,
+    signers: &[Vec<u8>],
+    set: &ValidatorSet,
+    node_ids: &BTreeMap<Vec<u8>, String>,
+) -> BlockReport {
+    let nanoseconds = checked.rules_version >= NANOSECOND_RULES_VERSION;
+    BlockReport {
+        height: checked.height,
+        block_hash: hex::encode(checked.hash),
+        timestamp: block.header.timestamp,
+        timestamp_unit: if nanoseconds { "ns" } else { "s" },
+        timestamp_unix_seconds: if nanoseconds {
+            block.header.timestamp / 1_000_000_000
+        } else {
+            block.header.timestamp
+        },
+        rules_version: checked.rules_version,
+        signed_by: signers
+            .iter()
+            .map(|address| SignerReport {
+                address: hex::encode(address),
+                node_id: node_ids.get(address).cloned(),
+            })
+            .collect(),
+        validator_set_size: set.len(),
+        quorum: quorum_size(set.len()),
+    }
+}
+
+/// The batch proof folds to its root. Returns the root and the fingerprint
+/// used for the document leaf.
+fn check_batch_proof(
+    proof: &BatchProofFile,
+    evidence: &Evidence,
+    document_fingerprint: Option<&[u8]>,
+) -> Result<([u8; 48], BatchReport), VerifyError> {
+    use pqc_types::batch::{
+        batch_leaf, batch_root_from_proof, batch_schema_id, BatchProofStep, SiblingSide,
+    };
+    let check = Check::BatchProof;
+    ensure(
+        proof.format == BATCH_PROOF_FORMAT && proof.tree_hash == BATCH_TREE_HASH,
+        check,
+        || {
+            format!(
+                "the proof is a {:?} / {:?} file, this version reads {BATCH_PROOF_FORMAT} / \
+                 {BATCH_TREE_HASH}",
+                proof.format, proof.tree_hash
+            )
+        },
+    )?;
+    ensure(
+        proof
+            .schema_id
+            .eq_ignore_ascii_case(&hex::encode(batch_schema_id())),
+        check,
+        || "the proof names an unknown schema_id".into(),
+    )?;
+    if let Some(anchor) = &proof.anchor {
+        ensure(
+            anchor.chain_id == evidence.network.chain_id
+                && anchor
+                    .attestation_id
+                    .eq_ignore_ascii_case(&evidence.attestation_id.to_hex()),
+            check,
+            || {
+                format!(
+                    "the proof says it is anchored by attestation {} on {}, not by this one",
+                    anchor.attestation_id, anchor.chain_id
+                )
+            },
+        )?;
+    }
+    let node = |text: &str, what: &str| -> Result<[u8; 48], VerifyError> {
+        hex::decode(text)
+            .ok()
+            .and_then(|bytes| <[u8; 48]>::try_from(bytes.as_slice()).ok())
+            .ok_or_else(|| VerifyError::new(check, format!("{what} must be 48 bytes of hex")))
+    };
+    let root = node(&proof.root, "the batch root")?;
+    let steps = proof
+        .path
+        .iter()
+        .map(|step| {
+            Ok(BatchProofStep {
+                side: SiblingSide::from_name(&step.side).ok_or_else(|| {
+                    VerifyError::new(
+                        check,
+                        format!("path side {:?} is not left/right", step.side),
+                    )
+                })?,
+                sibling: node(&step.hash, "a path hash")?,
+            })
+        })
+        .collect::<Result<Vec<_>, VerifyError>>()?;
+    let alg = FingerprintAlgName::from_name(&proof.document.fingerprint_alg).ok_or_else(|| {
+        VerifyError::new(
+            check,
+            format!(
+                "unknown document fingerprint algorithm {:?}",
+                proof.document.fingerprint_alg
+            ),
+        )
+    })?;
+    let fingerprint = match document_fingerprint {
+        Some(fingerprint) => fingerprint.to_vec(),
+        None => hex::decode(&proof.document.fingerprint).map_err(|_| {
+            VerifyError::new(check, "the document fingerprint in the proof is not hex")
+        })?,
+    };
+    let leaf = batch_leaf(alg.into(), &fingerprint)
+        .map_err(|err| VerifyError::new(check, err.to_string()))?;
+    let computed = batch_root_from_proof(leaf, &steps)
+        .map_err(|err| VerifyError::new(check, err.to_string()))?;
+    ensure(computed == root, check, || {
+        "the document does not lead to the root the proof names".into()
+    })?;
+    Ok((
+        root,
+        BatchReport {
+            root: hex::encode(root),
+            document_index: proof.document.index,
+            document_name: proof.document.name.clone(),
+            document_fingerprint_alg: alg.name().to_string(),
+            document_fingerprint: hex::encode(&fingerprint),
+            count: proof.count,
+        },
+    ))
+}
+
+/// Fingerprint of the document the caller supplied, if any.
+fn supplied_fingerprint(
+    document: Option<&DocumentCheck>,
+    alg: Option<FingerprintAlgName>,
+) -> Result<Option<Vec<u8>>, VerifyError> {
+    let check = Check::DocumentFingerprint;
+    match document {
+        None => Ok(None),
+        Some(DocumentCheck::Fingerprint(fingerprint)) => Ok(Some(fingerprint.clone())),
+        Some(DocumentCheck::File(path)) => {
+            let Some(alg) = alg else {
+                return fail(
+                    check,
+                    "this attestation carries a 32-byte content hash without naming a hash \
+                     function: give the fingerprint instead of the file",
+                );
+            };
+            let file = std::fs::File::open(path).map_err(|err| {
+                VerifyError::new(check, format!("failed to open {}: {err}", path.display()))
+            })?;
+            fingerprint_reader(alg, file).map(Some).map_err(|err| {
+                VerifyError::new(check, format!("failed to read {}: {err}", path.display()))
+            })
+        }
+    }
+}
+
+/// Verify an evidence file.
+///
+/// Returns the report of what was established, or the first check that
+/// failed. Never touches the network.
+pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, VerifyError> {
+    let mut log = CheckLog::default();
+    let mut warnings: Vec<String> = Vec::new();
+
+    // ── 1. Format and trust anchor ──────────────────────────────────────────
+    ensure(evidence.format == EVIDENCE_FORMAT, Check::Format, || {
+        format!(
+            "format is {:?}, this version reads {EVIDENCE_FORMAT}",
+            evidence.format
+        )
+    })?;
+    let attestation_id = arr32(
+        evidence.attestation_id.as_slice(),
+        Check::Format,
+        "attestation_id",
+    )?;
+    log.passed(Check::Format);
+
+    let anchor = &evidence.network;
+    let genesis_set = check_anchor(anchor)?;
+    log.passed(Check::NetworkAnchor);
+    let schedule = anchor.rules_schedule.as_slice();
+    check_schedule(schedule)?;
+    log.passed(Check::NetworkRulesSchedule);
+
+    let genesis_root = hashing::genesis_validators_root(&anchor.genesis_validators);
+    let fork_digest = hashing::fork_digest(anchor.fork_version, &genesis_root);
+
+    let known = known_network(&anchor.chain_id);
+    match known {
+        Some(network) => {
+            ensure(
+                network.fork_digest == fork_digest,
+                Check::NetworkKnown,
+                || {
+                    format!(
+                        "the genesis validators give fork digest {}, {} has {}",
+                        hex::encode(fork_digest),
+                        network.chain_id,
+                        hex::encode(network.fork_digest)
+                    )
+                },
+            )?;
+            let compiled: Vec<RulesUpgrade> = network
+                .rules_schedule
+                .iter()
+                .map(|&(rules_version, activation_height)| RulesUpgrade {
+                    rules_version,
+                    activation_height,
+                })
+                .collect();
+            ensure(
+                schedule.get(..compiled.len()) == Some(compiled.as_slice()),
+                Check::NetworkKnown,
+                || {
+                    format!(
+                        "the rules upgrades in the file differ from those of {}",
+                        network.chain_id
+                    )
+                },
+            )?;
+            if schedule.len() > compiled.len() {
+                warnings.push(format!(
+                    "the file lists rules upgrades this build does not know for {}; it may be \
+                     older than the network",
+                    network.chain_id
+                ));
+            }
+            log.passed(Check::NetworkKnown);
+        }
+        None => log.skipped(
+            Check::NetworkKnown,
+            format!("{:?} is not a network this build knows", anchor.chain_id),
+        ),
+    }
+    let genesis_file_sha256 = match &options.genesis {
+        Some(genesis) => {
+            let check = Check::NetworkGenesisFile;
+            ensure(genesis.chain_id == anchor.chain_id, check, || {
+                format!(
+                    "the genesis file is for {:?}, the evidence for {:?}",
+                    genesis.chain_id, anchor.chain_id
+                )
+            })?;
+            ensure(genesis.fork_version == anchor.fork_version, check, || {
+                "the fork version differs from the genesis file".into()
+            })?;
+            ensure(
+                same_validators(&genesis.genesis_validators, &anchor.genesis_validators),
+                check,
+                || "the genesis validators differ from the genesis file".into(),
+            )?;
+            log.passed(check);
+            Some(hex::encode(genesis.sha256))
+        }
+        None => {
+            log.skipped(Check::NetworkGenesisFile, "no genesis file given");
+            None
+        }
+    };
+    if known.is_none() && options.genesis.is_none() {
+        warnings.push(format!(
+            "the genesis of {:?} was not compared with anything: the file proves itself only \
+             against the validator set it carries. Give the network's genesis file.",
+            anchor.chain_id
+        ));
+    }
+
+    let mut node_ids: BTreeMap<Vec<u8>, String> = anchor
+        .genesis_validators
+        .iter()
+        .filter_map(|v| Some((v.address.0.clone(), v.node_id.clone()?)))
+        .collect();
+
+    // ── 2. Validator-set changes ────────────────────────────────────────────
+    let state_height = evidence.state.block.header.height;
+    let inclusion_height = evidence.inclusion.block.header.height;
+    // (height after which the set applies, set): genesis first.
+    let mut history: Vec<(u64, ValidatorSet)> = vec![(0, genesis_set)];
+    let mut block_hashes: BTreeMap<u64, [u8; 32]> = BTreeMap::new();
+    for handoff in &evidence.handoffs {
+        let height = handoff.block.header.height;
+        let (previous_height, set) = history
+            .last()
+            .ok_or_else(|| VerifyError::new(Check::HandoffsOrder, "empty history"))?;
+        ensure(height > *previous_height, Check::HandoffsOrder, || {
+            format!("the change at block {height} is listed after block {previous_height}")
+        })?;
+        ensure(height <= state_height, Check::HandoffsOrder, || {
+            format!("the change at block {height} is after the state block {state_height}")
+        })?;
+        let checked = check_header(&handoff.block, schedule, Check::HandoffsHeader)?;
+        check_quorum(
+            &handoff.block,
+            &checked,
+            set,
+            &fork_digest,
+            Check::HandoffsQuorum,
+        )?;
+        let new_set = check_validator_set_proof(
+            &handoff.validators,
+            &checked.state_root,
+            height,
+            Check::HandoffsWitness,
+            Check::HandoffsRecords,
+        )?;
+        ensure(&new_set != set, Check::HandoffsChange, || {
+            format!("the active validator set after block {height} is the same as before it")
+        })?;
+        for record in &handoff.validators.records {
+            node_ids.insert(record.operator.0.clone(), record.node_id.clone());
+        }
+        block_hashes.insert(height, checked.hash);
+        history.push((height, new_set));
+    }
+    let handoff_note = match evidence.handoffs.len() {
+        0 => "no validator-set change in the file".to_string(),
+        n => format!("{n} validator-set changes"),
+    };
+    for check in [
+        Check::HandoffsOrder,
+        Check::HandoffsHeader,
+        Check::HandoffsQuorum,
+        Check::HandoffsWitness,
+        Check::HandoffsRecords,
+        Check::HandoffsChange,
+    ] {
+        log.passed_with(check, handoff_note.clone());
+    }
+    // The set that signs block `height`: the one after the last change
+    // strictly before it (a block is signed by the set of its parent state).
+    let empty_set = ValidatorSet::new();
+    let set_in_force = |height: u64| -> &ValidatorSet {
+        history
+            .iter()
+            .rev()
+            .find(|(changed_at, _)| *changed_at < height)
+            .map_or(&empty_set, |(_, set)| set)
+    };
+
+    // ── 3. The block of the transaction ─────────────────────────────────────
+    let inclusion = &evidence.inclusion;
+    let included = check_header(&inclusion.block, schedule, Check::InclusionHeader)?;
+    log.passed(Check::InclusionHeader);
+    let inclusion_set = set_in_force(inclusion_height);
+    let inclusion_signers = check_quorum(
+        &inclusion.block,
+        &included,
+        inclusion_set,
+        &fork_digest,
+        Check::InclusionQuorum,
+    )?;
+    log.passed(Check::InclusionQuorum);
+    let listed = usize::try_from(inclusion.tx_index)
+        .ok()
+        .and_then(|index| inclusion.block.tx_hashes.get(index));
+    ensure(
+        listed.is_some_and(|hash| hash.as_slice() == attestation_id.as_slice()),
+        Check::InclusionTxIndex,
+        || {
+            format!(
+                "block {inclusion_height} does not list transaction {} at position {}",
+                hex::encode(attestation_id),
+                inclusion.tx_index
+            )
+        },
+    )?;
+    log.passed(Check::InclusionTxIndex);
+    let computed_tx_hash = hashing::tx_hash(inclusion.tx_bytes.as_slice());
+    ensure(
+        computed_tx_hash == attestation_id,
+        Check::InclusionTxHash,
+        || {
+            format!(
+                "the transaction bytes hash to {}, not to the attestation id",
+                hex::encode(computed_tx_hash)
+            )
+        },
+    )?;
+    log.passed(Check::InclusionTxHash);
+
+    // ── 4. The transaction ──────────────────────────────────────────────────
+    let tx: Transaction = pqc_tx::codec::decode_tx(inclusion.tx_bytes.as_slice())
+        .map_err(|err| VerifyError::new(Check::TxDecode, err.to_string()))?;
+    let reencoded = pqc_tx::codec::encode_tx(&tx)
+        .map_err(|err| VerifyError::new(Check::TxDecode, err.to_string()))?;
+    ensure(reencoded == inclusion.tx_bytes.0, Check::TxDecode, || {
+        "the transaction bytes are not in canonical encoding".into()
+    })?;
+    log.passed(Check::TxDecode);
+    ensure(
+        tx.chain_id == anchor.chain_id.as_bytes(),
+        Check::TxChainId,
+        || {
+            format!(
+                "the transaction is for chain {:?}, the evidence for {:?}",
+                String::from_utf8_lossy(&tx.chain_id),
+                anchor.chain_id
+            )
+        },
+    )?;
+    log.passed(Check::TxChainId);
+    let payload = match tx.msg_type {
+        MsgType::AttestationCreate => Payload::Plain(
+            decode_plain_payload(&tx.payload)
+                .map_err(|err| VerifyError::new(Check::TxMsgType, err))?,
+        ),
+        MsgType::AttestationCreateLt => Payload::LongTerm(
+            AttestationCreateLtPayload::decode(&tx.payload)
+                .map_err(|err| VerifyError::new(Check::TxMsgType, err.to_string()))?,
+        ),
+        other => {
+            return fail(
+                Check::TxMsgType,
+                format!(
+                    "the transaction is of type {:#06x}, not an attestation",
+                    other as u16
+                ),
+            )
+        }
+    };
+    log.passed(Check::TxMsgType);
+
+    // ── 5. The state at a later block ───────────────────────────────────────
+    let state = &evidence.state;
+    ensure(state_height >= inclusion_height, Check::StateHeight, || {
+        format!(
+            "the state block {state_height} is before the transaction's block \
+                 {inclusion_height}"
+        )
+    })?;
+    log.passed(Check::StateHeight);
+    let tip = check_header(&state.block, schedule, Check::StateHeader)?;
+    log.passed(Check::StateHeader);
+    let state_set = set_in_force(state_height);
+    let state_signers = check_quorum(
+        &state.block,
+        &tip,
+        state_set,
+        &fork_digest,
+        Check::StateQuorum,
+    )?;
+    log.passed(Check::StateQuorum);
+
+    for (height, hash) in [(included.height, included.hash), (tip.height, tip.hash)] {
+        let known_hash = *block_hashes.entry(height).or_insert(hash);
+        ensure(known_hash == hash, Check::BlocksConsistent, || {
+            format!("the file holds two different blocks at height {height}")
+        })?;
+    }
+    log.passed(Check::BlocksConsistent);
+
+    let set_at_tip = check_validator_set_proof(
+        &state.validators,
+        &tip.state_root,
+        state_height,
+        Check::StateValidatorsWitness,
+        Check::StateValidatorsRecords,
+    )?;
+    log.passed(Check::StateValidatorsWitness);
+    log.passed(Check::StateValidatorsRecords);
+    let final_set = history.last().map_or(&empty_set, |(_, set)| set);
+    ensure(&set_at_tip == final_set, Check::StateValidatorSet, || {
+        format!(
+            "the active validator set at block {state_height} is not the one the listed \
+             changes lead to: a change is missing from the file"
+        )
+    })?;
+    log.passed(Check::StateValidatorSet);
+    for record in &state.validators.records {
+        node_ids.insert(record.operator.0.clone(), record.node_id.clone());
+    }
+
+    let account = &state.account.record;
+    let account_leaf = check_leaf_witness(
+        &state.account.witness,
+        &tip.state_root,
+        hashing::CATEGORY_ACCOUNT,
+        account.address.as_slice(),
+        Check::StateAccountWitness,
+    )?;
+    log.passed(Check::StateAccountWitness);
+    ensure(
+        hashing::account_leaf_hash(account).as_slice() == account_leaf.as_slice(),
+        Check::StateAccountLeaf,
+        || "the account record does not hash to its state leaf".into(),
+    )?;
+    log.passed(Check::StateAccountLeaf);
+    ensure(
+        account.address.as_slice() == tx.sender.0.as_slice(),
+        Check::StateAccountSender,
+        || {
+            format!(
+                "the account is {}, the transaction was sent by {}",
+                account.address.to_hex(),
+                tx.sender.to_hex()
+            )
+        },
+    )?;
+    log.passed(Check::StateAccountSender);
+
+    let attestation = &state.attestation.record;
+    let attestation_leaf = check_leaf_witness(
+        &state.attestation.witness,
+        &tip.state_root,
+        hashing::CATEGORY_ATTESTATION,
+        attestation.attestation_id.as_slice(),
+        Check::StateAttestationWitness,
+    )?;
+    log.passed(Check::StateAttestationWitness);
+    ensure(
+        hashing::attestation_leaf_hash(attestation).as_slice() == attestation_leaf.as_slice(),
+        Check::StateAttestationLeaf,
+        || "the attestation record does not hash to its state leaf".into(),
+    )?;
+    log.passed(Check::StateAttestationLeaf);
+    check_attestation_matches_tx(
+        attestation,
+        &attestation_id,
+        &tx,
+        &payload,
+        inclusion_height,
+    )?;
+    log.passed(Check::StateAttestationMatchesTx);
+
+    // ── 6. The attester's signatures ────────────────────────────────────────
+    let tx_fork_digest = ForkDigest(fork_digest);
+    let mut keys = Vec::new();
+    let envelope_key = lookup_key(
+        account,
+        tx.sig_key_version,
+        tx.sig_alg_id.as_u16(),
+        inclusion_height,
+        Check::SignatureKey,
+    )?;
+    log.passed(Check::SignatureKey);
+    let preimage = pqc_tx::preimage::build_preimage(&tx_fork_digest, &tx)
+        .map_err(|err| VerifyError::new(Check::SignatureEnvelope, err.to_string()))?;
+    verify_signature(envelope_key, &preimage, tx.sig_alg_id, &tx.signature).map_err(|err| {
+        VerifyError::new(
+            Check::SignatureEnvelope,
+            format!("the signature on the transaction does not verify: {err}"),
+        )
+    })?;
+    log.passed(Check::SignatureEnvelope);
+    keys.push(key_report("envelope", envelope_key));
+
+    match &payload {
+        Payload::LongTerm(lt) => {
+            ensure(
+                is_lt_envelope_alg(tx.sig_alg_id) && is_cosig_alg(lt.cosig_alg_id),
+                Check::CosignatureKey,
+                || {
+                    format!(
+                        "{} with {} is not a long-term signature pair",
+                        alg_name(tx.sig_alg_id.as_u16()),
+                        alg_name(lt.cosig_alg_id.as_u16())
+                    )
+                },
+            )?;
+            let cosig_key = lookup_key(
+                account,
+                lt.cosig_key_version,
+                lt.cosig_alg_id.as_u16(),
+                inclusion_height,
+                Check::CosignatureKey,
+            )?;
+            log.passed(Check::CosignatureKey);
+            let cosig_preimage = lt.cosig_preimage(&tx_fork_digest, &tx.sender, tx.nonce);
+            verify_signature(cosig_key, &cosig_preimage, lt.cosig_alg_id, &lt.cosignature)
+                .map_err(|err| {
+                    VerifyError::new(
+                        Check::CosignatureSignature,
+                        format!("the co-signature does not verify: {err}"),
+                    )
+                })?;
+            log.passed(Check::CosignatureSignature);
+            keys.push(key_report("cosignature", cosig_key));
+        }
+        Payload::Plain(_) => {
+            let why = "an attestation_create carries one signature";
+            log.skipped(Check::CosignatureKey, why);
+            log.skipped(Check::CosignatureSignature, why);
+        }
+    }
+    for key in &keys {
+        if key.status_at_state_block == "revoked" {
+            warnings.push(format!(
+                "the {} key (version {}) was revoked after the attestation was made; it was \
+                 valid at block {inclusion_height}",
+                key.role, key.key_version
+            ));
+        }
+    }
+
+    // ── 7. Batch proof and local document ───────────────────────────────────
+    let long_term = attestation.long_term.as_ref();
+    let batch_document_alg = evidence
+        .batch_proof
+        .as_ref()
+        .and_then(|proof| FingerprintAlgName::from_name(&proof.document.fingerprint_alg));
+    let document_alg = match &evidence.batch_proof {
+        Some(_) => batch_document_alg,
+        None => long_term.map(|lt| lt.fingerprint_alg),
+    };
+    let supplied = supplied_fingerprint(options.document.as_ref(), document_alg)?;
+    let mut document_matched = false;
+    let batch = match &evidence.batch_proof {
+        Some(proof) => {
+            if let Some(supplied) = &supplied {
+                ensure(
+                    hex::decode(&proof.document.fingerprint).ok().as_ref() == Some(supplied),
+                    Check::DocumentFingerprint,
+                    || {
+                        format!(
+                            "the document given has fingerprint {}, the proof is for {}",
+                            hex::encode(supplied),
+                            proof.document.fingerprint
+                        )
+                    },
+                )?;
+            }
+            let (root, report) = check_batch_proof(proof, evidence, supplied.as_deref())?;
+            log.passed(Check::BatchProof);
+            let anchored = long_term.is_some_and(|lt| {
+                lt.fingerprint_alg == FingerprintAlgName::Sha3_384
+                    && lt.fingerprint.as_slice() == root.as_slice()
+            });
+            ensure(anchored, Check::BatchAnchored, || {
+                "the attestation does not anchor the root of the batch proof".into()
+            })?;
+            ensure(
+                attestation.schema_id.as_slice() == pqc_types::batch::batch_schema_id().as_slice(),
+                Check::BatchAnchored,
+                || {
+                    "the attestation does not declare the batch schema: its fingerprint is not \
+                     a batch root"
+                        .into()
+                },
+            )?;
+            log.passed(Check::BatchAnchored);
+            Some(report)
+        }
+        None => {
+            log.skipped(Check::BatchProof, "no batch proof in the file");
+            log.skipped(Check::BatchAnchored, "no batch proof in the file");
+            if let Some(supplied) = &supplied {
+                let attested = match long_term {
+                    Some(lt) => lt.fingerprint.as_slice(),
+                    None => attestation.content_hash.as_slice(),
+                };
+                ensure(
+                    supplied.as_slice() == attested,
+                    Check::DocumentFingerprint,
+                    || {
+                        format!(
+                            "the document given has fingerprint {}, the attestation is for {}",
+                            hex::encode(supplied),
+                            hex::encode(attested)
+                        )
+                    },
+                )?;
+            }
+            None
+        }
+    };
+    match &supplied {
+        Some(_) => {
+            document_matched = true;
+            log.passed(Check::DocumentFingerprint);
+        }
+        None => {
+            log.skipped(
+                Check::DocumentFingerprint,
+                "no document or fingerprint given",
+            );
+            if batch.is_some() {
+                warnings.push(
+                    "no document was given: the fingerprint in the batch proof was used as \
+                     written, not recomputed from a file"
+                        .to_string(),
+                );
+            }
+        }
+    }
+
+    // ── Report ──────────────────────────────────────────────────────────────
+    let attestation_report = AttestationReport {
+        attestation_id: hex::encode(attestation_id),
+        kind: match payload {
+            Payload::Plain(_) => "attestation_create",
+            Payload::LongTerm(_) => "attestation_create_lt",
+        },
+        attester: account.address.to_hex(),
+        subject: attestation.subject.to_hex(),
+        attestation_type: attestation.attestation_type,
+        attestation_type_name: pqc_types::attestation::attestation_type_name(
+            attestation.attestation_type,
+        ),
+        schema_id: attestation.schema_id.to_hex(),
+        content_hash: attestation.content_hash.to_hex(),
+        fingerprint_alg: long_term.map(|lt| lt.fingerprint_alg.name()),
+        fingerprint: long_term.map(|lt| lt.fingerprint.to_hex()),
+        metadata_hash: attestation.metadata_hash.as_ref().map(|m| m.to_hex()),
+        expires_at_height: attestation.expires_at_height,
+        status: match attestation.status {
+            AttestationStatusName::Active => "active",
+            AttestationStatusName::Revoked => "revoked",
+        },
+        revocation: attestation.revocation.as_ref().map(|r| RevocationReport {
+            revoked_at_height: r.revoked_at_height,
+            revoker: r.revoker.to_hex(),
+            revocation_reason_hash: r.revocation_reason_hash.as_ref().map(|h| h.to_hex()),
+        }),
+        expired_at_state_block: attestation
+            .expires_at_height
+            .is_some_and(|expires| state_height >= expires),
+    };
+    if attestation.status == AttestationStatusName::Revoked {
+        warnings.push(format!(
+            "the attestation is REVOKED as of block {state_height}"
+        ));
+    }
+
+    Ok(Report {
+        format: EVIDENCE_FORMAT,
+        verified: true,
+        network: NetworkReport {
+            chain_id: anchor.chain_id.clone(),
+            fork_version: anchor.fork_version,
+            fork_digest: hex::encode(fork_digest),
+            genesis_validators_root: hex::encode(genesis_root),
+            genesis_validators: anchor.genesis_validators.len(),
+            known_network: known.is_some(),
+            genesis_file_sha256,
+        },
+        attestation: attestation_report,
+        block: block_report(
+            &inclusion.block,
+            &included,
+            &inclusion_signers,
+            inclusion_set,
+            &node_ids,
+        ),
+        state_block: block_report(&state.block, &tip, &state_signers, state_set, &node_ids),
+        validator_set_changes: evidence
+            .handoffs
+            .iter()
+            .map(|h| h.block.header.height)
+            .collect(),
+        keys,
+        batch,
+        document_matched,
+        checks: log.outcomes,
+        warnings,
+        trust_limits: TRUST_LIMITS.to_vec(),
+    })
+}
+
+/// The attestation record in the state is the one the transaction created:
+/// same id, attester, subject, type, schema, metadata, expiry; anchored at
+/// the transaction's block; for a long-term attestation the fingerprint and
+/// both signature profiles, and a content hash derived from the fingerprint.
+/// Status and revocation are not compared: they change after creation.
+fn check_attestation_matches_tx(
+    attestation: &AttestationEntry,
+    attestation_id: &[u8; 32],
+    tx: &Transaction,
+    payload: &Payload,
+    inclusion_height: u64,
+) -> Result<(), VerifyError> {
+    let check = Check::StateAttestationMatchesTx;
+    let differs =
+        |what: &str| VerifyError::new(check, format!("{what} differs from the transaction"));
+    let same = |condition: bool, what: &str| {
+        if condition {
+            Ok(())
+        } else {
+            Err(differs(what))
+        }
+    };
+    let optional_hash = |record: &Option<crate::hex::HexBytes>, payload: &Option<[u8; 32]>| {
+        record.as_ref().map(|h| h.as_slice()) == payload.as_ref().map(|h| h.as_slice())
+    };
+    same(
+        attestation.attestation_id.as_slice() == attestation_id.as_slice(),
+        "the attestation id",
+    )?;
+    same(
+        attestation.attester.as_slice() == tx.sender.0.as_slice(),
+        "the attester",
+    )?;
+    ensure(attestation.anchor_height == inclusion_height, check, || {
+        format!(
+            "the attestation is anchored at block {}, the transaction is in block \
+             {inclusion_height}",
+            attestation.anchor_height
+        )
+    })?;
+    match payload {
+        Payload::Plain(p) => {
+            same(
+                attestation.subject.as_slice() == p.subject.as_slice(),
+                "the subject",
+            )?;
+            same(
+                attestation.attestation_type == p.attestation_type,
+                "the attestation type",
+            )?;
+            same(
+                attestation.content_hash.as_slice() == p.content_hash.as_slice(),
+                "the content hash",
+            )?;
+            same(
+                attestation.schema_id.as_slice() == p.schema_id.as_slice(),
+                "the schema id",
+            )?;
+            same(
+                optional_hash(&attestation.metadata_hash, &p.metadata_hash),
+                "the metadata hash",
+            )?;
+            same(
+                attestation.expires_at_height == p.expires_at_height,
+                "the expiry",
+            )?;
+            same(attestation.long_term.is_none(), "the long-term record")?;
+        }
+        Payload::LongTerm(p) => {
+            same(
+                attestation.subject.as_slice() == p.subject.as_slice(),
+                "the subject",
+            )?;
+            same(
+                attestation.attestation_type == p.attestation_type,
+                "the attestation type",
+            )?;
+            same(
+                attestation.schema_id.as_slice() == p.schema_id.as_slice(),
+                "the schema id",
+            )?;
+            same(
+                optional_hash(&attestation.metadata_hash, &p.metadata_hash),
+                "the metadata hash",
+            )?;
+            same(
+                attestation.expires_at_height == p.expires_at_height,
+                "the expiry",
+            )?;
+            let Some(lt) = &attestation.long_term else {
+                return Err(differs("the long-term record"));
+            };
+            same(
+                lt.fingerprint_alg.as_u8() == p.fingerprint_alg.as_u8(),
+                "the fingerprint algorithm",
+            )?;
+            same(
+                lt.fingerprint.as_slice() == p.fingerprint.as_slice(),
+                "the fingerprint",
+            )?;
+            same(
+                lt.sig_alg_id == tx.sig_alg_id.as_u16() && lt.sig_key_version == tx.sig_key_version,
+                "the signature profile",
+            )?;
+            same(
+                lt.cosig_alg_id == p.cosig_alg_id.as_u16()
+                    && lt.cosig_key_version == p.cosig_key_version,
+                "the co-signature profile",
+            )?;
+            same(
+                attestation.content_hash.as_slice()
+                    == hashing::long_term_content_hash(
+                        lt.fingerprint_alg.as_u8(),
+                        lt.fingerprint.as_slice(),
+                    )
+                    .as_slice(),
+                "the content hash",
+            )?;
+        }
+    }
+    Ok(())
+}

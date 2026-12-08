@@ -8,6 +8,20 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.11.0 — evidence anyone can verify offline
+
+Compatible with 0.10.x: no consensus rule changes, same schedule, blocks and state roots byte-identical. Not released yet.
+
+- **`GET /v1/evidence/{attestation_id}` returns an evidence file** (`viper-evidence-v1`, ADR-080, `specs/evidence.md`): the transaction, its block with the validators' signatures, every change of the validator set since genesis, and the attester's account and the attestation record proven against the state root of the tip. Whoever holds the file and knows the genesis checks it with no node.
+- `pqcd evidence fetch --node <url> --attestation <id> [--batch-proof <proof.json>] --out <file>` fetches it, puts the batch proof in, and verifies before writing. `pqcd evidence verify <file> [--file <document> | --fingerprint <hex>] [--genesis <genesis.json>] [--json]` uses no network: it names every check it ran, and on a failure the one that failed, with a non-zero exit. `pqcd batch verify --node` now says that it rests on that node's word and prints the two commands.
+- `crates/viper-evidence` (Apache-2.0): the verifier, with no storage, state or network code. It knows `viper-testnet-7` by its fork digest; for any other network give `--genesis`, or the report says the anchor was compared with nothing.
+- State witnesses: a record, or all records of a kind, proven against a block's state root (`StateStore::state_leaf_witness`, `state_category_witness`). `state_root()` is unchanged; two golden roots computed with the previous code pin it.
+- The node keeps a history of validator-set changes in `<data_dir>/evidence-index/` (plain files; an older binary ignores the directory, so going back to 0.10.x needs nothing). `GET /v1/status` has an `evidence` object that says whether the node can serve evidence and, if not, why.
+- The route shares the per-IP limit of `POST /v1/txs` (`rate_limit`). `pqcd api-serve` does not have it.
+- What a file does not prove is in `specs/evidence.md` ("Trust limits") and in every report: the genesis must be known from elsewhere; a quorum of keys of a past validator set could sign another history; the status is as of the block the file was made at; `viper-testnet-7` has one operator.
+
+**Operators.** A node whose chain is past block 1 000 starts as before, logs once that its evidence index is incomplete, and answers 503 on `/v1/evidence/*`; everything else is unaffected. For each node that should serve evidence, one at a time: stop it, run `pqcd evidence reindex <node.json>` as the node's user (it replays the stored blocks from genesis and prints `REINDEX_OK`), start it, and check `curl <api>/v1/status | jq .evidence`. A node that does not hold the blocks from height 1 (bootstrapped from a snapshot, or pruned) cannot reindex: it serves evidence only after a new sync from genesis on an empty data directory with no snapshot source. The directory is derived data and need not be backed up.
+
 ### 0.10.1 — `viper-testnet-7` speaks only ML-DSA-65 between nodes (2026-12-07)
 
 Compatible with 0.10.0: no consensus rule changes, same schedule. **A node older than 0.10.0 can no longer connect to `viper-testnet-7`.**

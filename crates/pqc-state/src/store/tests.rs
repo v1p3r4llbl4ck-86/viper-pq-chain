@@ -1167,3 +1167,143 @@ mod genesis_alg_registry_pin_tests {
         );
     }
 }
+
+/// Pins `state_root()` over a store that has leaves in several categories.
+///
+/// The expected value was computed with the `state_root()` that preceded the
+/// split into `for_each_state_leaf` (shared with the witness generator), so
+/// the test proves that refactor left the root byte-identical, and it keeps
+/// guarding the leaf order from now on.
+#[cfg(test)]
+pub(crate) mod state_root_pin_tests {
+    use super::*;
+    use pqc_types::attestation::{
+        AttestationRevocation, AttestationStatus, FingerprintAlg, LongTermEvidence,
+    };
+    use pqc_types::keyset::{allowed_tx, KeyEntry, KeySet};
+
+    pub(crate) fn account(seed: u8, keys: usize) -> Account {
+        Account {
+            address: Address([seed; 32]),
+            balance: 1_000_000 + seed as u128,
+            nonce: seed as u64,
+            keys: KeySet(
+                (0..keys)
+                    .map(|i| KeyEntry {
+                        alg_id: if i == 0 {
+                            AlgId::MlDsa65
+                        } else {
+                            AlgId::SlhDsaShake192s
+                        },
+                        pk_bytes: vec![seed ^ i as u8; 48 + i].into(),
+                        key_version: 1 + i as u32,
+                        valid_from_height: i as u64,
+                        status: if i == 2 {
+                            KeyStatus::Revoked
+                        } else {
+                            KeyStatus::Active
+                        },
+                        allowed_tx_types: allowed_tx::ALL,
+                    })
+                    .collect(),
+            ),
+            policy_version: 0,
+            policy_hash: seed.is_multiple_of(2).then_some([seed; 32]),
+            verifier_template_id: pqc_types::account::VERIFIER_TEMPLATE_ID_EOA,
+            auth_data: Vec::new(),
+        }
+    }
+
+    pub(crate) fn attestation(seed: u8, long_term: bool, revoked: bool) -> Attestation {
+        Attestation {
+            attestation_id: AttestationId([seed; 32]),
+            attester: Address([0x11; 32]),
+            subject: [seed ^ 0x55; 32],
+            attestation_type: 0x0002,
+            content_hash: [seed ^ 0x0F; 32],
+            schema_id: [seed ^ 0xF0; 32],
+            metadata_hash: (seed % 2 == 1).then_some([seed; 32]),
+            anchor_height: 7,
+            expires_at_height: seed.is_multiple_of(3).then_some(1_000),
+            status: if revoked {
+                AttestationStatus::Revoked
+            } else {
+                AttestationStatus::Active
+            },
+            revocation: revoked.then_some(AttestationRevocation {
+                revoked_at_height: 9,
+                revoker: Address([0x11; 32]),
+                revocation_reason_hash: Some([0x99; 32]),
+            }),
+            long_term: long_term.then_some(LongTermEvidence {
+                fingerprint_alg: FingerprintAlg::Sha3_384,
+                fingerprint: vec![seed; 48],
+                sig_alg_id: AlgId::MlDsa65,
+                sig_key_version: 1,
+                cosig_alg_id: AlgId::SlhDsaShake192s,
+                cosig_key_version: 2,
+            }),
+        }
+    }
+
+    pub(crate) fn validator(
+        seed: u8,
+        status: ValidatorStatus,
+        tombstoned: bool,
+    ) -> ValidatorRecord {
+        ValidatorRecord {
+            operator: Address([seed; 32]),
+            node_id: format!("node-{seed}"),
+            consensus_alg_id: AlgId::MlDsa65,
+            consensus_pk: vec![seed; 64],
+            self_bond: 5_000_000_000_000,
+            status,
+            registered_height: seed as u64,
+            tombstoned,
+        }
+    }
+
+    /// A store with accounts, attestations (plain, long-term, revoked) and
+    /// validators in every status.
+    pub(crate) fn populated_store() -> StateStore {
+        let mut store = StateStore::new();
+        for (seed, keys) in [(0x11u8, 3usize), (0x22, 1), (0x33, 2)] {
+            store.insert_account(account(seed, keys));
+        }
+        store.insert_attestation(attestation(0x40, false, false));
+        store.insert_attestation(attestation(0x41, true, false));
+        store.insert_attestation(attestation(0x42, true, true));
+        store.insert_validator(validator(0x51, ValidatorStatus::Active, false));
+        store.insert_validator(validator(0x52, ValidatorStatus::Candidate, false));
+        store.insert_validator(validator(0x53, ValidatorStatus::Jailed, true));
+        store.insert_validator(validator(
+            0x54,
+            ValidatorStatus::Unbonding { start_height: 12 },
+            false,
+        ));
+        store.insert_validator(validator(0x55, ValidatorStatus::Exited, false));
+        store.insert_validator(validator(0x56, ValidatorStatus::Active, false));
+        store.block_height = 42;
+        store
+    }
+
+    // The storage-fund leaf exists only with `token_economics`, so the
+    // pinned values hold for that (default) build.
+    #[cfg(feature = "token_economics")]
+    #[test]
+    fn state_root_is_unchanged_by_the_leaf_enumerator_refactor() {
+        assert_eq!(
+            hex_of(&StateStore::new().state_root()),
+            "f00162ad3db7253f4999637aa13c01480d847db16a580865b14406052939483f"
+        );
+        assert_eq!(
+            hex_of(&populated_store().state_root()),
+            "4fc5ac811d263876c975346706d252d067cb01dc07d987c9128805ea19dc4acd"
+        );
+    }
+
+    #[cfg(feature = "token_economics")]
+    fn hex_of(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
