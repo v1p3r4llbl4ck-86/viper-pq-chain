@@ -64,6 +64,8 @@
 pub mod cms;
 #[cfg(feature = "verify")]
 mod der;
+#[cfg(feature = "verify")]
+pub mod ers;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "verify")]

@@ -9,6 +9,7 @@ pub mod anchor;
 pub mod ceremony;
 pub mod cold_storage;
 pub mod evidence;
+pub mod export;
 pub mod faucet;
 pub mod keygen;
 pub mod peer;

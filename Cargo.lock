@@ -3977,6 +3977,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "viper-evidence",
+ "viper-export",
  "zeroize",
  "zstd",
 ]
@@ -5648,6 +5649,22 @@ dependencies = [
  "sha2 0.10.9",
  "sha3 0.10.9",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "viper-export"
+version = "0.13.0"
+dependencies = [
+ "base64 0.22.1",
+ "ciborium",
+ "hex",
+ "pqc-crypto",
+ "pqc-tsa",
+ "pqc-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "viper-evidence",
 ]
 
 [[package]]

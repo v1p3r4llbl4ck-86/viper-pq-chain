@@ -17,6 +17,10 @@ default = ["tsa"]
 # it the verifier still checks everything else, the OpenTimestamps proofs
 # included, and reports the time-stamps as not checked.
 tsa = ["dep:pqc-tsa"]
+# The synthetic evidence the tests of this crate are made of (`testing`
+# module), for the tests of the crates that consume evidence files. Never
+# for production.
+testing = []
 
 [dependencies]
 # The verifier must be buildable without the node core. It MUST stay free of

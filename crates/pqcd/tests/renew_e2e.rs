@@ -12,6 +12,11 @@
 //!    one evidence file per document; run again, it changes nothing;
 //! 3. `renew verify` checks it offline and states, for each file, what its
 //!    bytes carry and since when they are proven to exist;
+//!    Here the package is also exported (`pqcd export`, specs/exports.md,
+//!    ADR-083): one RFC 4998 evidence record per document, with one
+//!    time-stamp of a local authority; one verifiable credential and one
+//!    SCITT signed statement per document, signed by the wallet; all of them
+//!    verified offline, changed by one byte, and refused to another wallet;
 //! 4. one byte changed in the signed PDF makes `renew verify` fail naming
 //!    that file, and makes a renewal of the package refuse to start;
 //! 5. `renew scan` on the package makes a second generation, whose objects
@@ -227,6 +232,298 @@ async fn anchor(package: &Path, wallet: &Path, api: &str) -> CliOutput {
     }
 }
 
+/// A time-stamping authority on a local port: `POST /tsr` answers an
+/// RFC 3161 request the way a real one does.
+async fn local_tsa() -> (String, tokio::task::JoinHandle<()>) {
+    async fn tsr(body: axum::body::Bytes) -> Vec<u8> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        TestTsa::new(&[0x23; 32], "Export Test TSA")
+            .expect("test authority")
+            .respond(&body, now)
+            .unwrap_or_else(|_| pqc_tsa::testing::rejection("not a SHA-256 request"))
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}/tsr", listener.local_addr().expect("address"));
+    let app = axum::Router::new().route("/tsr", axum::routing::post(tsr));
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (url, server)
+}
+
+fn flip_byte(path: &Path, from_end: usize) {
+    let mut bytes = fs::read(path).unwrap();
+    let at = bytes.len() - from_end;
+    bytes[at] ^= 0x01;
+    fs::write(path, bytes).unwrap();
+}
+
+/// `pqcd export` on an anchored package and on one evidence file, and
+/// `pqcd export verify` on what it wrote.
+async fn exports(dir: &TempDir, package: &Path, root: &Path, wallet: &Path, attestation_id: &str) {
+    let (tsa_url, tsa_server) = local_tsa().await;
+    let out = dir.path().join("exports");
+
+    // One record per document, one time-stamp for all.
+    let ers = pqcd(&[
+        "export",
+        "ers",
+        text(package),
+        "--out",
+        text(&out),
+        "--tsa",
+        &tsa_url,
+    ])
+    .await;
+    assert!(ers.success, "{}", ers.all());
+    assert!(
+        ers.stdout
+            .contains("4 evidence record(s) (RFC 4998) written to"),
+        "{}",
+        ers.all()
+    );
+    assert!(
+        ers.stdout.contains("by CN=Export Test TSA"),
+        "{}",
+        ers.all()
+    );
+    // A credential and a statement per document, signed by the wallet.
+    for (format, what) in [
+        ("vc", "4 verifiable credential(s) (application/vc+cose)"),
+        (
+            "scitt",
+            "4 signed statement(s) (application/scitt-statement+cose)",
+        ),
+    ] {
+        let made = pqcd(&[
+            "export",
+            format,
+            text(package),
+            "--out",
+            text(&out),
+            "--wallet",
+            text(wallet),
+        ])
+        .await;
+        assert!(made.success, "{}", made.all());
+        assert!(made.stdout.contains(what), "{}", made.all());
+    }
+    for name in [
+        "ers.index.json",
+        "vc.index.json",
+        "scitt.index.json",
+        "0-contract.pdf.ers",
+        "1-contratto.txt.p7m.vc.cose",
+        "3-deed.txt.tsr.scitt.cose",
+    ] {
+        assert!(out.join(name).is_file(), "{name}");
+    }
+    // Exporting twice to the same place is refused, not overwritten.
+    let twice = pqcd(&[
+        "export",
+        "ers",
+        text(package),
+        "--out",
+        text(&out),
+        "--tsa",
+        &tsa_url,
+    ])
+    .await;
+    assert!(!twice.success);
+    assert!(twice.stderr.contains("already exported"), "{}", twice.all());
+
+    // All twelve verify offline against the package.
+    let checked = pqcd(&["export", "verify", text(&out), "--package", text(package)]).await;
+    assert!(checked.success, "{}", checked.all());
+    assert!(
+        checked.stdout.contains("12 of 12 export(s) verified"),
+        "{}",
+        checked.all()
+    );
+
+    // One file at a time, with the report.
+    let evidence = package.join("evidence/0-contract.pdf.evidence.json");
+    let document = root.join("contract.pdf");
+    let record = out.join("0-contract.pdf.ers");
+    let one = pqcd(&[
+        "export",
+        "verify",
+        text(&record),
+        "--file",
+        text(&document),
+        "--evidence",
+        text(&evidence),
+        "--json",
+    ])
+    .await;
+    assert!(one.success, "{}", one.all());
+    let report: serde_json::Value = serde_json::from_str(&one.stdout).unwrap();
+    assert_eq!(report["format"], "viper-export-report-v1");
+    assert_eq!(report["export"], "ers");
+    assert_eq!(report["time_stamp"]["signer_subject"], "CN=Export Test TSA");
+    assert_eq!(report["time_stamp"]["tree_lists"], 3);
+    assert_eq!(
+        report["evidence"]["attestation"]["attestation_id"],
+        attestation_id
+    );
+    // A record needs the two files it covers; with another document it fails.
+    let alone = pqcd(&["export", "verify", text(&record)]).await;
+    assert!(!alone.success);
+    assert!(
+        alone.stderr.contains("--file <document> and --evidence"),
+        "{}",
+        alone.all()
+    );
+    let wrong = pqcd(&[
+        "export",
+        "verify",
+        text(&record),
+        "--file",
+        text(&root.join("deeds/deed.txt")),
+        "--evidence",
+        text(&evidence),
+    ])
+    .await;
+    assert!(!wrong.success);
+    assert!(wrong.stderr.contains("NOT VERIFIED"), "{}", wrong.all());
+    assert!(wrong.stderr.contains("ers.tree"), "{}", wrong.all());
+
+    let credential = out.join("0-contract.pdf.vc.cose");
+    let seen = pqcd(&[
+        "export",
+        "verify",
+        text(&credential),
+        "--file",
+        text(&document),
+    ])
+    .await;
+    assert!(seen.success, "{}", seen.all());
+    assert!(
+        seen.stdout.contains("\nVERIFIED  vc+cose\n"),
+        "{}",
+        seen.all()
+    );
+    assert!(
+        seen.stdout
+            .contains("signed by     ML-DSA-65 key version 1"),
+        "{}",
+        seen.all()
+    );
+    assert!(seen.stdout.contains(attestation_id), "{}", seen.all());
+    // The network is unknown to the build: said, as `evidence verify` says it.
+    assert!(seen.stdout.contains("THE NETWORK ANCHOR IS UNVERIFIED"));
+    let statement = out.join("0-contract.pdf.scitt.cose");
+    let seen = pqcd(&["export", "verify", text(&statement), "--json"]).await;
+    assert!(seen.success, "{}", seen.all());
+    let report: serde_json::Value = serde_json::from_str(&seen.stdout).unwrap();
+    assert_eq!(report["export"], "scitt-statement+cose");
+    assert_eq!(report["document"]["compared_with_file"], false);
+    assert_eq!(report["signer"]["algorithm"], "ML-DSA-65");
+
+    // One evidence file, without a package.
+    let single = dir.path().join("deed.vc.cose");
+    let made = pqcd(&[
+        "export",
+        "vc",
+        text(&package.join("evidence/2-deed.txt.evidence.json")),
+        "--file",
+        text(&root.join("deeds/deed.txt")),
+        "--wallet",
+        text(wallet),
+        "--out",
+        text(&single),
+    ])
+    .await;
+    assert!(made.success, "{}", made.all());
+    assert!(made
+        .stdout
+        .contains("verifiable credential (application/vc+cose) written to"));
+    let seen = pqcd(&["export", "verify", text(&single)]).await;
+    assert!(seen.success, "{}", seen.all());
+    // Not the document of that evidence.
+    let not_it = pqcd(&[
+        "export",
+        "scitt",
+        text(&package.join("evidence/2-deed.txt.evidence.json")),
+        "--file",
+        text(&document),
+        "--wallet",
+        text(wallet),
+        "--out",
+        text(&dir.path().join("no.scitt.cose")),
+    ])
+    .await;
+    assert!(!not_it.success);
+    assert!(!dir.path().join("no.scitt.cose").exists());
+
+    // Another wallet cannot speak for the attester.
+    let stranger = dir.path().join("stranger.json");
+    let created = pqcd(&[
+        "wallet",
+        "create",
+        "--chain-id",
+        &hex::encode(CHAIN_ID),
+        "--output",
+        text(&stranger),
+    ])
+    .await;
+    assert!(created.success, "{}", created.stderr);
+    let refused = pqcd(&[
+        "export",
+        "vc",
+        text(package),
+        "--out",
+        text(&dir.path().join("stranger-exports")),
+        "--wallet",
+        text(&stranger),
+    ])
+    .await;
+    assert!(!refused.success);
+    assert!(
+        refused
+            .stderr
+            .contains("does not hold the key that signed the attestation"),
+        "{}",
+        refused.all()
+    );
+    assert!(!dir.path().join("stranger-exports").exists());
+
+    // One byte changed in a credential, in a statement and in a record:
+    // each is named, the other nine still verify.
+    flip_byte(&credential, 40);
+    flip_byte(&statement, 40);
+    flip_byte(&out.join("2-deed.txt.ers"), 40);
+    let checked = pqcd(&["export", "verify", text(&out), "--package", text(package)]).await;
+    assert!(!checked.success, "{}", checked.all());
+    assert!(
+        checked.stdout.contains("9 of 12 export(s) verified"),
+        "{}",
+        checked.all()
+    );
+    for (format, object, check) in [
+        ("vc", "contract.pdf", "cose.signature"),
+        ("scitt", "contract.pdf", "cose.signature"),
+        ("ers", "deeds/deed.txt", "ers.time_stamp"),
+    ] {
+        assert!(
+            checked
+                .stdout
+                .lines()
+                .any(|line| line.starts_with("NOT VERIFIED")
+                    && line.contains(format)
+                    && line.contains(object)
+                    && line.contains(check)),
+            "{format} {object} {check}:\n{}",
+            checked.all()
+        );
+    }
+    tsa_server.abort();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_archive_is_renewed_verified_tampered_and_renewed_again() -> Result<()> {
     let dir = TempDir::new("flow");
@@ -364,6 +661,9 @@ async fn an_archive_is_renewed_verified_tampered_and_renewed_again() -> Result<(
     assert_eq!(file["anchored"]["attestation_id"], attestation_id.as_str());
     assert_eq!(file["anchored"]["proven_with"][1], "SLH-DSA-SHAKE-192s");
     assert_eq!(file["protections"][0]["signatures"][0]["check"], "verified");
+
+    // 3b. The package in the formats other systems read.
+    exports(&dir, &package, &root, &wallet, &attestation_id).await;
 
     // The package moved with its documents elsewhere still verifies.
     let moved_root = dir.path().join("moved");

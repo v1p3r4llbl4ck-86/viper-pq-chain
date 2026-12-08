@@ -264,6 +264,48 @@ revocation check: keep certificates and revocation data in the archive, they are
 it), and it proves existence from the day of the anchoring, not from the day of signing. Format,
 detection rules and limits: [specs/renewal.md](../specs/renewal.md).
 
+### Exporting to standard formats
+
+An evidence file is checked with `pqcd`. Systems that do not know this chain read other things;
+`pqcd export` writes what the evidence establishes in three of them (from v0.14.0):
+
+```bash
+# RFC 4998 evidence record: no wallet, one RFC 3161 time-stamp from a public authority
+pqcd export ers contract.pdf.evidence.json --file contract.pdf --out contract.pdf.ers
+
+# W3C verifiable credential (application/vc+cose) and IETF SCITT signed statement,
+# signed with the ML-DSA key of the wallet that made the attestation
+pqcd export vc    contract.pdf.evidence.json --file contract.pdf --wallet wallet.json --out contract.pdf.vc.cose
+pqcd export scitt contract.pdf.evidence.json --file contract.pdf --wallet wallet.json --out contract.pdf.scitt.cose
+
+# a whole renewal package: one export per document, in a directory
+pqcd export ers ./renewal-2026 --out ./exports
+pqcd export verify ./exports --package ./renewal-2026
+
+# one file, offline
+pqcd export verify contract.pdf.ers --file contract.pdf --evidence contract.pdf.evidence.json
+pqcd export verify contract.pdf.vc.cose --file contract.pdf
+```
+
+What each one is, without embellishment:
+
+- **`ers`** is a conforming evidence record that any RFC 4998 software can check with two files,
+  the document and the evidence file. Its time is the time of the export and its signature is
+  the authority's classical one; it is a second witness beside the chain, and the post-quantum
+  proof stays in the evidence file it covers. Only the 32-byte root of the hash tree is sent to
+  the authority (`--tsa <url>` to choose it).
+- **`vc`** is a verifiable credential issued by your key about the document, with the evidence
+  embedded, so a verifier does not have to believe what it says about the chain. The issuer is
+  identified by the thumbprint of the key, not by a name.
+- **`scitt`** is a signed statement, **not** a transparent statement: there is no receipt,
+  because the chain is not a SCITT transparency service. The evidence file is attached and does
+  that job in its own format.
+
+`export verify` checks the signature or the time-stamp, that the key is the one that signed the
+attestation, every claim against the evidence, and the evidence itself. An export is a snapshot:
+it does not learn of a later revocation. Formats and limits:
+[specs/exports.md](../specs/exports.md), ADR-083.
+
 ## Limits worth knowing
 
 - One pending transaction per account: the nonce must match the one on chain, so wait for a

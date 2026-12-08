@@ -35,6 +35,9 @@ pqc-keystore  = { path = "../pqc-keystore" }
 # Evidence files (`viper-evidence-v1`): the node builds them with the types of
 # the offline verifier crate, and `pqcd evidence verify` is that verifier.
 viper-evidence = { path = "../viper-evidence" }
+# `pqcd export`: evidence records, verifiable credentials and SCITT statements
+# made from an evidence file, and their offline verification.
+viper-export = { path = "../viper-export" }
 anyhow.workspace = true
 base64.workspace = true
 getrandom.workspace = true

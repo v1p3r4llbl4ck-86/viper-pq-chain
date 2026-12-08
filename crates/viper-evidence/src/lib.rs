@@ -48,6 +48,8 @@ mod hex;
 pub mod networks;
 pub mod ots;
 pub mod report;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod types;
 pub mod verify;
 mod verify_anchors;

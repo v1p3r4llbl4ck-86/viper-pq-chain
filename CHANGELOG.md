@@ -8,6 +8,25 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.14.0 — exports to standard formats (2026-12-08)
+
+Compatible with 0.13.x: no consensus rule changes, no new transaction type, blocks and state roots byte-identical. Client side only.
+
+- **`pqcd export`** (ADR-083, `specs/exports.md`). What an evidence file establishes, written in three formats other systems read, each verified offline by `pqcd export verify`. An export never replaces the evidence file: it carries it or covers it. Each claims only the conformance its bytes have.
+  - `pqcd export ers <evidence.json> --file <document> --out <file.ers> [--tsa <url>]`: an **RFC 4998 evidence record** (DER) with one RFC 3161 time-stamp taken at export (default authority DigiCert) over a hash tree whose data objects are the document and its evidence file. Conforming, and plain about it: the time is the time of the export and the authority's signature is classical; the post-quantum proof is the evidence file the record covers. The time-stamps a window of blocks already has cannot be expressed as an RFC 4998 hash tree (three hash functions, tagged and positional nodes); the specification shows why.
+  - `pqcd export vc ... --wallet <keystore>`: a **W3C verifiable credential** (Data Model 2.0) secured with COSE (`application/vc+cose`, W3C *Securing Verifiable Credentials using JOSE and COSE*), signed with the attester's ML-DSA key (RFC 9964). The subject states the SHA-256 and the on-chain fingerprint of the document, the attestation, network, block and external anchors; the evidence file is embedded. No Data Integrity proof: no standard ML-DSA cryptosuite exists.
+  - `pqcd export scitt ... --wallet <keystore>`: an **IETF SCITT signed statement** (RFC 9943, payload as RFC 9995 hash envelope), same key. **No receipt**: the chain is not a transparency service with a COSE signing key and a registered verifiable data structure (RFC 9942), so none is written and none is claimed. The evidence file rides in an unprotected private-use parameter.
+  - A renewal package instead of an evidence file exports every document of it into a directory, with an index; for `ers`, one request to the authority covers the whole package. `pqcd export verify <dir> --package <package>` checks them all.
+  - `pqcd export verify <file> [--file <document>] [--evidence <evidence.json>] [--json]` needs no node. It tells the formats apart by their bytes, verifies the signature or the time-stamp, requires the signing key to be the key that signed the attestation, rebuilds every claim from the evidence and compares, and verifies the evidence. A failure names its check (`cose.signature`, `vc.claims`, `ers.tree`, ...).
+  - Refused at export: a wallet that does not hold the attester's key, a revoked key, a revoked attestation, a document that is not the one attested, a batch without its proof.
+- `crates/viper-export` (new, Apache-2.0, on the verification path): the three encoders and verifiers, deterministic CBOR, COSE_Sign1 with ML-DSA, key thumbprints (RFC 9679, RFC 7638).
+- `crates/pqc-tsa`: new `ers` module (feature `verify`): RFC 4998 hash trees, strict DER encoding and decoding of `EvidenceRecord`, verification of a record with one `ArchiveTimeStamp`.
+- `crates/viper-evidence`: the test builder of evidence files is available to other crates behind the `testing` feature.
+- No new dependency.
+- Interoperability: a record exported from the public testnet is accepted by Bouncy Castle 1.87 (`ERSEvidenceRecord`: same bytes re-encoded, token verified, same root, data group present, other file and tampered record refused); the ML-DSA-65 example of RFC 9964 verifies with this code. Credentials and statements were not checked with third-party software.
+- Run on `viper-testnet-7` on 2026-12-08 on the renewal package of 0.13.0 (attestation `8cd2a5631032bd74199926bb66d431a77bc8e05ad35ee36281261889c98014e3`, block 10517): four records (6 166 bytes each, DigiCert time-stamp of 16:19:21Z), four credentials (about 272 kB), four statements (about 204 kB); 12 of 12 verified offline.
+- Limits, in `KNOWN-ISSUES.md` R-23.
+
 ### 0.13.0 — post-quantum renewal of existing archives (2026-12-08)
 
 Compatible with 0.12.x: no consensus rule changes, no new transaction type, blocks and state roots byte-identical. Client side only.

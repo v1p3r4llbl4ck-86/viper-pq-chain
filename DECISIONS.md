@@ -3409,3 +3409,153 @@ duplicates; manifest round trip; hostile paths; changed and missing files; the s
 `crates/pqcd/tests/renew_e2e.rs` (scan, anchor, verify with the binary against a node; one byte
 of the signed PDF; a swapped evidence file; a second and a third generation). On the public
 testnet: `viper-testnet-7`, see the changelog entry of 0.13.0.
+
+## ADR-083 - Exports To Standard Formats: Evidence Record, Verifiable Credential, SCITT Statement
+
+**Date:** 2026-12-08 · **Status:** Accepted · No consensus rule changes, no new transaction type; a crate (`viper-export`), a module (`pqc_tsa::ers`) and a command (`pqcd export`)
+
+### Context
+
+An evidence file (ADR-080) is verifiable by anyone who has this project's verifier. An archive,
+a notary or an auditor has systems that read other things. Three formats cover most of them:
+the evidence record of long-term archiving (RFC 4998, used by the preservation profiles of ETSI
+and by BSI TR-03125), the verifiable credential of the W3C, and the signed statement of the IETF
+SCITT working group. The question for each is the same: how much of it can this chain produce
+honestly, and what do we do with the part it cannot.
+
+The texts this decision was taken against, read on 2026-12-08:
+
+- RFC 4998, *Evidence Record Syntax (ERS)*, August 2007, with its errata (7411, reported, bears
+  on renewal, which is not implemented); RFC 9169 changes nothing on the wire; RFC 3161.
+- W3C *Verifiable Credentials Data Model v2.0*, Recommendation, 15 May 2025; W3C *Securing
+  Verifiable Credentials using JOSE and COSE*, Recommendation, 15 May 2025.
+- RFC 9052 (COSE), RFC 9679 (COSE Key Thumbprint), RFC 7638 and RFC 9278 (JWK Thumbprint and its
+  URI), RFC 6920 (Named Information).
+- RFC 9964, *ML-DSA for JOSE and COSE* (the former `draft-ietf-cose-dilithium`).
+- RFC 9943, *An Architecture for Trustworthy and Transparent Digital Supply Chains* (the former
+  `draft-ietf-scitt-architecture`); RFC 9942, *COSE Receipts* (the former
+  `draft-ietf-cose-merkle-tree-proofs`); RFC 9995, *COSE Hash Envelope* (the former
+  `draft-ietf-cose-hash-envelope`).
+- W3C *Quantum-Resistant Cryptosuites v1.0*, editor's draft of the Credentials Community Group
+  work item, experimental.
+
+### Decision
+
+1. **Two rules for every export.** It never replaces the evidence file: it carries it or covers
+   it, and our verification of an export ends with the verification of that file. And it claims
+   only the conformance its bytes have: where a format has a part the chain cannot produce, the
+   part is absent and the documents say so. The table at the top of `specs/exports.md` is the
+   statement of conformance.
+
+2. **Evidence record: a new RFC 3161 time-stamp at export, over an RFC 4998 hash tree whose data
+   objects are the document and its evidence file.** The alternative was to reuse the RFC 3161
+   time-stamp a window of blocks already has (ADR-081) and write the path from the document to
+   it as the reduced hash tree. It cannot be done. RFC 4998 (sections 4.2 and 4.3) defines one
+   computation: one hash algorithm for the whole `ArchiveTimeStamp`, the object's hash in the
+   first list, each list replaced by the hash of its values sorted in binary ascending order and
+   concatenated. The path from a document to a window time-stamp uses three hash functions
+   (SHA3-384 for the batch, SHAKE-256 for transaction and block, SHA-256 for the window), puts
+   an ASCII domain tag in front of every node, keeps left and right in position instead of
+   sorting, and passes through values that are not hashes of hashes (a CBOR transaction, a block
+   header, the bounds of a window). No sequence of `PartialHashtree` evaluates to it; the table
+   is in the specification. A record that pointed at the window token would be a DER file no
+   RFC 4998 verifier accepts, with the name of the standard on it.
+   So the record is a plain, conforming one, and it is honest about what it is: the time is the
+   time of the export and the signature is the authority's classical one. The post-quantum proof
+   and the earlier time are in the evidence file, which the record covers as the second object of
+   a **data object group** (RFC 4998 section 4.2, step 2). The evidence is not put in an
+   `Attribute` of the record: that needs an object identifier we do not own, and an attribute is
+   outside what the time-stamp covers.
+   A package is exported with one request to the authority: a tree over the groups of all its
+   documents, one record per document with the same token. Only the root, 32 bytes, leaves the
+   machine. The default authority is DigiCert's public one; `--tsa` names another.
+
+3. **A first list of one hash is never written and never accepted.** RFC 4998 does not say
+   unambiguously whether a lone first value is hashed again (its example passes such a value up
+   unchanged, its algorithm reads as hashing it). A group of two has no such case. Renewed records (more
+   than one `ArchiveTimeStamp`) decode and are refused by name: we do not check renewal.
+
+4. **Verifiable credential: secured with COSE, media type `application/vc+cose`, signed with the
+   attester's ML-DSA key.** The securing mechanism is a W3C Recommendation and the algorithm an
+   RFC with registered numbers, so nothing in the envelope is ours. COSE rather than JOSE: the
+   payload holds a 200 kB evidence file and a 3.3 kB signature, and base64url over all of it is
+   a third more bytes for no gain; and the SCITT statement is COSE as well, so one signing path
+   serves both.
+   **No Data Integrity proof.** The only ML-DSA cryptosuites that exist (`mldsa*-rdfc-2024`,
+   `mldsa*-jcs-2024`) are in an experimental community draft, not a W3C standard; they need a
+   verification method that resolves (a DID or a served key document), which we do not have; and
+   the multicodec of an ML-DSA public key is still a draft entry. Writing such a proof today
+   would be inventing or front-running a suite, which is what this decision is meant to avoid.
+   The vocabulary of the subject is ours and is declared so: an inline `@vocab`, nothing fetched.
+
+5. **The issuer is the key, by thumbprint.** `issuer` and the CWT `iss` are the JWK Thumbprint
+   URI (RFC 9278) of the attester's key, `kid` its COSE Key Thumbprint (RFC 9679, with the key
+   shape of RFC 9964). The verifier does not resolve anything: it takes the key from the
+   evidence, where the chain proves it signed the attestation, and requires the thumbprints to
+   match. A `did:key` was not used for the same multicodec reason; no other DID method exists for
+   this chain. Who is behind a key stays outside, as for the evidence file.
+
+6. **Claims are recomputed, not believed.** A credential says many things about the chain
+   (block, hash, status, anchors). The verifier builds the whole credential again from the
+   evidence inside it and requires equality, member for member. What stays the issuer's word is
+   small and listed: that the SHA-256 and the on-chain fingerprint are of the same bytes (until
+   the verifier has the document) and the file name. For the statement, the protected header is
+   rebuilt and compared byte for byte.
+
+7. **The wallet key signs, with the same ML-DSA operation as transactions.** A separate export
+   key would need a way for the chain to say it speaks for the account, which does not exist.
+   The two kinds of message cannot be confused: a transaction preimage begins with the fork
+   digest and the tag `PQC-TX-V1`, a COSE `Sig_structure` with a CBOR array header and the text
+   `Signature1`. The wallet is checked against the attester's key before it signs; a revoked key
+   and a revoked attestation are not exported.
+
+8. **SCITT: a signed statement, and no receipt.** The statement is a `COSE_Sign1` with the CWT
+   claims RFC 9943 requires and the hash-envelope parameters of RFC 9995 (payload: the SHA-256
+   of the document; SHA3-384 has no COSE algorithm number, so the on-chain fingerprint goes in a
+   protected private-use parameter). A Receipt (RFC 9942) is a `COSE_Sign1` by a transparency
+   service over the root of a registered verifiable data structure with an inclusion proof for
+   it. The chain has none of the three: no single key speaks for it (finality is a quorum of
+   validator signatures over a non-COSE message), its path from document to block is not an
+   RFC 9162 tree, and the registry of verifiable data structures has one entry and no private-use
+   range, so there is not even an honest number to label ours with. We therefore emit no
+   `receipts` parameter at all and refuse to verify a file that has one. The evidence file rides
+   in a private-use **unprotected** parameter (integers below -65536, RFC 9052): removable, as
+   RFC 9943 wants before registration, and replaceable by a fresher evidence file without
+   touching the signature. The statement can be registered with any transparency service that
+   accepts ML-DSA; that service's receipt is then a real one.
+
+9. **Where the code lives.** RFC 4998 is in `pqc-tsa` beside the time-stamp verifier it needs
+   (feature `verify`); the three exports and their verification in a new Apache-2.0 crate,
+   `viper-export`, on the verification path, with a `Signer` trait so it never sees a keystore;
+   the command, the wallet and the HTTP request in `pqcd`. CBOR is written and read through
+   `ciborium`, already in the workspace, with a deterministic encoder on top and a reader that
+   refuses anything else. No dependency was added.
+
+### Interoperability, as checked
+
+- **Evidence record:** validated with Bouncy Castle 1.87 (`org.bouncycastle.tsp.ers`,
+  `bcpkix-jdk18on`), an independent implementation. On a record exported from the public testnet
+  package (four documents, DigiCert time-stamp): the library parses it and re-encodes it to the
+  same bytes, verifies the token signature, computes the same root, accepts the group
+  {document, evidence file} and the document alone, refuses another file ("object hash not
+  found"), and refuses the record with one byte of a sibling hash changed ("timestamp hash does
+  not match root"). The program is `crates/viper-export/tests/interop/ErsCheck.java`. It is not
+  run in CI (no JVM there). `openssl asn1parse` reads the structure.
+- **COSE with ML-DSA:** the ML-DSA-65 example of RFC 9964 appendix A (key thumbprint and
+  `COSE_Sign1`) verifies with our code, in the tests. No third-party verifier of
+  `application/vc+cose` or of SCITT statements that supports ML-DSA was run: **interoperability
+  of those two exports with other software was not checked**, only conformance to the texts.
+
+### Consequences
+
+- An archive that speaks RFC 4998 can ingest a record and its two files with no knowledge of the
+  chain; whoever knows the chain gets the post-quantum proof from the evidence file the record
+  protects.
+- The record's time-stamp is classical and dated at export. It adds a second, independent
+  witness; it does not move the proof earlier and does not survive a break of RSA or ECDSA.
+- A credential is about 270 kB because it embeds the evidence; a statement about 205 kB, or
+  about 3.6 kB without it.
+- Revocation after export is not visible in an export; see `KNOWN-ISSUES.md` R-23.
+- When a standard cryptosuite for ML-DSA, a private-use or registered data structure for
+  receipts, or a DID method for this chain exists, each can be added beside what is here without
+  changing it.

@@ -306,6 +306,47 @@ impl Package {
     }
 }
 
+// ── For `pqcd export` ───────────────────────────────────────────────────────
+
+/// A leaf of a package as `pqcd export` needs it: where the bytes of the
+/// object are, and its evidence file.
+pub(crate) struct ExportObject {
+    /// Index of the object in the manifest.
+    pub(crate) index: usize,
+    /// Path of the object as the manifest writes it.
+    pub(crate) path: String,
+    /// Where its bytes are on this machine.
+    pub(crate) document: PathBuf,
+    /// Its evidence file, relative to the package and on disk.
+    pub(crate) evidence: String,
+    pub(crate) evidence_file: PathBuf,
+}
+
+/// The objects of the package in `dir` that hold a leaf of its batch, in
+/// order. An object with the same bytes as an earlier one has no evidence
+/// file of its own and is left out.
+pub(crate) fn export_objects(dir: &Path, root: Option<PathBuf>) -> Result<Vec<ExportObject>> {
+    let package = Package::open(dir, root)?;
+    Ok(package
+        .manifest
+        .objects
+        .iter()
+        .filter(|entry| entry.duplicate_of.is_none())
+        .map(|entry| ExportObject {
+            index: entry.index,
+            path: entry.path.clone(),
+            document: package.object_path(entry),
+            evidence: entry.evidence.clone(),
+            evidence_file: package.dir.join(&entry.evidence),
+        })
+        .collect())
+}
+
+/// Whether `dir` is a renewal package.
+pub(crate) fn is_renewal_package(dir: &Path) -> bool {
+    is_package(dir)
+}
+
 // ── scan ────────────────────────────────────────────────────────────────────
 
 /// A file to renew, before it is fingerprinted.

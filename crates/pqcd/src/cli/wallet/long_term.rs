@@ -246,7 +246,7 @@ fn stale_tip_error(height: u64, age_secs: u64, idle_secs: u64) -> Option<String>
     })
 }
 
-fn read_passphrase() -> Result<String> {
+pub(crate) fn read_passphrase() -> Result<String> {
     if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         return Ok(p);
     }

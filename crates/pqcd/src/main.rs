@@ -32,6 +32,9 @@
 //! - `pqcd renew scan <dir|file>... --out <package>` / `renew anchor <package> --wallet <keystore> --node <url>` /
 //!   `renew verify <package>` — post-quantum renewal of an archive of classically signed documents
 //!   (`viper-renewal-v1`, specs/renewal.md)
+//! - `pqcd export <ers|vc|scitt> <evidence.json|package> --out <file|dir>` / `export verify <file>` —
+//!   an evidence file as an RFC 4998 evidence record, a W3C verifiable credential (COSE, ML-DSA) or an
+//!   IETF SCITT signed statement, and their offline verification (specs/exports.md)
 //! - `pqcd version`                     — print version
 
 use anyhow::{bail, Context, Result};
@@ -163,6 +166,7 @@ async fn main() -> Result<()> {
         Some("batch") => cmd_batch(&args).await,
         Some("evidence") => cli::evidence::cmd_evidence(&args).await,
         Some("renew") => cli::renew::cmd_renew(&args).await,
+        Some("export") => cli::export::cmd_export(&args).await,
         Some("anchor") => cli::anchor::cmd_anchor(&args).await,
         Some("wallet") => {
             match args.get(2).map(String::as_str) {
@@ -198,7 +202,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, export, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }

@@ -14,6 +14,7 @@ members = [
     "crates/pqcd",
     "crates/viper-archival-sidecar",
     "crates/viper-evidence",
+    "crates/viper-export",
     "tools/viper-ricordi",
 ]
 resolver = "2"
