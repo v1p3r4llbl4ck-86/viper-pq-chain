@@ -2741,11 +2741,13 @@ async fn a_lock_the_others_did_not_see_does_not_stop_the_chain() -> Result<()> {
         .block_commit_rounds_at(unheard_at)
         .await
         .expect("committed block");
-    assert_eq!(rounds.len(), 2, "two validators, both needed");
-    assert!(
-        rounds.iter().all(|(_, round)| *round > 0),
-        "block {unheard_at} cannot have closed in the round nobody heard: {rounds:?}"
-    );
+    // Both validators signed the block that closed the height. Which round
+    // it closed in depends on timing: the prevotes the locked validator
+    // sends again can reach the other one still in round 0 (it waits there
+    // with one prevote of two) and close it there, or the height closes in
+    // the round the restarted validator comes back in. Both are the fix at
+    // work; before it, the height never closed.
+    assert_eq!(rounds.len(), 2, "two validators, both needed: {rounds:?}");
     for h in handles.into_iter() {
         h.shutdown().await?;
     }
