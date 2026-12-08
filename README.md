@@ -43,6 +43,7 @@ script first — it is about 200 lines. Your node then shows up in the counter o
 |---|---|
 | **live status page** (height, block time, nodes, latest blocks) | <https://agwswebconsulting.it/en/viper-pq-chain/network/> (IT: <https://agwswebconsulting.it/it/viper-pq-chain/rete/>) |
 | chain status, read API | `https://pqchain.agwswebconsulting.it/v1/status` (submit a signed transaction with `POST /v1/txs`) |
+| verification page of a printed document | `https://pqchain.agwswebconsulting.it/v/<attestation id>?d=<document digest>`: what the QR of `pqcd print stamp` opens (from v0.15.0). Guide: [docs/print-qr.md](docs/print-qr.md) |
 | faucet (free test coins) | `GET https://pqchain.agwswebconsulting.it/faucet` (info), `POST` with `{"public_key_hex": "<hex>"}`: opens the account and sends 10,000,000 venom; one request per address and per client IP every 24 hours. Walkthrough: [docs/wallet-quickstart.md](docs/wallet-quickstart.md) |
 | P2P seed — **QUIC** (primary) | `/dns4/boot1.pqchain.agwswebconsulting.it/udp/26656/quic-v1/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn` |
 | P2P seed — TCP/TLS 1.3 (fallback) | `/dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn` |
@@ -75,7 +76,7 @@ see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 | `crates/viper-export` | an evidence file written in formats other systems read ([specs/exports.md](specs/exports.md)): RFC 4998 evidence record, W3C verifiable credential (`application/vc+cose`, ML-DSA), IETF SCITT signed statement; and their offline verification | Apache-2.0 |
 | `crates/pqc-keystore`, `pqc-tsa` | wallet keystore (SPEC-WALLET-001); RFC 3161 requests and offline verification of time-stamp tokens; reading of CMS `SignedData` (`.p7m`, `.p7s`, PDF signatures) for [renewal packages](specs/renewal.md) | Apache-2.0 |
 | `crates/pqc-consensus`, `pqc-state`, `pqc-mempool`, `pqc-p2p` | BFT consensus, Merkle state, admission, libp2p transport with ML-KEM-768 sessions | BUSL-1.1 |
-| `crates/pqcd` | the node binary: `devnet-serve`, `ceremony`, snapshots, cold storage, wallet | BUSL-1.1 |
+| `crates/pqcd` | the node binary: `devnet-serve`, `ceremony`, snapshots, cold storage, wallet; `pqcd print`: the QR on a printed document that points at the attestation of its digital original, and the page behind it ([docs/print-qr.md](docs/print-qr.md), [specs/print-qr.md](specs/print-qr.md)) | BUSL-1.1 |
 | `crates/pqc-hsm`, `viper-archival-sidecar` | signer backends (SoftHSM); RFC 3161 archival overlay | BUSL-1.1 |
 | `specs/` | the normative protocol contract | CC BY 4.0 |
 | `charts/viper-pq-chain`, `deploy/ansible`, `docker/` | Kubernetes chart (one StatefulSet per role), systemd path, images | BUSL-1.1 |

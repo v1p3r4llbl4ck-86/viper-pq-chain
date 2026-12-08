@@ -743,3 +743,188 @@ async fn the_evidence_route_shares_the_per_ip_limit() -> Result<()> {
     node.shutdown().await?;
     Ok(())
 }
+
+/// `GET /v/{attestation_id}`: the page a printed QR opens
+/// (specs/print-qr.md). One self-contained document under a policy that
+/// names its script and its style by hash; pages, not JSON, for a bad id and
+/// for an attestation the node does not have; no cookie.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_page_of_a_printed_qr_is_served_under_a_strict_policy() -> Result<()> {
+    let dir = TempDir::new("page");
+    let cfg_path = dir.path().join("producer.json");
+    write_config(
+        &cfg_path,
+        &node_config(
+            "producer",
+            &dir.path().join("producer"),
+            NodeRole::Validator,
+            &reserve_local_addr(),
+            None,
+        ),
+    );
+    let node = start_from_config_path(&cfg_path).await?;
+    node.wait_for_height(1, scaled(Duration::from_secs(10)))
+        .await?;
+    let (attestation_raw, attestation_id) = attestation_create_tx(0);
+    node.inject_tx(attestation_raw).await?;
+    wait_until("the attestation", Duration::from_secs(20), || async {
+        node.attestation_exists(&attestation_id).await
+    })
+    .await?;
+    let api = format!("http://{}", node.api_addr.expect("api"));
+    let id_hex = hex::encode(attestation_id.0);
+    let client = reqwest::Client::new();
+
+    // ── 200: the attestation is in the state ────────────────────────────────
+    let resp = client
+        .get(format!("{api}/v/{id_hex}?d=AAAA"))
+        .header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+        .send()
+        .await?;
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let header = |resp: &reqwest::Response, name: &str| {
+        resp.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string()
+    };
+    assert_eq!(header(&resp, "content-type"), "text/html; charset=utf-8");
+    let csp = header(&resp, "content-security-policy");
+    assert_eq!(csp, pqcd::print::page::content_security_policy());
+    assert!(
+        csp.starts_with("default-src 'none'; script-src 'sha256-"),
+        "{csp}"
+    );
+    assert!(!csp.contains("unsafe-inline"), "{csp}");
+    assert!(csp.contains("connect-src 'self'"), "{csp}");
+    assert_eq!(header(&resp, "x-content-type-options"), "nosniff");
+    assert_eq!(header(&resp, "referrer-policy"), "no-referrer");
+    assert_eq!(header(&resp, "x-frame-options"), "DENY");
+    assert_eq!(header(&resp, "cache-control"), "no-store");
+    assert_eq!(header(&resp, "vary"), "Accept-Language");
+    assert!(resp.headers().get("set-cookie").is_none());
+    let page = resp.text().await?;
+    assert!(page.starts_with("<!DOCTYPE html>\n<html lang=\"it\" data-view=\"ok\">"));
+    // The policy of the answer is the hash of the script and of the style
+    // in the body of that same answer.
+    {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        let part = |open: &str, close: &str| {
+            let start = page.find(open).expect("opening tag") + open.len();
+            let end = start + page[start..].find(close).expect("closing tag");
+            base64::engine::general_purpose::STANDARD
+                .encode(sha2::Sha256::digest(&page[start..end]))
+        };
+        assert!(csp.contains(&format!(
+            "script-src 'sha256-{}'",
+            part("<script>", "</script>")
+        )));
+        assert!(csp.contains(&format!(
+            "style-src 'sha256-{}'",
+            part("<style>", "</style>")
+        )));
+    }
+    assert!(!page.contains("https://") && !page.contains("http://"));
+
+    // The language follows the browser; an upper-case id is the same id.
+    let resp = client
+        .get(format!("{api}/v/{}", id_hex.to_uppercase()))
+        .header("Accept-Language", "en-GB,en;q=0.9")
+        .send()
+        .await?;
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    assert!(resp
+        .text()
+        .await?
+        .contains("<html lang=\"en\" data-view=\"ok\">"));
+
+    // ── 404: a well-formed id the chain does not have ───────────────────────
+    let resp = client
+        .get(format!("{api}/v/{}", "77".repeat(32)))
+        .send()
+        .await?;
+    assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+    assert_eq!(header(&resp, "content-type"), "text/html; charset=utf-8");
+    assert_eq!(header(&resp, "content-security-policy"), csp);
+    assert!(resp.headers().get("set-cookie").is_none());
+    let body = resp.text().await?;
+    assert!(body.contains("data-view=\"notfound\""));
+    assert!(body.contains("Questa rete non conosce l’attestazione"));
+
+    // ── 400: not an attestation id ──────────────────────────────────────────
+    for bad in [
+        "abc",
+        &"zz".repeat(32),
+        &"77".repeat(33),
+        &format!("+{}", "7".repeat(63)),
+    ] {
+        let resp = client.get(format!("{api}/v/{bad}")).send().await?;
+        assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST, "{bad}");
+        assert_eq!(header(&resp, "content-security-policy"), csp);
+        assert!(resp.text().await?.contains("data-view=\"badid\""));
+    }
+
+    // The page costs no evidence: it is not under the per-IP limit of
+    // `/v1/evidence`, and the routes beside it still answer.
+    let resp = client
+        .get(format!("{api}/v1/attestations/{id_hex}"))
+        .send()
+        .await?;
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+
+    // ── What the script shows is what the verifier reports ──────────────────
+    evidence_from(&node, &attestation_id).await?;
+    let served = client
+        .get(format!("{api}/v1/evidence/{id_hex}"))
+        .send()
+        .await?
+        .bytes()
+        .await?;
+    let report = verify(&parse_evidence(&served)?, &VerifyOptions::default())?;
+    assert_eq!(report.attestation.attestation_id, id_hex);
+    let node_js = Command::new("node").arg("--version").output();
+    if node_js.map(|o| o.status.success()).unwrap_or(false) {
+        let evidence_path = dir.path().join("served.evidence.json");
+        fs::write(&evidence_path, &served)?;
+        let script_path = dir.path().join("verify.js");
+        fs::write(&script_path, pqcd::print::page::SCRIPT)?;
+        let output = Command::new("node")
+            .arg(format!(
+                "{}/../../tools/print-qr/test-verify-js.mjs",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .arg("--evidence")
+            .arg(&evidence_path)
+            .env("VIPER_VERIFY_JS", &script_path)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let summaries: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        let shown = &summaries[0];
+        assert_eq!(shown["chainId"], report.network.chain_id);
+        assert_eq!(shown["attestationId"], id_hex);
+        assert_eq!(shown["attester"], report.attestation.attester);
+        assert_eq!(shown["status"], report.attestation.status);
+        assert_eq!(shown["blockHeight"], report.block.height);
+        assert_eq!(shown["blockSeconds"], report.block.timestamp_unix_seconds);
+        assert_eq!(shown["signatures"], report.block.signed_by.len());
+        assert_eq!(shown["stateHeight"], report.state_block.height);
+        assert_eq!(
+            shown["stateSeconds"],
+            report.state_block.timestamp_unix_seconds
+        );
+        assert_eq!(shown["isBatch"], false);
+        assert!(shown["anchors"].is_null());
+    } else {
+        eprintln!(
+            "skipped: `node` is not installed, the script was not compared with the verifier"
+        );
+    }
+    node.shutdown().await?;
+    Ok(())
+}

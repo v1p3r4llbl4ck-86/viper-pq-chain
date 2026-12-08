@@ -35,6 +35,9 @@
 //! - `pqcd export <ers|vc|scitt> <evidence.json|package> --out <file|dir>` / `export verify <file>` —
 //!   an evidence file as an RFC 4998 evidence record, a W3C verifiable credential (COSE, ML-DSA) or an
 //!   IETF SCITT signed statement, and their offline verification (specs/exports.md)
+//! - `pqcd print stamp <original.pdf> --evidence <file> --out <printable.pdf>` / `print qr --evidence <file> --out <file.svg>` /
+//!   `print check <qr-url> [--file <copy>]` — the QR on a printed document that points at the attestation of its
+//!   digital original, and the check of what such a QR says (specs/print-qr.md)
 //! - `pqcd version`                     — print version
 
 use anyhow::{bail, Context, Result};
@@ -167,6 +170,7 @@ async fn main() -> Result<()> {
         Some("evidence") => cli::evidence::cmd_evidence(&args).await,
         Some("renew") => cli::renew::cmd_renew(&args).await,
         Some("export") => cli::export::cmd_export(&args).await,
+        Some("print") => cli::print::cmd_print(&args).await,
         Some("anchor") => cli::anchor::cmd_anchor(&args).await,
         Some("wallet") => {
             match args.get(2).map(String::as_str) {

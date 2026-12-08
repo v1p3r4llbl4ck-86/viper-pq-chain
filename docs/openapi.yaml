@@ -553,6 +553,52 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /v/{attestation_id}:
+    get:
+      tags: [Attestations]
+      summary: Verification page of a printed document (HTML)
+      description: >
+        The page a QR on a printed document opens (specs/print-qr.md,
+        ADR-084). One self-contained HTML document, Italian or English by
+        `Accept-Language`, served under a Content-Security-Policy that
+        names its one script and its one style by SHA-256 hash and allows
+        requests to its own origin only; no cookie. The address a QR
+        carries adds `?d=<document digest, base64url>[&a=<alg>][&p=<batch
+        path, base64url>]`: the query is read by the page in the browser.
+        The page fetches `/v1/evidence/{attestation_id}`, compares the
+        digest with the attestation (hashes only, no signature is
+        verified) and compares a file the reader chooses, hashed locally
+        and never uploaded. Not rate limited. Node runtime only
+        (`crates/pqcd/src/devnet/verify_page.rs`).
+      operationId: getVerificationPage
+      parameters:
+        - name: attestation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-fA-F]{64}$"
+          description: Attestation id (64 hex characters)
+      responses:
+        "200":
+          description: The page; the attestation is in the state
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          description: A page that says the id is not an attestation id
+          content:
+            text/html:
+              schema:
+                type: string
+        "404":
+          description: A page that says the node has no such attestation
+          content:
+            text/html:
+              schema:
+                type: string
+
   # ── Proofs ───────────────────────────────────────────────────────────────────
   /v1/proofs/{anchor_id}:
     get:

@@ -2156,6 +2156,9 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
         .route("/v1/blocks/{height}", get(handle_block))
         .route("/v1/attestations/{id}", get(handle_attestation))
         .route("/v1/evidence/{attestation_id}", get(handle_evidence))
+        // The page a printed QR opens (specs/print-qr.md): it reads
+        // `/v1/evidence/{attestation_id}` from this same origin.
+        .route("/v/{attestation_id}", get(handle_verify_page))
         .route("/v1/proofs/{anchor_id}", get(handle_get_proof_anchor))
         .route("/v1/algorithms", get(handle_algorithms_list))
         .route("/v1/algorithms/{alg_id}", get(handle_algorithm_get))
@@ -2245,6 +2248,9 @@ use read_api::{
 
 mod tx_submit;
 use tx_submit::*;
+
+mod verify_page;
+use verify_page::handle_verify_page;
 
 // ── OpenAPI / Swagger UI serving (moved to devnet/openapi.rs 2026-05-10) ────
 mod openapi;

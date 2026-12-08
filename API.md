@@ -48,6 +48,7 @@ Runtime router (`pqcd devnet-serve`), always on:
 | GET | `/v1/txs/{hash}` | finalized transaction lookup |
 | GET | `/v1/attestations/{id}` | finalized attestation record |
 | GET | `/v1/evidence/{attestation_id}` | evidence file of an attestation, verifiable offline (node runtime only) |
+| GET | `/v/{attestation_id}` | HTML: the verification page a printed QR opens ([specs/print-qr.md](specs/print-qr.md)) (node runtime only) |
 | GET | `/v1/proofs/{anchor_id}` | proof anchor (`anchor_id` = tx hash hex) |
 | GET | `/v1/validators` | validator set with `peer_id_hex` |
 | GET | `/v1/validators/{address}` | one validator |
@@ -232,6 +233,18 @@ The evidence file of an attestation (`viper-evidence-v1`, [specs/evidence.md](sp
 The state block of the file is the tip at the time of the request: the status in it is as of that block. `GET /v1/status` carries `evidence: { available, index_contiguous_from_genesis, index_height, validator_set_changes, gap_reason }`.
 
 **External anchors.** When the node has anchored the window of the attestation's block outside the chain (ADR-081), the file has an `anchors` object: `{ first_height, last_height, path, ots: [{ calendar, proof }], tsa: [{ url, token }] }` — the window, the Merkle path from the block to the window root, OpenTimestamps proofs (standard `.ots` bytes, hex) and RFC 3161 time-stamps (DER, hex). A window is anchored after its last block and an OpenTimestamps proof completes hours later, so the section appears, and improves, over time: ask again. `GET /v1/status` carries `anchors: { enabled, window_blocks, windows, last_window: { first_height, last_height } | null, ots_pending, ots_complete, tsa_tokens, last_run_unix, last_error }`; the three counts are null on a node that does not anchor. These are not the on-chain proof anchors of `/v1/proofs/{anchor_id}`.
+
+### GET /v/{attestation_id}
+
+The page a QR on a printed document opens ([specs/print-qr.md](specs/print-qr.md), ADR-084; from v0.15.0). **HTML, not JSON**: one self-contained document, Italian or English by `Accept-Language`. The address a QR carries is `/v/<attestation id>?d=<document digest>[&a=<alg>][&p=<batch path>]`; the query is read by the page in the browser, never by the node. The page fetches `GET /v1/evidence/{attestation_id}` from the same origin, compares the digest with the attestation (hashes only: it verifies no signature and says so), and compares a file the reader chooses, hashed in the browser and never uploaded.
+
+| Status | Body | When |
+|---|---|---|
+| 200 | the page | the attestation is in the state |
+| 400 | a page that says so | the id is not 64 hex characters |
+| 404 | a page that says so | no such attestation |
+
+Headers of every answer: `Content-Security-Policy: default-src 'none'; script-src 'sha256-…'; style-src 'sha256-…'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` (the hashes of the one script and the one style inside the page; no `unsafe-inline`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, `Vary: Accept-Language`. No cookie. The route reads one record and is not rate limited; the evidence request the page makes is. A reverse proxy that routes by path must send the prefix `/v/` to the node as it does `/v1/`, and must not rewrite the body or add a policy of its own. Served by the node runtime only. Offline counterpart: `pqcd print check <address> [--file <copy>]`.
 
 ### GET /v1/attestations/{id}
 

@@ -13,6 +13,7 @@ pub mod export;
 pub mod faucet;
 pub mod keygen;
 pub mod peer;
+pub mod print;
 pub mod renew;
 pub mod snapshot;
 pub mod validate;

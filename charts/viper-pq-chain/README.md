@@ -86,6 +86,14 @@ network policy, and storage profile.
 | `archive` | ❌ | Full + `viper-archival-sidecar` (RFC 3161); keeps the whole history. | public + TSA outbound | `archive` / `public_listen` | the sentries |
 | `bootnode` | ❌ | DNS-stable seed peer. | public P2P only | `bootnode` / `public_listen` | the sentries |
 
+**Publishing the read API.** The chart creates Services, not an Ingress: how the API is exposed
+is the cluster's business. Whatever routes to the `full` or `rpc` Service by path must send
+**two prefixes** to it: `/v1/` (the API) and, from v0.15.0, `/v/` (the verification page of a
+printed document, `GET /v/{attestation_id}`, [specs/print-qr.md](../../specs/print-qr.md)). The
+page calls `/v1/evidence/{attestation_id}` on its own origin, so both prefixes must sit on the
+same host. Do not rewrite the body of `/v/` and do not add a `Content-Security-Policy` in front
+of it: the one the node sends names the hashes of the script and the style inside the page.
+
 Every role can carry an identity Secret (`chainNode.<role>.identitySalts.secretName`, keys
 `libp2p_seed_salt_hex` / `kem_seed_salt_hex`): the ceremony emits one per role in the secrets manifest
 and pqcd reads them as `VIPER_LIBP2P_SEED_SALT_HEX` / `VIPER_KEM_SEED_SALT_HEX`, so the transport

@@ -203,6 +203,10 @@ pub struct TxSpec {
     pub chain_id: String,
     pub msg_type: u16,
     pub with_batch: bool,
+    /// Without a batch: the fingerprint of the one document, when it is not
+    /// the document `a` of [`document_fingerprints`]. For the tests that
+    /// need the evidence of a file of their own.
+    pub fingerprint: Option<Vec<u8>>,
 }
 
 #[derive(Clone)]
@@ -235,6 +239,7 @@ impl Default for Scenario {
                 chain_id: "viper-evidence-test".into(),
                 msg_type: MsgType::AttestationCreateLt as u16,
                 with_batch: true,
+                fingerprint: None,
             },
             include_handoff: true,
             handoff_active: vec![0, 1, 2, 3],
@@ -293,6 +298,14 @@ pub fn attested_fingerprint(with_batch: bool) -> Vec<u8> {
     }
 }
 
+/// The fingerprint the transaction of `spec` attests.
+pub fn fingerprint_of(spec: &TxSpec) -> Vec<u8> {
+    match (&spec.fingerprint, spec.with_batch) {
+        (Some(fingerprint), false) => fingerprint.clone(),
+        _ => attested_fingerprint(spec.with_batch),
+    }
+}
+
 pub fn schema_id(with_batch: bool) -> [u8; 32] {
     if with_batch {
         batch_schema_id()
@@ -320,7 +333,7 @@ pub fn tx_bytes(spec: &TxSpec) -> Vec<u8> {
                     subject: [0x01; 32],
                     attestation_type: 0x0002,
                     fingerprint_alg: FingerprintAlg::Sha3_384,
-                    fingerprint: attested_fingerprint(spec.with_batch),
+                    fingerprint: fingerprint_of(spec),
                     schema_id: schema_id(spec.with_batch),
                     metadata_hash: Some([0x04; 32]),
                     expires_at_height: Some(1_000),
@@ -406,7 +419,7 @@ pub fn account_record(scenario: &Scenario) -> AccountEntry {
 
 pub fn attestation_record(scenario: &Scenario, attestation_id: [u8; 32]) -> AttestationEntry {
     let long_term = scenario.tx.msg_type == MsgType::AttestationCreateLt as u16;
-    let fingerprint = attested_fingerprint(scenario.tx.with_batch);
+    let fingerprint = fingerprint_of(&scenario.tx);
     AttestationEntry {
         attestation_id: attestation_id.into(),
         attester: ATTESTER.into(),

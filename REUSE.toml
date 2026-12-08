@@ -18,7 +18,7 @@ SPDX-FileCopyrightText = "2026 Alberto Galassi"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["crates/**", "fuzz/**", "charts/**", "deploy/**", "docker/**", "scripts/**", "configs/**", "Cargo.toml", "Cargo.lock", "Makefile", "flake.nix", "flake.lock", "deny.toml", "audit.toml", ".gitlab-ci.yml", ".gitleaks.toml", "rust-toolchain.toml"]
+path = ["crates/**", "fuzz/**", "charts/**", "deploy/**", "docker/**", "scripts/**", "tools/print-qr/**", "configs/**", "Cargo.toml", "Cargo.lock", "Makefile", "flake.nix", "flake.lock", "deny.toml", "audit.toml", ".gitlab-ci.yml", ".gitleaks.toml", "rust-toolchain.toml"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Alberto Galassi"
 SPDX-License-Identifier = "BUSL-1.1"

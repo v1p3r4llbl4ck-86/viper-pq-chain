@@ -176,6 +176,7 @@ fn plain_attestation_verifies() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
+            fingerprint: None,
         },
         ..Scenario::default()
     };
@@ -218,6 +219,7 @@ fn long_term_attestation_without_batch_matches_a_document() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
+            fingerprint: None,
         },
         ..Scenario::default()
     };
@@ -811,6 +813,7 @@ fn a_batch_proof_of_another_batch_is_not_anchored() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
+            fingerprint: None,
         },
         ..Scenario::default()
     };
@@ -1189,6 +1192,7 @@ fn the_transaction_must_be_an_attestation_for_this_network() {
             chain_id: "another-network".into(),
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
+            fingerprint: None,
         },
         ..Scenario::default()
     };
@@ -1199,6 +1203,7 @@ fn the_transaction_must_be_an_attestation_for_this_network() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationRevoke as u16,
             with_batch: false,
+            fingerprint: None,
         },
         ..Scenario::default()
     };

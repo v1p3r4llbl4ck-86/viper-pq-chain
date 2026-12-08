@@ -38,6 +38,12 @@ viper-evidence = { path = "../viper-evidence" }
 # `pqcd export`: evidence records, verifiable credentials and SCITT statements
 # made from an evidence file, and their offline verification.
 viper-export = { path = "../viper-export" }
+# `pqcd print`: the QR of a printed document and the stamp on the pages of a
+# PDF (specs/print-qr.md, ADR-084). `qrcodegen` has no dependency; `lopdf`
+# without its default features drops the clock and the thread pool.
+qrcodegen = "1.8"
+lopdf = { version = "0.48", default-features = false }
+thiserror.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 getrandom.workspace = true
@@ -154,12 +160,16 @@ hybrid-kem-tls = [
 [dev-dependencies]
 pqc-consensus = { path = "../pqc-consensus", features = ["testing-utils"] }
 pqc-tsa = { path = "../pqc-tsa", features = ["testing"] }
+# Synthetic evidence files with real signatures, for the tests of `pqcd print`.
+viper-evidence = { path = "../viper-evidence", features = ["testing"] }
 base64.workspace = true
 ciborium.workspace = true
 tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 http = "1"
+# Reads back the QR symbols `pqcd print` draws: an independent decoder.
+rqrr = { version = "0.11", default-features = false }
 
 # The malicious-node scenarios only inject faults when `attack-modes` is on;
 # without it every assertion is vacuously true. Never run them vacuously.

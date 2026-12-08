@@ -306,6 +306,21 @@ attestation, every claim against the evidence, and the evidence itself. An expor
 it does not learn of a later revocation. Formats and limits:
 [specs/exports.md](../specs/exports.md), ADR-083.
 
+### A QR on the printed copy
+
+From v0.15.0 a printed copy can carry a QR that leads to the attestation of its digital
+original:
+
+```bash
+pqcd print stamp contract.pdf --evidence contract.pdf.evidence.json --out contract.print.pdf
+pqcd print check '<the address the QR carries>' --file contract.pdf
+```
+
+`stamp` refuses a PDF that is not the attested one and appends the stamp, so the printable file
+starts with the original byte for byte. `check` verifies the evidence offline and compares a
+copy. The QR is a pointer to a proof about the digital original: it does not show that a sheet
+is not a photocopy. Guide: [print-qr.md](print-qr.md).
+
 ## Limits worth knowing
 
 - One pending transaction per account: the nonce must match the one on chain, so wait for a

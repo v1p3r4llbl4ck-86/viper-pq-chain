@@ -1,0 +1,66 @@
+<section class="card result is-wait" id="verdict" aria-live="polite">
+<div class="icon" aria-hidden="true">
+<svg class="i-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.500l3 3 5-6"/></svg>
+<svg class="i-bad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>
+<svg class="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9.500 17h-19z"/><path d="M12 10v5M12 17.500v.5"/></svg>
+<svg class="i-wait" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+</div>
+<div>
+<strong id="verdict-title"><span lang="it">Carico l’attestazione da questo nodo…</span><span lang="en">Loading the attestation from this node…</span></strong>
+<span id="verdict-sub"></span>
+</div>
+</section>
+<noscript>
+<section class="card">
+<p lang="it">Questa pagina confronta le impronte con JavaScript, che qui è disattivato. Puoi comunque scaricare il file di prova da <code>/v1/evidence/&lt;id dell’attestazione&gt;</code> e verificarlo con <code>pqcd evidence verify</code>.</p>
+<p lang="en">This page compares digests with JavaScript, which is off here. You can still download the evidence file from <code>/v1/evidence/&lt;attestation id&gt;</code> and check it with <code>pqcd evidence verify</code>.</p>
+</section>
+</noscript>
+<p class="alert" id="revoked" role="alert" hidden></p>
+<section class="card" id="file-card" hidden>
+<h2><span lang="it">Hai una copia digitale? Confrontala</span><span lang="en">Do you have a digital copy? Compare it</span></h2>
+<label class="drop" id="drop">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 17v-6M9.500 13.500L12 11l2.500 2.500"/></svg>
+<span lang="it">Scegli un file, o trascinalo qui</span><span lang="en">Choose a file, or drop it here</span>
+<input type="file" id="file-input">
+</label>
+<p class="muted"><span lang="it">Il file non viene caricato: la sua impronta è calcolata in questo browser e confrontata con quella del QR. Nulla lascia il tuo dispositivo.</span><span lang="en">The file is not uploaded: its digest is computed in this browser and compared with the one in the QR. Nothing leaves your device.</span></p>
+<div class="card result inner is-wait" id="file-result" aria-live="polite" hidden>
+<div class="icon" aria-hidden="true">
+<svg class="i-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.500l3 3 5-6"/></svg>
+<svg class="i-bad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>
+<svg class="i-wait" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+</div>
+<div><strong id="file-title"></strong><span id="file-sub"></span></div>
+</div>
+</section>
+<section class="card" id="facts-card" hidden>
+<h2><span lang="it">Cosa dichiara il nodo</span><span lang="en">What the node states</span></h2>
+<dl id="facts"></dl>
+</section>
+<section class="card">
+<h2><span lang="it">Verifica senza fidarti di questo sito</span><span lang="en">Verify without trusting this site</span></h2>
+<p><span lang="it">La prova vera è il file di prova (<code>viper-evidence-v1</code>): contiene l’attestazione, il blocco, le firme dei validatori e la catena fino alla genesi della rete. Si verifica offline.</span><span lang="en">The real proof is the evidence file (<code>viper-evidence-v1</code>): it holds the attestation, the block, the validator signatures and the chain back to the genesis of the network. It is verified offline.</span></p>
+<p><a class="button" id="evidence-link" href="#">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/></svg>
+<span lang="it">Scarica il file di prova</span><span lang="en">Download the evidence file</span></a></p>
+<p class="muted"><span lang="it">Poi, con <code>pqcd</code> (il programma della rete, a sorgente aperto):</span><span lang="en">Then, with <code>pqcd</code> (the program of the network, source available):</span></p>
+<pre id="cmd-check">pqcd print check '&lt;url&gt;' --evidence &lt;id&gt;.evidence.json --file &lt;document&gt;</pre>
+<p class="muted"><span lang="it">Verifica le firme post-quantum e la prova di stato del file, controlla che l’impronta del QR appartenga all’attestazione e, con <code>--file</code>, che la tua copia sia l’originale. La sola attestazione si verifica anche con:</span><span lang="en">It verifies the post-quantum signatures and the state proof of the file, checks that the digest in the QR belongs to the attestation and, with <code>--file</code>, that your copy is the original. The attestation alone is also checked by:</span></p>
+<pre id="cmd-verify">pqcd evidence verify &lt;id&gt;.evidence.json</pre>
+</section>
+<section class="card">
+<h2><span lang="it">Cosa controlla questa pagina, e cosa no</span><span lang="en">What this page checks, and what it does not</span></h2>
+<ul lang="it">
+<li><strong>Controlla, nel tuo browser:</strong> che l’impronta scritta nel QR sia quella dell’attestazione (o di un documento del suo lotto), e che il file che scegli abbia quella stessa impronta. Sono confronti di hash.</li>
+<li><strong>Non controlla:</strong> le firme post-quantum dei validatori, la prova di stato e le ancore esterne. Blocco, data, attestatore, firme e ancore sono mostrati come li dichiara questo nodo. Chi non si fida del nodo usa il file di prova e <code>pqcd</code>.</li>
+<li><strong>Chi ha attestato</strong> sta a te valutarlo: chiunque può attestare un documento. L’indirizzo dell’attestatore va confrontato con quello che l’emittente pubblica.</li>
+<li><strong>Limite:</strong> questo prova che un testo corrisponde a un originale digitale ancorato a una data. Non prova che il foglio che hai in mano non sia una fotocopia, né che il suo testo sia quello dell’originale: per questo serve la copia digitale. E non dice nulla della carta che non è mai stata digitale.</li>
+</ul>
+<ul lang="en">
+<li><strong>It checks, in your browser:</strong> that the digest written in the QR is the one of the attestation (or of a document of its batch), and that the file you choose has that same digest. These are hash comparisons.</li>
+<li><strong>It does not check:</strong> the post-quantum signatures of the validators, the state proof and the external anchors. Block, time, attester, signatures and anchors are shown as this node states them. Whoever does not trust the node uses the evidence file and <code>pqcd</code>.</li>
+<li><strong>Who attested</strong> is yours to judge: anyone can attest a document. Compare the attester address with the one the issuer publishes.</li>
+<li><strong>Limit:</strong> this shows that a text corresponds to a digital original anchored at a date. It does not show that the sheet in your hands is not a photocopy, nor that its text is the text of the original: for that you need the digital copy. And it says nothing about paper that was never digital.</li>
+</ul>
+</section>

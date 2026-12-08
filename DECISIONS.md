@@ -3559,3 +3559,122 @@ The texts this decision was taken against, read on 2026-12-08:
 - When a standard cryptosuite for ML-DSA, a private-use or registered data structure for
   receipts, or a DID method for this chain exists, each can be added beside what is here without
   changing it.
+
+## ADR-084 - A QR On Printed Documents Points At The Attestation Of The Digital Original
+
+**Date:** 2026-12-08 · **Status:** Accepted · No consensus rule changes, no new transaction type; a module (`pqcd::print`), a command (`pqcd print`) and one route of the public API (`GET /v/{attestation_id}`)
+
+### Context
+
+The chain attests bytes. A sheet of paper has none: scan it and the file is a new one, with
+another hash. Yet most paper that matters today (contracts, certificates, medical reports) is
+printed from a file, and the file is what was attested. People who receive the sheet have a
+phone, not a node.
+
+The question was what can honestly be put on the sheet. A signature cannot: one ML-DSA-65
+signature is 3 309 bytes and the largest QR symbol holds 2 953, before the block, the validator
+set and the path that make a signature mean something (an evidence file is about 200 kB). So the
+sheet can only carry a **reference**, and the proof stays where it is, in the evidence file
+(ADR-080).
+
+### Decision
+
+1. **The QR carries one URL**: `<base>/v/<attestation id>?d=<document digest>[&a=<alg>][&p=<path>]`
+   (`specs/print-qr.md`). The digest is the fingerprint the chain already uses (the one of a
+   long-lived attestation, ADR-074, or of a batch proof), in base64url: 64 characters for 48
+   bytes instead of 96 in hex. The attestation id stays in hex, as in every other address of
+   the API. The plain reference is 170 characters: a version 9 symbol at level M, 53 modules,
+   0.41 mm a module at 25 mm.
+
+2. **For a batch the path rides in the QR.** A node does not store batch proofs
+   (`specs/document-batch.md`: "the proof must be kept"), so `GET /v1/evidence/{id}` of a batch
+   attestation cannot say whether a document is in it, and a digest alone "picks" nothing. The
+   alternatives were to make the reader produce the proof file (they have a sheet of paper) or
+   to make nodes store proofs (a new duty and a new store for something that is not consensus).
+   The path costs 49 bytes a step: a document of a batch of four makes a version 13 symbol, of a
+   batch of a thousand a version 23 one printed at 35 mm. Stated in the specification; whoever
+   needs a small symbol attests the document alone or in a small batch.
+
+3. **One host per network, no network parameter.** The reference of `viper-testnet-7` starts
+   with `https://pqchain.agwswebconsulting.it`; a mainnet gets another host. The table is
+   compiled in (`KNOWN_BASE_URLS`); `--base-url` serves the networks a build does not know. The
+   host is not what makes the network unambiguous to a verifier, though: the evidence names its
+   `chain_id` and is verified against that genesis, and `pqcd print check` refuses evidence of
+   another network than the one of a known host.
+
+4. **Only attestations with a named hash function can be printed.** A plain
+   `attestation_create` carries a 32-byte `content_hash` and does not say what computed it: a
+   reader could not compare a file with it. `print stamp` and `print qr` refuse it, by name.
+
+5. **The stamp is an incremental update, and the stamper refuses the wrong file.** `pqcd print
+   stamp` verifies the evidence in full, hashes the PDF, and writes nothing unless the PDF is
+   the attested document. The stamp is appended (ISO 32000-1, 7.5.6): the first `len(original)`
+   bytes of the output are the original, so the stamped file contains its attested original and
+   a signature inside it still covers what it covered. Rewriting the file would have produced a
+   PDF with no relation, byte-wise, to what was attested. The symbol is drawn as filled
+   rectangles in one path, never as an image: it prints at the resolution of the printer.
+   Page content is wrapped in `q`/`Q` and otherwise untouched; resources are copied to the
+   page, with one more entry. Rotation, crop box, an offset media box and the user unit are
+   honoured so that "bottom right" is the bottom right the reader sees.
+
+6. **`pqcd print check` is the verification; the page is a convenience.** The command reads the
+   reference, gets the evidence (from the node of the reference, another API, or a file),
+   verifies it offline with `viper-evidence` exactly as `pqcd evidence verify` does, with the
+   path of the QR as the batch proof, and compares a file. It trusts no node.
+
+7. **The page is served by the node, self-contained, under a hash-only policy.**
+   `GET /v/{attestation_id}` returns one HTML document with its style and script inside, and
+   `Content-Security-Policy: default-src 'none'; script-src 'sha256-…'; style-src 'sha256-…';
+   connect-src 'self'; …`: no `unsafe-inline`, no external resource, no cookie, no request to
+   another origin. Serving it from the node keeps "the page of the network" and "the API of the
+   network" one origin and one deployment; a separate site would need CORS on the API and a
+   second thing to keep honest.
+
+8. **The page does not verify signatures, and says so.** It compares hashes in the browser:
+   the digest of the reference with the fingerprint of the attestation (folding the batch path
+   with SHA3-384), and the digest of a file the reader chooses with the digest of the
+   reference. The file is hashed locally and never uploaded. Block, time, attester, signature
+   count and anchors are shown as the node states them. An in-browser ML-DSA and SLH-DSA
+   verifier with the state witnesses was not written: it would be a second implementation of
+   the verifier, in JavaScript, served by the very party it is meant to check; a reader who
+   does not trust the node must not trust its script either. The page gives them the evidence
+   file and the command.
+
+9. **SHA-3 in the page is ours, and tested against FIPS 202.** Browsers have no SHA-3 in Web
+   Crypto. The page carries a Keccak-f[1600] of about a hundred lines; the same file runs under
+   Node in `tools/print-qr/test-verify-js.mjs` against the published values and against Node's
+   SHA-3 for every length around the block boundaries. SHA-384 and SHA-512 use Web Crypto.
+
+### Dependencies
+
+`qrcodegen` 1.8 (MIT, no dependency) for the symbol; `lopdf` 0.48 (MIT) without its default
+features to read a PDF and write the update; `rqrr` 0.11 (MIT or Apache-2.0) in the tests only,
+to read the symbols back with a decoder that shares no code with the encoder. PNG output is
+written by hand (stored deflate blocks, 1 bit a pixel): no image library. `cargo deny check`
+passes with the licences already allowed.
+
+### What was checked
+
+- Unit and integration tests: `specs/print-qr.md`, "Tests".
+- On `viper-testnet-7`, 2026-12-08: the PDF of the renewal package of 0.13.0 (attestation
+  `8cd2a5631032bd74199926bb66d431a77bc8e05ad35ee36281261889c98014e3`, a batch of four, a PDF
+  carrying an RSA signature) stamped; the stamped page rendered to an image with MuPDF and the
+  symbol read with ZXing, two programs that share nothing with this code; the address read
+  given to `pqcd print check` against the public API, with the original (OK) and with a copy
+  with one byte changed (FAIL). Recorded in the changelog.
+- The page against the evidence of that attestation from the public API, in a browser, with
+  the policy enforced.
+
+### Consequences
+
+- A printed sheet can lead a person with a phone to the attestation of its digital original,
+  and to a comparison of a digital copy, with no software installed.
+- **It does not authenticate paper.** A photocopy carries the same QR; a QR can be printed on
+  another text. What is proven is about the digital original; the sheet is only the pointer.
+  `KNOWN-ISSUES.md` R-24.
+- The green result of the page is the word of the node behind the address in the QR. A QR that
+  points at another host leads to another page: the host is part of what the reader checks.
+- The public route `/v/` must be reachable where the API is: an ingress that routes by path
+  prefix needs `/v/` beside `/v1/`.
+- The stamped file is not the attested file; its prefix is. PDF/A conformance of the stamped
+  file is not preserved.
