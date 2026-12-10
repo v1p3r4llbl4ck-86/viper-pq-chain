@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v7"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V6;
-/// With `test-rules-v7` the build also knows a version 7 that changes
+#[cfg(not(feature = "test-rules-v8"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V7;
+/// With `test-rules-v8` the build also knows a version 8 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v7")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 7;
+#[cfg(feature = "test-rules-v8")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 8;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -74,6 +74,26 @@ pub const RULES_VERSION_V6: u16 = 6;
 /// Are consensus messages composite under `rules_version` (ADR-088)?
 pub fn hybrid_consensus(rules_version: u16) -> bool {
     rules_version >= RULES_VERSION_V6
+}
+
+/// Rules version 7 — validator accountability (ADR-090,
+/// SPEC-ACCOUNTABILITY-001 §8, TASK-253). A bond stays slashable for as
+/// long as evidence against it can be submitted: unbonding lasts
+/// [`crate::validator::VALIDATOR_UNBONDING_PERIOD_V7`] blocks, the
+/// evidence window is no longer than that, a released bond is zero in the
+/// record and a slash never credits more than it took; retired consensus
+/// keys are kept with the heights they were valid for and evidence is
+/// checked against the key of its height; the slash fraction is the one of
+/// the slashing-verifier registry; a slash tombstones the validator's keys
+/// as well as its address; a slashed validator can unbond what is left of
+/// its bond and never validate again. Up to version 6 none of this
+/// applies. Not scheduled on any network.
+pub const RULES_VERSION_V7: u16 = 7;
+
+/// Are the accountability rules of version 7 in force under
+/// `rules_version` (ADR-090)?
+pub fn bonded_accountability(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V7
 }
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
@@ -473,7 +493,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v7"))]
+    #[cfg(not(feature = "test-rules-v8"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
@@ -483,25 +503,26 @@ mod tests {
                 up(4, 300),
                 up(5, 400),
                 up(6, 500),
-                up(7, 600)
+                up(7, 600),
+                up(8, 700)
             ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 7,
-                supported: 6
+                rules_version: 8,
+                supported: 7
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v7"))]
+    #[cfg(not(feature = "test-rules-v8"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 7),
+            s.check_header(50, 8),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 7,
-                supported: 6
+                found: 8,
+                supported: 7
             })
         );
         assert_eq!(

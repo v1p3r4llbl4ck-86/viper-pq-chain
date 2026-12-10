@@ -45,7 +45,7 @@ pub use consensus_msg::{
     encode_signed_vote_bytes, SignedProposal, SignedProposalDecodeError, SignedVote,
     SignedVoteDecodeError, MSG_TYPE_PRECOMMIT, MSG_TYPE_PREVOTE, MSG_TYPE_PROPOSAL,
 };
-pub use consensus_rotation::ConsensusKeyRotation;
+pub use consensus_rotation::{ConsensusKeyHistory, ConsensusKeyRotation, RetiredConsensusKey};
 pub use fork::{ForkDigest, FORK_DIGEST_DOMAIN, VIPER_FORK_VERSION_V1};
 pub use governance::{AddHashProposal, GovernanceProposalType, GovernanceReceipt, PendingUpgrade};
 pub use hybrid::{
@@ -60,11 +60,13 @@ pub use proof_anchor::{claim_type_name, is_supported_claim_type, AnchorId, Proof
 pub use receipt::{compute_receipts_root, receipt_hash, Receipt};
 pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
-    builtin_schedule, hybrid_consensus, HeaderVersionError, ScheduleError, Upgrade,
-    UpgradeSchedule, MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2,
-    RULES_VERSION_V3, RULES_VERSION_V4, RULES_VERSION_V5, RULES_VERSION_V6,
+    bonded_accountability, builtin_schedule, hybrid_consensus, HeaderVersionError, ScheduleError,
+    Upgrade, UpgradeSchedule, MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2,
+    RULES_VERSION_V3, RULES_VERSION_V4, RULES_VERSION_V5, RULES_VERSION_V6, RULES_VERSION_V7,
 };
 pub use validator::{
-    ValidatorRecord, ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_ACTIVATION_PERIOD_BLOCKS,
+    unbonding_release_height, validator_unbonding_period, ValidatorRecord,
+    ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_ACTIVATION_PERIOD_BLOCKS,
     VALIDATOR_MAX_ACTIVE_SET_SIZE, VALIDATOR_MIN_SELF_BOND, VALIDATOR_UNBONDING_PERIOD,
+    VALIDATOR_UNBONDING_PERIOD_V7,
 };

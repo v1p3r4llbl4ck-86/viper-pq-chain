@@ -72,6 +72,14 @@ pub fn apply_consensus_key_rotate(
         return Err(ApplyError::InvalidKeySize);
     }
 
+    // Rules version 7 (ADR-090, W-4): the key of a slashed validator is
+    // refused from any address.
+    if pqc_types::bonded_accountability(store.rules_version())
+        && store.key_tombstoned(&payload.new_consensus_pk_bytes)
+    {
+        return Err(ApplyError::ConsensusKeyTombstoned);
+    }
+
     // rotation_start_height must respect the transition window.
     let min_start = store.block_height().saturating_add(ROTATION_WINDOW);
     if payload.rotation_start_height < min_start {

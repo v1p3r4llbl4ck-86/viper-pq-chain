@@ -1213,6 +1213,25 @@ pub(crate) struct StateSnapshotRecord {
     /// First height of hybrid consensus (ADR-088), once reached.
     #[serde(default)]
     hybrid_consensus_since: Option<u64>,
+    /// Consensus keys replaced under rules version 7 (ADR-090). A
+    /// checkpoint written before the field existed has none, which is what
+    /// the state had then. Not written while empty, so that a checkpoint
+    /// of a state below rules version 7 is byte for byte what 0.16 wrote.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    consensus_key_histories: Vec<ConsensusKeyHistorySnapshotRecord>,
+    /// Digests of keys tombstoned under rules version 7 (ADR-090). Not
+    /// written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tombstoned_keys: Vec<[u8; 32]>,
+}
+
+/// A validator's consensus key history in a checkpoint (ADR-090).
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ConsensusKeyHistorySnapshotRecord {
+    operator: [u8; 32],
+    current_since: u64,
+    /// `(alg_id, pk, valid_from, valid_until)`, oldest first.
+    retired: Vec<(u16, Vec<u8>, u64, u64)>,
 }
 
 /// A validator's classical key in a checkpoint (ADR-088).
@@ -1821,6 +1840,20 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
             })
             .collect(),
         hybrid_consensus_since: state.hybrid_consensus_since(),
+        consensus_key_histories: state
+            .consensus_key_histories_in_order()
+            .into_iter()
+            .map(|h| ConsensusKeyHistorySnapshotRecord {
+                operator: h.operator,
+                current_since: h.current_since,
+                retired: h
+                    .retired
+                    .iter()
+                    .map(|r| (r.alg_id.as_u16(), r.pk.clone(), r.valid_from, r.valid_until))
+                    .collect(),
+            })
+            .collect(),
+        tombstoned_keys: state.tombstoned_keys_in_order(),
     }
 }
 
@@ -2100,6 +2133,32 @@ pub(crate) fn record_into_state(
         });
     }
     state.restore_hybrid_consensus_since(record.hybrid_consensus_since);
+
+    // Consensus key histories and tombstoned keys — ADR-090.
+    for rec in record.consensus_key_histories {
+        let mut retired = Vec::with_capacity(rec.retired.len());
+        for (alg_id, pk, valid_from, valid_until) in rec.retired {
+            let alg_id = pqc_crypto::AlgId::from_u16(alg_id).ok_or(
+                StorageError::CheckpointRegistryMismatch(
+                    "retired consensus key names an algorithm this binary does not know",
+                ),
+            )?;
+            retired.push(pqc_types::RetiredConsensusKey {
+                alg_id,
+                pk,
+                valid_from,
+                valid_until,
+            });
+        }
+        state.insert_consensus_key_history(pqc_types::ConsensusKeyHistory {
+            operator: rec.operator,
+            current_since: rec.current_since,
+            retired,
+        });
+    }
+    for digest in record.tombstoned_keys {
+        state.insert_tombstoned_key_digest(digest);
+    }
 
     // Identity, not state: a checkpoint does not carry it (see
     // `StateStore::set_fork_digest`).

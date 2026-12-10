@@ -27,7 +27,7 @@ use pqc_types::{
     account::{Account, Address},
     attestation::{Attestation, AttestationId},
     churn::{stake_weighted_activation_limit, ChurnConfig},
-    consensus_rotation::ConsensusKeyRotation,
+    consensus_rotation::{ConsensusKeyHistory, ConsensusKeyRotation, RetiredConsensusKey},
     governance::{
         GovernanceReceipt, PendingProposal, PendingUpgrade, ProposalEffect, ProposalStatus,
         SlashingVerifierEntry,
@@ -35,9 +35,9 @@ use pqc_types::{
     proof_anchor::{AnchorId, ProofAnchor},
     slashing::RecentSlashEntry,
     transaction::TxHash,
-    validator::{ValidatorRecord, ValidatorStatus, VALIDATOR_UNBONDING_PERIOD},
+    validator::{unbonding_release_height, ValidatorRecord, ValidatorStatus},
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 // ── State Merkle tree domains — ADR-053 §T3.1 ───────────────────────────────
 
@@ -88,6 +88,33 @@ pub enum StateCategory {
     /// The height from which consensus messages are composite — ADR-088.
     /// A single leaf, present from the first block of rules version 6.
     HybridConsensus = 0x13,
+    /// Consensus keys a validator replaced, with the heights they signed
+    /// for — ADR-090. Written from rules version 7 only.
+    ConsensusKeyHistory = 0x14,
+    /// Keys of slashed validators, which no validator may register again
+    /// — ADR-090. Written from rules version 7 only.
+    TombstonedKey = 0x15,
+}
+
+/// Digest under which a tombstoned public key is kept (ADR-090): the
+/// state holds digests, not the keys, and a key of any algorithm maps to
+/// one.
+pub fn tombstoned_key_digest(pk: &[u8]) -> [u8; 32] {
+    tagged_hash(b"VIPER-TOMBSTONED-KEY-V1", pk)
+}
+
+/// The classical key of a validator that signed the votes of `height`
+/// (ADR-090). A key replaced by a registration applied at state height
+/// `at` (the block `at + 1`) signed the votes up to height `at + 1`: those
+/// are verified against the state before that block. Replaced keys are
+/// oldest first, so the first whose last height is not below `height` is
+/// the one; past them, the current key.
+fn classical_key_at(classical: &pqc_types::ValidatorClassicalKey, height: u64) -> &[u8] {
+    classical
+        .retired
+        .iter()
+        .find(|(_, at)| height <= at.saturating_add(1))
+        .map_or(classical.classical_pk.as_slice(), |(pk, _)| pk.as_slice())
 }
 
 /// Build one leaf of the state Merkle tree (ADR-053 §T3.1).
@@ -467,6 +494,17 @@ pub struct StateStore {
     /// votes it shows).
     hybrid_consensus_since: Option<u64>,
 
+    // ── Validator accountability (ADR-090, rules version 7) ──────────────────
+    /// Consensus keys each validator replaced from rules version 7 on,
+    /// with the heights they signed for; equivocation evidence is checked
+    /// against the key of its height.
+    consensus_key_histories: HashMap<[u8; 32], ConsensusKeyHistory>,
+    /// Cached leaf hash per history, domain `VIPER-CONSENSUS-KEY-HISTORY-V1`.
+    consensus_key_history_leaf_hashes: HashMap<[u8; 32], [u8; 32]>,
+    /// Digests ([`tombstoned_key_digest`]) of the consensus and classical
+    /// keys of validators slashed under rules version 7. Permanent.
+    tombstoned_keys: BTreeSet<[u8; 32]>,
+
     // ── Governance-scheduled software upgrades (ADR-031) ─────────────────────
     /// Pending binary upgrades voted through governance.  Keyed by proposal_id.
     /// Each entry is checked against `BlockHeader.timestamp` at its
@@ -647,6 +685,9 @@ impl StateStore {
             classical_keys: HashMap::new(),
             classical_key_leaf_hashes: HashMap::new(),
             hybrid_consensus_since: None,
+            consensus_key_histories: HashMap::new(),
+            consensus_key_history_leaf_hashes: HashMap::new(),
+            tombstoned_keys: BTreeSet::new(),
         }
     }
 
@@ -938,6 +979,22 @@ impl StateStore {
             };
             self.consensus_rotation_leaf_hashes.remove(&addr);
 
+            // Rules version 7 (ADR-090, W-4): a key of a slashed validator
+            // never becomes a consensus key again.
+            let accountability = pqc_types::bonded_accountability(self.rules_version);
+            if accountability && self.key_tombstoned(&rotation.new_pk_bytes) {
+                tracing::warn!(
+                    operator = %rotation.operator,
+                    "consensus_key_rotate activation skipped: the new key is tombstoned (record dropped)"
+                );
+                continue;
+            }
+            // Rules version 7 (ADR-090, W-2): the key being replaced is
+            // kept with the heights it signed for.
+            if accountability {
+                self.retire_consensus_key(&addr, current_height);
+            }
+
             // Apply to validator-record. If the operator is not a
             // registered validator, the rotation request was effectively
             // a no-op — log at WARN so operators can spot the mis-issue.
@@ -967,6 +1024,121 @@ impl StateStore {
         }
 
         activations
+    }
+
+    /// Rules version 7 (ADR-090, W-2): record the current consensus key of
+    /// `addr` as retired at the end of block `current_height` (it signed
+    /// the votes up to that height; the new key signs from the next), and
+    /// drop retired keys that no evidence can reach any more.
+    fn retire_consensus_key(&mut self, addr: &[u8; 32], current_height: u64) {
+        let Some(record) = self.validators.get(addr) else {
+            return;
+        };
+        let retired_key = (record.consensus_alg_id, record.consensus_pk.clone());
+        let registered_height = record.registered_height;
+        let history = self
+            .consensus_key_histories
+            .entry(*addr)
+            .or_insert_with(|| ConsensusKeyHistory {
+                operator: *addr,
+                current_since: registered_height,
+                retired: Vec::new(),
+            });
+        history.retired.retain(|r| {
+            current_height.saturating_sub(r.valid_until)
+                <= pqc_types::slashing::EVIDENCE_VALIDITY_WINDOW_BLOCKS_V7
+        });
+        history.retired.push(RetiredConsensusKey {
+            alg_id: retired_key.0,
+            pk: retired_key.1,
+            valid_from: history.current_since,
+            valid_until: current_height,
+        });
+        history.current_since = current_height.saturating_add(1);
+        let leaf = compute_consensus_key_history_leaf_hash(history);
+        self.consensus_key_history_leaf_hashes.insert(*addr, leaf);
+    }
+
+    /// The consensus keys `operator` replaced under rules version 7.
+    pub fn consensus_key_history(&self, operator: &Address) -> Option<&ConsensusKeyHistory> {
+        self.consensus_key_histories.get(&operator.0)
+    }
+
+    /// Every consensus key history, sorted by operator address.
+    pub fn consensus_key_histories_in_order(&self) -> Vec<&ConsensusKeyHistory> {
+        let mut histories: Vec<&ConsensusKeyHistory> =
+            self.consensus_key_histories.values().collect();
+        histories.sort_by_key(|h| h.operator);
+        histories
+    }
+
+    /// Insert or replace a consensus key history (checkpoint restore).
+    pub fn insert_consensus_key_history(&mut self, history: ConsensusKeyHistory) {
+        let leaf = compute_consensus_key_history_leaf_hash(&history);
+        self.consensus_key_history_leaf_hashes
+            .insert(history.operator, leaf);
+        self.consensus_key_histories
+            .insert(history.operator, history);
+    }
+
+    /// Forget the consensus key history of `operator` (a new registration
+    /// at an address whose validator had exited, rules version 7).
+    pub(crate) fn remove_consensus_key_history(&mut self, operator: &Address) {
+        self.consensus_key_histories.remove(&operator.0);
+        self.consensus_key_history_leaf_hashes.remove(&operator.0);
+    }
+
+    /// Digests of the tombstoned keys, in ascending order.
+    pub fn tombstoned_keys_in_order(&self) -> Vec<[u8; 32]> {
+        self.tombstoned_keys.iter().copied().collect()
+    }
+
+    /// Add a digest to the tombstoned keys (checkpoint restore).
+    pub fn insert_tombstoned_key_digest(&mut self, digest: [u8; 32]) {
+        self.tombstoned_keys.insert(digest);
+    }
+
+    /// Tombstone `pk` (rules version 7, ADR-090): no validator registers
+    /// it again, from any address.
+    pub(crate) fn tombstone_key(&mut self, pk: &[u8]) {
+        self.tombstoned_keys.insert(tombstoned_key_digest(pk));
+    }
+
+    /// Is `pk` the key of a slashed validator (ADR-090, W-4)? True for a
+    /// key tombstoned under rules version 7 and, so that no key slashed
+    /// before that version comes back either, for the consensus key and
+    /// the classical keys (current and replaced) of any tombstoned record.
+    pub fn key_tombstoned(&self, pk: &[u8]) -> bool {
+        if self.tombstoned_keys.contains(&tombstoned_key_digest(pk)) {
+            return true;
+        }
+        self.validators.values().any(|v| {
+            v.tombstoned
+                && (v.consensus_pk.as_slice() == pk
+                    || self.classical_keys.get(&v.operator.0).is_some_and(|c| {
+                        c.classical_pk.as_slice() == pk
+                            || c.retired.iter().any(|(r, _)| r.as_slice() == pk)
+                    }))
+        })
+    }
+
+    /// Every key of `operator` a vote could have been signed with and that
+    /// the state still knows: the current consensus key, the retired ones
+    /// of its history, the current classical key and the replaced ones.
+    /// What a slash under rules version 7 tombstones.
+    pub(crate) fn all_known_keys_of(&self, operator: &Address) -> Vec<Vec<u8>> {
+        let mut keys = Vec::new();
+        if let Some(record) = self.validators.get(&operator.0) {
+            keys.push(record.consensus_pk.clone());
+        }
+        if let Some(history) = self.consensus_key_histories.get(&operator.0) {
+            keys.extend(history.retired.iter().map(|r| r.pk.clone()));
+        }
+        if let Some(classical) = self.classical_keys.get(&operator.0) {
+            keys.push(classical.classical_pk.clone());
+            keys.extend(classical.retired.iter().map(|(pk, _)| pk.clone()));
+        }
+        keys
     }
 
     // ── Validator registry (TASK-064, SPEC-VAL-001) ──────────────────────────
@@ -1186,12 +1358,21 @@ impl StateStore {
         &mut self,
         current_height: u64,
     ) -> Vec<(Address, u128)> {
+        // Rules version 7 (ADR-090, W-1): unbonding lasts as long as the
+        // evidence window, and the bond paid out leaves the record, so that
+        // evidence arriving later slashes nothing instead of a bond that
+        // is no longer held.
+        let rules_version = self.rules_version;
+        let release_zeroes_bond = pqc_types::bonded_accountability(rules_version);
         let mut exits: Vec<(Address, u128)> = Vec::new();
         for record in self.validators.values_mut() {
             if let ValidatorStatus::Unbonding { start_height } = record.status {
-                if current_height >= start_height.saturating_add(VALIDATOR_UNBONDING_PERIOD) {
+                if current_height >= unbonding_release_height(rules_version, start_height) {
                     let bond = record.self_bond;
                     record.status = ValidatorStatus::Exited;
+                    if release_zeroes_bond {
+                        record.self_bond = 0;
+                    }
                     exits.push((record.operator.clone(), bond));
                 }
             }
@@ -1599,6 +1780,56 @@ impl StateStore {
             }
         }
         keys
+    }
+
+    /// Rules version 7 (ADR-090, W-2): the key a vote of `operator` at
+    /// `height` was signed with, the one equivocation evidence is checked
+    /// against. At a height of composite consensus it is the composite of
+    /// the ML-DSA consensus key and the classical key valid at that height;
+    /// before, the consensus key valid at that height. Empty when the
+    /// validator had no usable key then.
+    pub fn evidence_keys_at(&self, operator: &Address, height: u64) -> Vec<pqc_crypto::PublicKey> {
+        let Some((alg_id, consensus_pk)) = self.consensus_key_at(operator, height) else {
+            return Vec::new();
+        };
+        if !self.hybrid_consensus_at(height) {
+            return vec![pqc_crypto::PublicKey {
+                alg_id,
+                bytes: consensus_pk,
+            }];
+        }
+        if alg_id != AlgId::MlDsa65 {
+            return Vec::new();
+        }
+        let Some(classical) = self.classical_keys.get(&operator.0) else {
+            return Vec::new();
+        };
+        let classical_pk = classical_key_at(classical, height);
+        match pqc_crypto::composite::composite_public_key_join(&consensus_pk, classical_pk) {
+            Ok(bytes) => vec![pqc_crypto::PublicKey {
+                alg_id: classical.composite_alg_id,
+                bytes,
+            }],
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The consensus key of `operator` that signed the votes of `height`:
+    /// the retired key whose range holds it, else the current key
+    /// (ADR-090). Heights before any recorded rotation fall to the current
+    /// key, as they did before rules version 7.
+    pub fn consensus_key_at(&self, operator: &Address, height: u64) -> Option<(AlgId, Vec<u8>)> {
+        let record = self.validators.get(&operator.0)?;
+        if let Some(history) = self.consensus_key_histories.get(&operator.0) {
+            if let Some(retired) = history
+                .retired
+                .iter()
+                .find(|r| r.valid_from <= height && height <= r.valid_until)
+            {
+                return Some((retired.alg_id, retired.pk.clone()));
+            }
+        }
+        Some((record.consensus_alg_id, record.consensus_pk.clone()))
     }
 
     /// The key a consensus message of `operator` is verified against:
@@ -2081,6 +2312,21 @@ impl StateStore {
         // rules version 6) — ADR-088. The payload is the 8-byte height.
         if let Some(since) = self.hybrid_consensus_since {
             visit(StateCategory::HybridConsensus, b"", &since.to_be_bytes());
+        }
+
+        // category 0x14: consensus key histories (sort by 32-byte address,
+        // from rules version 7) — ADR-090
+        let mut history_leaves: Vec<(&[u8; 32], &[u8; 32])> =
+            self.consensus_key_history_leaf_hashes.iter().collect();
+        history_leaves.sort_by_key(|(addr, _)| *addr);
+        for (addr, leaf) in &history_leaves {
+            visit(StateCategory::ConsensusKeyHistory, *addr, *leaf);
+        }
+
+        // category 0x15: tombstoned keys (sort by digest, from rules
+        // version 7) — ADR-090. The payload is the digest itself.
+        for digest in &self.tombstoned_keys {
+            visit(StateCategory::TombstonedKey, digest, digest);
         }
     }
 

@@ -486,3 +486,19 @@ pub(super) fn compute_classical_key_leaf_hash(key: &pqc_types::ValidatorClassica
     }
     d.finish()
 }
+
+/// Leaf of a validator's consensus key history (category `0x14`, ADR-090).
+pub(super) fn compute_consensus_key_history_leaf_hash(history: &ConsensusKeyHistory) -> [u8; 32] {
+    let mut d = TaggedHasher::new(b"VIPER-CONSENSUS-KEY-HISTORY-V1");
+    d.push_chunk(&history.operator);
+    d.push_chunk(&history.current_since.to_be_bytes());
+    d.push_u64(history.retired.len() as u64);
+    for retired in &history.retired {
+        d.push_chunk(&retired.alg_id.as_u16().to_be_bytes());
+        d.push_u64(retired.pk.len() as u64);
+        d.push_chunk(&retired.pk);
+        d.push_chunk(&retired.valid_from.to_be_bytes());
+        d.push_chunk(&retired.valid_until.to_be_bytes());
+    }
+    d.finish()
+}

@@ -112,7 +112,7 @@ default = ["token_economics"]
 ## Test only: the build also applies rules version 2 (a no-op upgrade that
 ## exists to exercise an upgrade boundary, `tests/upgrade_boundary.rs`).
 ## A node built with it says so at startup. Never part of a release build.
-test-rules-v7 = ["pqc-types/test-rules-v7"]
+test-rules-v8 = ["pqc-types/test-rules-v8"]
 
 ## Cross-workspace `token_economics` propagation. Disabling at this
 ## level (via --no-default-features) cascades through every transitive

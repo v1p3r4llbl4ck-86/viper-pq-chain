@@ -335,6 +335,9 @@ mod attestation_lt;
 // Classical keys of validators, rules versions 5 and 6 (ADR-088).
 mod hybrid;
 
+// Validator accountability, rules version 7 (ADR-090).
+mod accountability;
+
 // ── Fee distribution accounting tests ────────────────────────────────────────
 
 #[test]

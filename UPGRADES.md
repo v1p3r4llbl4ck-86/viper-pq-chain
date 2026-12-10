@@ -143,3 +143,32 @@ own API does not), makes it sign again from the next height; no restart is neede
 and the new one on a private network of four validators: the move of each node, both
 heights, a validator that registers late, composite account keys, a restart, a node left on
 the old binary, a new node syncing across both heights.
+
+## Validator accountability: rules version 7 (ADR-090) — not scheduled
+
+**Not scheduled on any network.** Rules version 7 is implemented (this build knows it,
+`MAX_SUPPORTED_RULES_VERSION = 7`) and has no row in the register above and no entry in
+`BUILTIN_SCHEDULES`; on `viper-testnet-7` version 6 from block 15 100 stays the last change.
+It closes the weaknesses W-1 to W-5 of
+[SPEC-ACCOUNTABILITY-001 §8](specs/validator-accountability.md) (TASK-253):
+
+- unbonding lasts 201 600 blocks (14 days of 6 s blocks, longer on an idle chain) instead of
+  120, and the equivocation evidence window is 201 600 blocks instead of 2 419 200, so a bond is
+  slashable for as long as evidence against it can come; a released bond leaves the record, and
+  a slash never credits more than it took (evidence after the release slashes zero and
+  tombstones);
+- a rotated consensus key is kept with the heights it signed for, and evidence is checked
+  against the key of its height;
+- the slash fraction is the one of the slashing-verifier registry entry;
+- a slash tombstones the validator's consensus and classical keys, refused from then on from
+  any address;
+- a slashed validator can unbond the rest of its bond with `ValidatorExit` and never validates
+  again;
+- the correlation window is 201 600 blocks.
+
+Below its first block nothing changes: same transactions, same state root, same checkpoint
+bytes. What an operator sees from it: an exit pays the bond after 201 600 blocks, not 120.
+Before it is scheduled: a rehearsal with the two binaries (`scripts/upgrade-rehearsal.py`), and
+the height in this file, in `BUILTIN_SCHEDULES` and in `KNOWN_NETWORKS` of
+`crates/viper-evidence/src/networks.rs`. No validator that the operator does not run is admitted
+before it is in force (spec §8).

@@ -4327,3 +4327,180 @@ offer to the people it is for: archives, public bodies, trust service providers,
   decision saying when and why it was dropped.
 - A mainnet, if there is ever one, needs its own decision on fees and on who runs validators;
   it does not inherit ADR-024.
+
+## ADR-090 - Validator Accountability As Rules Version 7: The Bond Outlasts The Evidence
+
+**Status:** Accepted (2026-12-10). Implemented behind rules version 7; **not scheduled on any
+network**. **Closes:** TASK-253, the weaknesses W-1 to W-5 of SPEC-ACCOUNTABILITY-001 §8 (from
+the height version 7 is scheduled at). **Touches:** ADR-048 (correlation penalty), ADR-050
+(slashing-verifier registry), ADR-075 (rules upgrades), ADR-078 (admission), ADR-088 (hybrid
+signatures).
+
+### Context
+
+Writing SPEC-ACCOUNTABILITY-001 from the code found five places where the accountability rules
+of the chain do not hold what they are commonly expected to (spec §8):
+
+- **W-1** Unbonding lasted 120 blocks, the evidence window 2 419 200, and an Exited record kept
+  the paid bond in `self_bond`: evidence against a validator that had left credited the
+  protocol address with an amount no account was debited for, and the offender kept the bond.
+- **W-2** `ConsensusKeyRotate` overwrote the consensus key: a double vote signed under the
+  replaced key could no longer be proven.
+- **W-3** The registry entry `0x01` (500 bps) was in the state root but not read; the
+  transition used a constant of the same value.
+- **W-4** The tombstone bound the address only: the consensus key of a slashed validator could
+  be registered again from another address.
+- **W-5** What remained of the bond after a slash stayed locked in the record with no rule
+  saying so.
+
+The correlation window, 6 220 800 blocks, had been sized for 500 ms blocks: 432 days at 6 s,
+11.8 years at the one block per minute of an idle `viper-testnet-7`.
+
+No validator outside the operator's runs on `viper-testnet-7`, and the admission condition of
+the spec (§8) keeps it so until these rules are in force.
+
+### Decision
+
+All of it is one rules version, **7**, gated by height like versions 5 and 6
+(`pqc_types::bonded_accountability(rules_version)`, i.e. `rules_version >= 7`). Below it every
+code path is the one of 0.16.0.
+
+1. **W-1: the bond is held for as long as evidence can come.**
+   - Unbonding lasts `VALIDATOR_UNBONDING_PERIOD_V7 = 201 600` blocks, and the equivocation
+     evidence window is `EVIDENCE_VALIDITY_WINDOW_BLOCKS_V7 = 201 600` blocks: 14 days of 6 s
+     blocks. Both are parameters of version 7 (`crates/pqc-types/src/validator.rs`,
+     `crates/pqc-types/src/slashing.rs`), and a compile-time assertion keeps the window no
+     longer than unbonding. They are counted in blocks: on a chain that makes fewer blocks
+     when idle (`viper-testnet-7` makes one a minute with an empty mempool) they last longer
+     in time, up to 140 days, never shorter.
+   - The validator that exits stays in its record as `Unbonding` with its bond in `self_bond`,
+     out of the active set at once, and slashable for the whole period: that record is the
+     unbonding entry. Its release is at the end of block `start_height + 201 600 + 2`
+     (`pqc_types::unbonding_release_height`). The two blocks come from the conventions of the
+     state, not from a choice: `start_height` is the state height the exit was applied to, so
+     the exit is in block `start_height + 1`, the last height the validator voted at in the
+     set; evidence is judged against the state height of the block that includes it, so
+     evidence of that vote can be included up to block `start_height + 1 + 201 600 + 1`. That
+     is the release block, and the transactions of a block come before the releases at its
+     end. Up to version 6 the release stays at `start_height + 120`.
+   - The release pays the bond to the operator and sets `self_bond` to zero.
+   - A slash takes from what the record holds, bonded or unbonding; an `Exited` record holds
+     nothing, whether released under version 7 or earlier (a record released under version 6
+     still shows its paid bond). The amount credited to the protocol address is exactly the
+     amount taken. Evidence that arrives after the release (a vote signed after the exit, or
+     evidence of a validator that left before version 7) slashes zero, the zero is recorded in
+     the correlation ledger, and the tombstone and the jail apply.
+   - A unit that is still unbonding when version 7 comes into force waits for the new period
+     from its own start height: it becomes slashable for longer, which is the point.
+
+2. **W-2: retired consensus keys are kept with their heights.** At the activation of a rotation
+   under version 7 the replaced key is stored with the range of heights whose votes it signed
+   (`valid_from..=valid_until`, the last being the block at whose end the rotation took effect)
+   in a new state category `0x14` (one leaf per validator: the start height of the current key
+   and the retired keys, oldest first). Retired keys are kept while their last height is
+   inside the version-7 evidence window, and dropped at the next rotation after that. Evidence
+   is verified against the key valid at the evidence height: the retired key whose range holds
+   it, else the current one; at a height of composite consensus, the composite of that
+   consensus key and of the classical key valid at that height (a replaced classical key,
+   registered away at state height `a`, signed the votes up to `a + 1`). The tolerance of
+   version 6, any current or replaced classical key, is replaced by the key of the height. Keys
+   replaced before version 7 are not recoverable: nothing kept them.
+
+3. **W-3: the registry fraction is the one applied.** Under version 7 the base fraction is the
+   `slash_fraction_bps` of the registry entry `0x01` (capped at 10 000), read at slash time. No
+   governance effect can change that entry today (core types are code-governed, ADR-050); the
+   point is that a reader of the state root reads the fraction in force, and that a later rules
+   version that lets governance tune it needs no change of the slashing path.
+
+4. **W-4: the tombstone binds the keys.** A slash under version 7 tombstones the validator's
+   current consensus key, its retired consensus keys, its classical key and its replaced
+   classical keys: their digests (`tagged_hash("VIPER-TOMBSTONED-KEY-V1", pk)`) go into a new
+   state category `0x15`, permanently. Under version 7 `ValidatorRegister` and
+   `ConsensusKeyRotate` refuse a tombstoned consensus key (`CONSENSUS_KEY_TOMBSTONED`) and
+   `ValidatorRegisterClassicalKey` a tombstoned classical key (`CLASSICAL_KEY_TOMBSTONED`),
+   from any address; a rotation to such a key recorded earlier is dropped at activation. The
+   keys of validators tombstoned before version 7 have no digest, so the check also looks at
+   the consensus and classical keys of every tombstoned record.
+
+5. **W-5: the rest of the bond is released after unbonding.** Under version 7 `ValidatorExit`
+   accepts a Jailed validator: it unbonds what is left, which is paid to its operator after
+   the unbonding period, and it stays tombstoned. It never validates again: unjail refuses a
+   tombstoned validator (as before), `ValidatorRegister` at a tombstoned address is refused
+   even once the record is Exited (it would clear the tombstone), and its keys are refused
+   everywhere (4). The release is the operator's choice; until it sends `ValidatorExit` the
+   rest stays locked. A slash during unbonding stops the release (the record becomes Jailed);
+   the operator unbonds again, for a new full period.
+
+6. **Correlation window: 201 600 blocks**, the evidence window (`CORRELATION_WINDOW_BLOCKS_V7`).
+   The ledger records a slash at the height it is applied, and evidence of a fault lands up to
+   one window after the fault. With a correlation window equal to the evidence window, any two
+   faults at the same height are always in each other's window, whenever each is proven; a
+   longer window would correlate faults that cannot have been coordinated in one attack, a
+   shorter one would let colluders escape the multiplier by spacing their proofs. The
+   fixed-point formula (ADR-048) is unchanged.
+
+A registration at an address whose (unslashed) validator exited starts a new key history: no
+vote of the old one can still be within the window, which is no longer than unbonding.
+
+### What it costs, what it does not change
+
+- An operator who exits waits 14 days (or more on an idle chain) for its bond instead of 120
+  blocks.
+- The evidence window shrinks from 2 419 200 to 201 600 blocks under version 7: a double vote
+  has to be submitted within 14 days of 6 s blocks. The node writes evidence files as soon as
+  it sees two votes (spec §3.6); a submitter has that long to send one.
+- Voting power stays one per validator; removal from the active set (what protects agreement)
+  is unchanged. No liveness penalty, no proposal-equivocation offence, no reward for the
+  submitter: those remain in spec §8.
+- The retired classical keys keep their own retention rule of version 5 (2 419 200 blocks, at
+  most four), which covers the shorter window.
+
+### Compatibility
+
+Up to the first block of version 7 a node of this branch computes exactly what 0.16.0 does:
+same transactions accepted and refused, same state root (categories `0x14` and `0x15`
+contribute no leaf while empty, and nothing writes them below version 7), same checkpoint
+bytes (the two new checkpoint fields are not written while empty, and a checkpoint without them
+restores as before). The replay and boundary gates run unchanged: ADR-052 / P-COMPAT-001,
+`crates/pqcd/tests/upgrade_boundary.rs`, `crates/pqcd/tests/hybrid_consensus.rs`,
+`crates/pqcd/tests/byzantine_collusion.rs`. The schedule of `viper-testnet-7`
+(`BUILTIN_SCHEDULES`, `KNOWN_NETWORKS`) is not changed: version 6 at block 15 100 is its last
+entry.
+
+This build knows version 7 (`MAX_SUPPORTED_RULES_VERSION = 7`); the test-only no-op version
+moves to 8 (`test-rules-v8`).
+
+### Alternatives considered
+
+- **Refuse evidence against Exited records** (W-1): the evidence of a vote signed after the
+  exit would then prove nothing at all; with this decision it still tombstones.
+- **Zero the bond on exit and keep a separate unbonding queue** (W-1): a second structure for
+  the same funds; the record already holds them while it is Unbonding.
+- **Keep the long evidence window and lengthen unbonding to match** (W-1): 2 419 200 blocks
+  would lock a leaving operator's bond for about 168 days at 6 s, and for years idle.
+- **Release the rest of the bond automatically at the slash** (W-5): an automatic transfer at
+  a time the operator did not choose; the explicit exit costs one transaction.
+- **Store the tombstoned keys in clear** (W-4): a digest is enough to refuse them and keeps
+  the leaf 32 bytes.
+
+### Tests
+
+`crates/pqc-state/src/tests/accountability.rs`: each weakness as it is up to version 6 (kept)
+and from version 7 (closed): the exact W-1 scenario (exit, release, then evidence: zero
+slashed, zero credited, recorded, tombstoned) and the evidence that lands on the last block of
+its window before the release; a double vote under the old key after a rotation, with real
+ML-DSA-65 signatures, refused under version 6 and proven under version 7, and the old and new
+keys refused outside their heights; the key of each height at composite heights; the registry
+fraction changing the slash; a slashed key refused from another address for registration,
+rotation and classical registration, including a key slashed under version 6; a slashed
+validator unbonding its rest and never coming back; the correlation window; the new state
+categories staying empty below version 7. `crates/pqc-consensus/src/storage/tests.rs`: a
+checkpoint with and without the new fields.
+
+### Rollout
+
+Not scheduled. Before it is, as for every rules version: a release that applies both rules by
+height, a rehearsal on a private network with the two binaries (`scripts/upgrade-rehearsal.py`),
+a row in `UPGRADES.md` and `BUILTIN_SCHEDULES` in the same commit, and the height in
+`KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`. The admission condition of
+SPEC-ACCOUNTABILITY-001 §8 is met only from the height version 7 comes into force.

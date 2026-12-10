@@ -20,8 +20,49 @@ pub const VALIDATOR_MIN_SELF_BOND: u128 = 1_000_000_000_000;
 /// multiples of this many blocks (ADR-078).
 pub const VALIDATOR_ACTIVATION_PERIOD_BLOCKS: u64 = 60;
 
-/// Unbonding period in blocks — devnet default.
+/// Unbonding period in blocks — devnet default. The period up to rules
+/// version 6.
 pub const VALIDATOR_UNBONDING_PERIOD: u64 = 120;
+
+/// Unbonding period from rules version 7 (ADR-090): 14 days of 6-second
+/// blocks, 201 600 blocks. It is counted in blocks, so on a chain that
+/// makes fewer blocks while idle it lasts longer in time, never shorter.
+/// The equivocation evidence window of version 7 is the same number of
+/// blocks and must never exceed it: a bond stays slashable for as long as
+/// evidence of a vote signed while it was bonded can still be submitted.
+pub const VALIDATOR_UNBONDING_PERIOD_V7: u64 = 201_600;
+
+/// The unbonding period under `rules_version`: [`VALIDATOR_UNBONDING_PERIOD`]
+/// up to version 6, [`VALIDATOR_UNBONDING_PERIOD_V7`] from version 7.
+pub fn validator_unbonding_period(rules_version: u16) -> u64 {
+    if crate::upgrade::bonded_accountability(rules_version) {
+        VALIDATOR_UNBONDING_PERIOD_V7
+    } else {
+        VALIDATOR_UNBONDING_PERIOD
+    }
+}
+
+/// The block at whose end an `Unbonding { start_height }` record is
+/// released under `rules_version`.
+///
+/// Up to version 6: `start_height + 120`.
+///
+/// From version 7 (ADR-090): `start_height + 201 600 + 2`, the first block
+/// after which no evidence of a vote signed while bonded can be included.
+/// `start_height` is the state height the exit was applied to, so the exit
+/// is in block `start_height + 1`, the last height the validator voted at
+/// as a member of the set. Evidence is judged against the state height of
+/// the block that includes it, so evidence of that last vote can be
+/// included up to block `start_height + 1 + window + 1`; that block's
+/// transactions come before its end-of-block releases.
+pub fn unbonding_release_height(rules_version: u16, start_height: u64) -> u64 {
+    let end = start_height.saturating_add(validator_unbonding_period(rules_version));
+    if crate::upgrade::bonded_accountability(rules_version) {
+        end.saturating_add(2)
+    } else {
+        end
+    }
+}
 
 /// Epoch duration for devnet in blocks — ADR-042 documentation reference.
 pub const VALIDATOR_EPOCH_DURATION_DEVNET: u64 = 60;

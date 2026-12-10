@@ -35,3 +35,31 @@ pub struct ConsensusKeyRotation {
     /// Block height at which this record was written to state.
     pub recorded_at_height: u64,
 }
+
+/// A consensus key a validator replaced, with the heights whose votes it
+/// signed: `valid_from..=valid_until` (ADR-090, rules version 7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredConsensusKey {
+    pub alg_id: AlgId,
+    pub pk: Vec<u8>,
+    /// First height whose votes this key signed (a lower bound when the
+    /// key was the one the validator registered with: its registration
+    /// height).
+    pub valid_from: u64,
+    /// Last height whose votes this key signed: the height of the block at
+    /// whose end the rotation took effect.
+    pub valid_until: u64,
+}
+
+/// The consensus keys a validator replaced from rules version 7 on, kept
+/// for at least the equivocation evidence window so that a double vote
+/// signed before a rotation can still be proven (ADR-090, W-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsensusKeyHistory {
+    /// Operator address of the validator.
+    pub operator: [u8; 32],
+    /// First height whose votes the current consensus key signs.
+    pub current_since: u64,
+    /// Replaced keys, oldest first.
+    pub retired: Vec<RetiredConsensusKey>,
+}

@@ -8,6 +8,19 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### Unreleased
+
+**Consensus-changing, not scheduled: rules version 7, validator accountability** (ADR-090, `specs/validator-accountability.md` §9, `UPGRADES.md`; TASK-253). No network has it: `viper-testnet-7` keeps version 6 from block 15 100 as its last change, and below the first block of version 7 a node of this code computes what 0.16.0 does (same transactions, same state root, same checkpoint bytes). It closes W-1 to W-5 of SPEC-ACCOUNTABILITY-001 §8 from the height it will be scheduled at:
+
+- **W-1** Unbonding lasts 201 600 blocks (14 days of 6 s blocks, longer on an idle chain) and the evidence window is 201 600 blocks, so a bond stays slashable for as long as evidence can come. A released bond leaves the record; a slash takes only what the record holds and credits exactly that; evidence after the release slashes zero, is recorded as zero and still tombstones.
+- **W-2** A rotated consensus key is kept with the heights it signed for (state category `0x14`); evidence is checked against the consensus key, and at composite heights the classical key, of its height.
+- **W-3** The slash fraction is read from the slashing-verifier registry entry `0x01`.
+- **W-4** A slash tombstones the validator's consensus and classical keys (digests in state category `0x15`); `ValidatorRegister`, `ConsensusKeyRotate` and `ValidatorRegisterClassicalKey` refuse them from any address (`CONSENSUS_KEY_TOMBSTONED`, `CLASSICAL_KEY_TOMBSTONED`); registration at a tombstoned address is refused even after it exited.
+- **W-5** A Jailed validator may `ValidatorExit`: the rest of its bond is paid after unbonding; it never validates again.
+- Correlation window 201 600 blocks (it was sized for 500 ms blocks).
+- The build knows version 7 (`MAX_SUPPORTED_RULES_VERSION = 7`). The test-only rules version is now 8 (`test-rules-v8`).
+- Tests: `crates/pqc-state/src/tests/accountability.rs` (each weakness under version 6, kept, and under version 7, closed; the double vote under a rotated key with real ML-DSA-65 signatures), a checkpoint test in `crates/pqc-consensus/src/storage/tests.rs`.
+
 ### 0.16.0 — lists, who signed, 384 bits by default, hybrid signatures, a graphical interface (2026-12-10)
 
 **Consensus-changing: two rules versions (5 and 6, hybrid signatures, ADR-088), scheduled on `viper-testnet-7` at blocks 13 600 and 15 100.** Until the first of the two heights a node of this release builds and accepts exactly the blocks of 0.15.x — same transactions, same state roots, same signatures — and validators on both releases sign together; a node on 0.15.x stops one block before the first height. The heights for `viper-testnet-7` are added at release time (`UPGRADES.md`). Apart from that: new routes on the public API of a node, one of its answers changes (evidence on a node that hides token state); the rest is client side.

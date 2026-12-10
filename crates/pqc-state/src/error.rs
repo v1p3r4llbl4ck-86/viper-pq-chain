@@ -132,6 +132,8 @@ pub enum ApplyError {
     ValidatorBondTooLow { minimum: u128 },
     #[error("CONSENSUS_KEY_CONFLICT: consensus public key is already in use by another validator")]
     ValidatorConsensusKeyConflict,
+    #[error("CONSENSUS_KEY_TOMBSTONED: this consensus key belongs to a validator slashed for equivocation and cannot be registered again (rules version 7, ADR-090)")]
+    ConsensusKeyTombstoned,
 
     // validator peer-id binding (ADR-047, TASK-159)
     #[error(
@@ -226,6 +228,8 @@ pub enum ApplyError {
     ClassicalKeyValidatorNotEligible,
     #[error("CLASSICAL_KEY_CONFLICT: this classical key is registered by another validator")]
     ClassicalKeyConflict,
+    #[error("CLASSICAL_KEY_TOMBSTONED: this classical key belongs to a validator slashed for equivocation and cannot be registered again (rules version 7, ADR-090)")]
+    ClassicalKeyTombstoned,
     #[error("CLASSICAL_KEY_REPLACEMENT_LIMIT: four replaced keys are still inside the equivocation evidence window; wait for the oldest to age out")]
     ClassicalKeyReplacementLimit,
     #[error("CLASSICAL_KEY_PROOF_INVALID: the proof is not a composite signature of the consensus key and the classical key over the registration preimage")]

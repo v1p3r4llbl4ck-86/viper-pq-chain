@@ -1,11 +1,11 @@
 # Validator Accountability
 
 **Spec ID**: SPEC-ACCOUNTABILITY-001
-**Version**: 0.1
-**Status**: Accepted (describes the rules as implemented; where this text and the code differ, the code is the rule and this text is wrong)
+**Version**: 0.2
+**Status**: Accepted (describes the rules as implemented; where this text and the code differ, the code is the rule and this text is wrong). §1–§8 describe rules versions up to 6, in force on `viper-testnet-7`; §9 describes rules version 7, implemented and **not scheduled on any network**
 **Date**: 2026-12-10
 **Licence**: CC BY 4.0, as all of `specs/` ([LICENSE.md](../LICENSE.md))
-**Depends on**: SPEC-CONSENSUS-001 ([consensus.md](consensus.md)), SPEC-ADDRESS-001 ([address.md](address.md)), ADR-050, ADR-077, ADR-078, ADR-088 ([DECISIONS.md](../DECISIONS.md)), [UPGRADES.md](../UPGRADES.md)
+**Depends on**: SPEC-CONSENSUS-001 ([consensus.md](consensus.md)), SPEC-ADDRESS-001 ([address.md](address.md)), ADR-050, ADR-077, ADR-078, ADR-088, ADR-090 ([DECISIONS.md](../DECISIONS.md)), [UPGRADES.md](../UPGRADES.md)
 
 This document states which validator misbehaviour the chain can prove, how a proof is checked,
 and what the state transition does once a proof is accepted. It is written for a reviewer of the
@@ -13,7 +13,8 @@ BFT protocol and for a trust service provider who has to judge what a signature 
 set is worth. It covers consensus rules only: what is in the state root, and so what every node
 must compute the same way. It does not describe incentives; amounts are accounting units of the chain and nothing more.
 
-Every statement points at the code (`path:line`, at the commit that adds this file). Where a
+Every statement of §1–§8 points at the code (`path:line`, at the commit that added this file;
+line numbers of later commits may have moved). Where a
 parameter matters to consensus, it says whether it is a compile-time constant or a value in state
 that governance can change.
 
@@ -360,24 +361,28 @@ covered.
 **Admission condition.** No validator that the operator does not run is admitted on a network of
 this project before the rules version that closes W-1 to W-5 is in force on it. Until then every
 validator is operator-run, and the weaknesses below cost nothing to anyone but the operator.
+That rules version is **7** (§9, ADR-090): W-1 to W-5 are **closed from rules version 7, not yet
+scheduled**. On `viper-testnet-7` they stand as described here.
 
-- **W-1 Evidence after exit.** Unbonding (120 blocks) is far shorter than the evidence window
+- **W-1 Evidence after exit** (closed from rules version 7, not yet scheduled; §9.1). Unbonding (120 blocks) is far shorter than the evidence window
   (2 419 200 blocks), and the bond of an Exited record is not zeroed. Evidence against an Exited
   validator credits the protocol address with an amount debited from no one, and the offender
   keeps its bond (§5). A fix needs a rules version: zero `self_bond` on exit, or refuse evidence
   against Exited records, or make unbonding at least as long as the window.
-- **W-2 Consensus key rotation erases evidence.** `ConsensusKeyRotate` overwrites
+- **W-2 Consensus key rotation erases evidence** (closed from rules version 7, not yet
+  scheduled; §9.2). `ConsensusKeyRotate` overwrites
   `consensus_pk` at activation (`crates/pqc-state/src/store.rs:911-950`, overwrite at `:948`) and keeps no
   retired ML-DSA key; rule 10 verifies against the current one only. Double votes signed under a
   replaced consensus key can no longer be proven. (Replaced classical keys are kept, §3.4.)
-- **W-3 Registry not wired.** The registry entry `0x01` is not read by the transition (§6.1). Today
+- **W-3 Registry not wired** (closed from rules version 7, not yet scheduled; §9.3). The registry entry `0x01` is not read by the transition (§6.1). Today
   this is harmless, because both say 500 bps; a reader of the state root must not assume the
   registry value is the one applied.
-- **W-4 Tombstone binds the address, not the key.** `consensus_key_in_use` considers only Active
+- **W-4 Tombstone binds the address, not the key** (closed from rules version 7, not yet
+  scheduled; §9.4). `consensus_key_in_use` considers only Active
   and Candidate records (`crates/pqc-state/src/store.rs:1213-1220`), so the consensus key of a
   tombstoned validator can be registered again from another operator address. Under rules
   version 4 that needs the minimum bond.
-- **W-5 Remaining bond locked.** After a slash the remaining bond can be neither withdrawn nor
+- **W-5 Remaining bond locked** (closed from rules version 7, not yet scheduled; §9.5). After a slash the remaining bond can be neither withdrawn nor
   reused (§4.5); this is a property of the code, not a stated decision.
 - No liveness penalty (`0x02` is a name only); no proposal-equivocation offence; no evidence of
   invalid blocks or of censorship.
@@ -389,3 +394,104 @@ validator is operator-run, and the weaknesses below cost nothing to anyone but t
   protocol gives no safety guarantee, and what remains is the signed evidence against those who
   voted twice. On a network where one operator runs every validator, that evidence identifies the
   operator's keys; it does not protect against the operator.
+
+## 9 From rules version 7 (ADR-090, not scheduled)
+
+Rules version 7 is implemented and is **not scheduled on any network**: no row of
+[UPGRADES.md](../UPGRADES.md), no entry of `BUILTIN_SCHEDULES`. On a network that schedules it,
+everything of §1–§8 holds below its first block, and from that block the rules below replace
+the ones they name. Each is gated by `pqc_types::bonded_accountability(rules_version)`
+(`crates/pqc-types/src/upgrade.rs`), the rules version of the block that applies the
+transaction or runs the end-of-block step.
+
+| | Up to version 6 | From version 7 |
+|---|---|---|
+| Unbonding period | 120 blocks | 201 600 blocks (`VALIDATOR_UNBONDING_PERIOD_V7`, `crates/pqc-types/src/validator.rs`) |
+| Evidence validity window (§3.4) | 2 419 200 blocks | 201 600 blocks (`EVIDENCE_VALIDITY_WINDOW_BLOCKS_V7`, `crates/pqc-types/src/slashing.rs`), never longer than unbonding |
+| Correlation window (§4.1) | 6 220 800 blocks | 201 600 blocks (`CORRELATION_WINDOW_BLOCKS_V7`) |
+| Bond of a released (Exited) record | stays in `self_bond` | zero |
+| Amount slashed | fraction of `self_bond`, whatever the status | fraction of what the record holds: `self_bond` if bonded, jailed or unbonding, nothing if Exited; credited exactly |
+| Base fraction | constant 500 bps | `slash_fraction_bps` of registry entry `0x01` |
+| Key a vote is checked against (§3.3 rule 10) | current consensus key (with current or replaced classical keys at composite heights) | the consensus key, and at composite heights the classical key, valid at the evidence height |
+| Retired consensus keys | not kept | kept with their heights, state category `0x14` |
+| Tombstone | the address | the address and every known key of the validator, state category `0x15` |
+| `ValidatorExit` of a Jailed validator | refused | accepted: the rest of the bond unbonds |
+
+201 600 blocks are 14 days of 6 s blocks. The windows are counted in blocks: on a chain that
+makes one block a minute when idle they last up to 140 days, never less than 14.
+
+### 9.1 Bond and evidence (W-1)
+
+A validator that exits is Unbonding with its bond in `self_bond`, out of the active set at once;
+it is slashable throughout. Its bond is released at the end of block
+`start_height + 201 600 + 2` (`pqc_types::unbonding_release_height`): `start_height` is the
+state height the exit was applied to, so the exit is in block `start_height + 1`, the last height
+the validator voted at in the set, and evidence, judged against the state height of the block
+that includes it (§3.3 rule 7), can show that vote up to block `start_height + 201 602`, whose
+transactions are applied before its end-of-block releases. The release credits the bond to the
+operator and sets `self_bond` to zero.
+
+A slash takes the effective fraction (§4.1) of what the record holds: `self_bond` while the
+validator is Active, Candidate, Jailed or Unbonding, nothing once it is Exited (released under
+version 7, or under an earlier version with the paid amount still showing). The protocol address
+is credited exactly the amount taken. Evidence that lands after the release slashes zero; the
+zero is recorded in the correlation ledger, and the validator is jailed and tombstoned as by any
+accepted evidence. A record that was Unbonding when version 7 came into force is released
+201 600 blocks after its own start height.
+
+A slash during unbonding makes the record Jailed, which stops its release; the rest is released
+as in §9.5.
+
+### 9.2 Retired consensus keys (W-2)
+
+When a consensus key rotation takes effect under version 7, the replaced key is stored with the
+heights whose votes it signed, `valid_from..=valid_until`, where `valid_until` is the block at
+whose end the rotation took effect and `valid_from` the start of that key (the registration
+height for the key a validator registered with). One leaf per validator in category `0x14`
+holds the start height of the current key and the retired keys. A retired key is dropped at the
+next rotation once `valid_until` is more than 201 600 blocks old.
+
+Rule 10 of §3.3 becomes: each vote must verify under the key valid at the evidence height,
+which is the retired key whose range holds the height, else the current key; at a height of
+composite consensus, the composite of that ML-DSA key and of the classical key valid at that
+height (a classical key replaced by a registration applied at state height `a` signed the votes
+up to height `a + 1`). Keys replaced before version 7 were not kept and cannot be used.
+
+### 9.3 Fraction (W-3)
+
+The base fraction of §4.1 is `slash_fraction_bps` of registry entry `0x01`, at most 10 000, read
+at slash time. No governance effect can change that entry (§2, §6.1); the registry value in the
+state root is now the value applied.
+
+### 9.4 Tombstoned keys (W-4)
+
+Accepted evidence under version 7 also tombstones the validator's current consensus key, its
+retired consensus keys, its current classical key and its replaced classical keys: the digest
+`tagged_hash("VIPER-TOMBSTONED-KEY-V1", pk)` of each enters category `0x15`, permanently. From
+version 7 a tombstoned key is refused from any address by `ValidatorRegister` and
+`ConsensusKeyRotate` (`CONSENSUS_KEY_TOMBSTONED`) and by `ValidatorRegisterClassicalKey`
+(`CLASSICAL_KEY_TOMBSTONED`), and a rotation to it recorded earlier does not take effect. The
+keys of a record tombstoned under an earlier version count as tombstoned too.
+
+### 9.5 The rest of the bond (W-5)
+
+A Jailed validator may send `ValidatorExit` under version 7: it becomes Unbonding and its
+remaining bond is paid to its operator 201 600 blocks later. It stays tombstoned and never
+validates again: unjail refuses it (§4.5), `ValidatorRegister` at its address is refused even
+once it is Exited (`ALREADY_TOMBSTONED`), and its keys are refused everywhere (§9.4). Until it
+exits, the rest stays in the record.
+
+### 9.6 Correlation window
+
+201 600 blocks, the evidence window: a slash is recorded at the height it is applied, and
+evidence of a fault lands at most one window after the fault, so any two faults at the same
+height are in each other's window whenever each is proven. The formula of §4.1 is unchanged.
+
+### 9.7 What version 7 does not change
+
+Removal from the active set (§4.4), voting power one per validator, the offences (§2), the
+absence of a liveness penalty, of a proposal-equivocation offence and of a reward for the
+submitter (§8). Nothing of version 7 writes state below its first block: categories `0x14` and
+`0x15` are empty and the state root is that of version 6.
+
+Tests: `crates/pqc-state/src/tests/accountability.rs`.

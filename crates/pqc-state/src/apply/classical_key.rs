@@ -76,6 +76,14 @@ pub fn apply_validator_register_classical_key<V: SignatureVerifier>(
         record.consensus_pk.clone()
     };
 
+    // Rules version 7 (ADR-090, W-4): the key of a slashed validator is
+    // refused from any address, and said so before the conflict below,
+    // which a slashed validator's key also is while its record holds it.
+    if pqc_types::bonded_accountability(store.rules_version())
+        && store.key_tombstoned(&payload.classical_pk)
+    {
+        return Err(ApplyError::ClassicalKeyTombstoned);
+    }
     if store.classical_key_in_use_by_another(&tx.sender, &payload.classical_pk) {
         return Err(ApplyError::ClassicalKeyConflict);
     }

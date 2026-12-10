@@ -620,6 +620,8 @@ fn write_versioned_checkpoint(dir: &Path, version: u16) {
             pending_upgrades: vec![],
             classical_keys: Vec::new(),
             hybrid_consensus_since: None,
+            consensus_key_histories: Vec::new(),
+            tombstoned_keys: Vec::new(),
         },
     };
     write_cbor(&checkpoints_dir.join(CHECKPOINT_FILE), &record).unwrap();
@@ -718,6 +720,61 @@ fn disk_store_open_rejects_newer_checkpoint_version() {
         matches!(err, StorageError::BinaryTooOld { .. }),
         "open must fail with BinaryTooOld for a newer checkpoint; got: {err}"
     );
+}
+
+/// A checkpoint carries what rules version 7 adds to the state (ADR-090):
+/// consensus key histories and tombstoned keys. Below version 7 both are
+/// empty and the checkpoint bytes do not name them, as 0.16 wrote them.
+#[test]
+fn a_checkpoint_carries_key_histories_and_tombstoned_keys() {
+    use crate::storage::{record_into_state, state_into_record};
+    use pqc_types::validator::{ValidatorRecord, ValidatorStatus};
+    let fork_digest = pqc_types::ForkDigest([7, 7, 7, 7]);
+    let mut state = StateStore::new();
+    state.set_fork_digest(fork_digest);
+
+    let before = state_into_record(&state);
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&before, &mut bytes).unwrap();
+    let named = |field: &str| bytes.windows(field.len()).any(|w| w == field.as_bytes());
+    assert!(!named("consensus_key_histories") && !named("tombstoned_keys"));
+    assert!(
+        named("hybrid_consensus_since"),
+        "the probe finds a field it should"
+    );
+
+    let operator = pqc_types::Address([3; 32]);
+    state.insert_validator(ValidatorRecord {
+        operator: operator.clone(),
+        node_id: "v3".into(),
+        consensus_alg_id: AlgId::MlDsa65,
+        consensus_pk: vec![3; 1_952],
+        self_bond: 1,
+        status: ValidatorStatus::Active,
+        registered_height: 0,
+        tombstoned: false,
+    });
+    let history = pqc_types::ConsensusKeyHistory {
+        operator: operator.0,
+        current_since: 501,
+        retired: vec![pqc_types::RetiredConsensusKey {
+            alg_id: AlgId::MlDsa65,
+            pk: vec![9; 1_952],
+            valid_from: 10,
+            valid_until: 500,
+        }],
+    };
+    state.insert_consensus_key_history(history.clone());
+    state.insert_tombstoned_key_digest(pqc_state::store::tombstoned_key_digest(&[8; 1_952]));
+    let root = state.state_root();
+
+    let record = state_into_record(&state);
+    assert_eq!(record.consensus_key_histories.len(), 1);
+    assert_eq!(record.tombstoned_keys.len(), 1);
+    let restored = record_into_state(record, &[], fork_digest).expect("checkpoint");
+    assert_eq!(restored.state_root(), root);
+    assert_eq!(restored.consensus_key_history(&operator), Some(&history));
+    assert!(restored.key_tombstoned(&[8; 1_952]));
 }
 
 /// A checkpoint carries what ADR-088 added to the state: the composite

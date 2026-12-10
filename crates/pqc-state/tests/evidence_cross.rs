@@ -499,6 +499,8 @@ fn category_of(id: u8) -> StateCategory {
         StateCategory::ArchivalKey,
         StateCategory::ClassicalKey,
         StateCategory::HybridConsensus,
+        StateCategory::ConsensusKeyHistory,
+        StateCategory::TombstonedKey,
     ]
     .into_iter()
     .find(|c| *c as u8 == id)

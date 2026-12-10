@@ -13,7 +13,10 @@
 //! audit-scope rules: small functions, explicit checks, inline invariant
 //! reasoning as comments, no unwrap/expect.
 
-use crate::{error::ApplyError, store::StateStore};
+use crate::{
+    error::ApplyError,
+    store::{StateStore, SLASHING_EVIDENCE_TYPE_EQUIVOCATION},
+};
 use pqc_crypto::{
     sign::{PublicKey, Signature, SignatureVerifier},
     tagged_hash,
@@ -37,6 +40,24 @@ const SLASH_FRACTION_BPS: u128 = 500;
 
 /// Total basis points (denominator for slash fraction).
 const BASIS_POINTS_TOTAL: u128 = 10_000;
+
+/// The evidence validity window under the rules in force (ADR-090).
+fn evidence_validity_window(accountability: bool) -> u64 {
+    if accountability {
+        pqc_types::slashing::EVIDENCE_VALIDITY_WINDOW_BLOCKS_V7
+    } else {
+        EVIDENCE_VALIDITY_WINDOW_BLOCKS
+    }
+}
+
+/// The correlation window under the rules in force (ADR-090).
+fn correlation_window(accountability: bool) -> u64 {
+    if accountability {
+        pqc_types::slashing::CORRELATION_WINDOW_BLOCKS_V7
+    } else {
+        CORRELATION_WINDOW_BLOCKS
+    }
+}
 
 /// Treasury account address: placeholder [0x01; 32] (SPEC-SLASH-001 §11).
 const TREASURY_ADDRESS: [u8; 32] = [0x01u8; 32];
@@ -123,11 +144,15 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
     // Saturating subtraction returns 0 when evidence_height > current_block_height,
     // which is ≤ EVIDENCE_VALIDITY_WINDOW_BLOCKS (always true), so we must
     // explicitly check for future evidence first per SPEC-SLASH-001 §12.
+    //
+    // Rules version 7 (ADR-090, W-1): the window is no longer than the
+    // unbonding period, so evidence always finds the bond still held.
+    let accountability = pqc_types::bonded_accountability(store.rules_version());
     if evidence.height > current_block_height {
         return Err(ApplyError::EvidenceExpired);
     }
     let age = current_block_height - evidence.height;
-    if age > EVIDENCE_VALIDITY_WINDOW_BLOCKS {
+    if age > evidence_validity_window(accountability) {
         return Err(ApplyError::EvidenceExpired);
     }
 
@@ -163,7 +188,13 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
     // classical key or under one it has replaced since (the two votes need
     // not be under the same one): a replacement does not put a double vote
     // out of reach.
-    let keys: Vec<PublicKey> = if store.hybrid_consensus_at(evidence.height) {
+    //
+    // Rules version 7 (ADR-090, W-2): each vote is checked against the key
+    // the validator signed with at the evidence height, which may be a
+    // consensus key it has since rotated away.
+    let keys: Vec<PublicKey> = if accountability {
+        store.evidence_keys_at(&validator_addr, evidence.height)
+    } else if store.hybrid_consensus_at(evidence.height) {
         store.hybrid_evidence_keys(&validator_addr)
     } else {
         store
@@ -188,7 +219,8 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
     // BEFORE computing the multiplier. Lazy pruning — every validator runs
     // the same prune for the same `current_block_height`, so state_root stays
     // deterministic (ADR-048).
-    let cutoff = current_block_height.saturating_sub(CORRELATION_WINDOW_BLOCKS);
+    let correlation_window = correlation_window(accountability);
+    let cutoff = current_block_height.saturating_sub(correlation_window);
     store.prune_recent_slashes_before(cutoff);
 
     // Step 1: compute the effective slash fraction (base × correlation multiplier)
@@ -203,16 +235,37 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
     // 5% unchanged. Two simultaneous slashes in the same block see each other
     // in the window the second time around; this is the desired "correlation
     // boosts both" behavior described in SPEC-SLASH-001 §17.1.
-    let self_bond = store
-        .get_validator(&validator_addr)
-        .ok_or(ApplyError::NotAValidator)? // safety: existence checked above
-        .self_bond;
+    //
+    // Rules version 7 (ADR-090):
+    // - W-1: the bond that can be slashed is what the record still holds,
+    //   bonded or unbonding. An Exited record holds nothing (its bond was
+    //   paid out, under version 7 also zeroed, under earlier versions not),
+    //   and the slash is never more than what is held.
+    // - W-3: the base fraction is the one of the registry entry `0x01`.
+    let held_bond = {
+        let record = store
+            .get_validator(&validator_addr)
+            .ok_or(ApplyError::NotAValidator)?; // safety: existence checked above
+        if accountability && record.status == ValidatorStatus::Exited {
+            0
+        } else {
+            record.self_bond
+        }
+    };
+    let base_fraction_bps = if accountability {
+        u128::from(store.effective_slash_fraction_bps(SLASHING_EVIDENCE_TYPE_EQUIVOCATION))
+            .min(BASIS_POINTS_TOTAL)
+    } else {
+        SLASH_FRACTION_BPS
+    };
     let active_stake = store.total_active_self_bond();
-    let window_sum =
-        store.recent_slashed_stake_in_window(current_block_height, CORRELATION_WINDOW_BLOCKS);
+    let window_sum = store.recent_slashed_stake_in_window(current_block_height, correlation_window);
     let effective_fraction_bps =
-        correlation_adjusted_slash_fraction_bps(SLASH_FRACTION_BPS, window_sum, active_stake);
-    let slash_amount = compute_slash_amount(self_bond, effective_fraction_bps);
+        correlation_adjusted_slash_fraction_bps(base_fraction_bps, window_sum, active_stake);
+    let mut slash_amount = compute_slash_amount(held_bond, effective_fraction_bps);
+    if accountability {
+        slash_amount = slash_amount.min(held_bond);
+    }
 
     // Step 2: deduct from self_bond; if self_bond < slash_amount, zero it (§13 edge case).
     {
@@ -234,6 +287,14 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
         record.tombstoned = true;
     }
     store.commit_validator_mutation(&validator_addr);
+
+    // Step 5a, rules version 7 (ADR-090, W-4): the keys are tombstoned
+    // with the address, so that no address registers them again.
+    if accountability {
+        for pk in store.all_known_keys_of(&validator_addr) {
+            store.tombstone_key(&pk);
+        }
+    }
 
     // Step 3: credit slash_amount to treasury (create account if absent).
     credit_treasury(store, slash_amount)?;
@@ -313,7 +374,10 @@ fn verify_vote_signature<V: SignatureVerifier>(
 ///     fork_digest[4] || height_be64 || round_be32 || step_u8 || block_hash,
 /// )
 /// ```
-fn compute_vote_preimage(fork_digest: &pqc_types::ForkDigest, vote: &EquivocationVote) -> [u8; 32] {
+pub(crate) fn compute_vote_preimage(
+    fork_digest: &pqc_types::ForkDigest,
+    vote: &EquivocationVote,
+) -> [u8; 32] {
     let mut body = Vec::with_capacity(4 + 8 + 4 + 1 + 32);
     body.extend_from_slice(fork_digest.as_bytes());
     body.extend_from_slice(&vote.height.to_be_bytes());

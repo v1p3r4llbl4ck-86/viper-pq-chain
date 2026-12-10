@@ -10,6 +10,25 @@
 
 use ciborium::value::Value;
 
+/// Equivocation evidence validity window from rules version 7, in blocks
+/// (ADR-090): 14 days of 6-second blocks, equal to the unbonding period of
+/// the same version, so that a bond is still held, and slashable, for as
+/// long as evidence of a vote signed while it was bonded can be submitted.
+/// Counted in blocks: on a chain that is idle part of the time it lasts
+/// longer than 14 days. Up to version 6 the window is 2 419 200 blocks
+/// (`pqc_state::apply::slashing::EVIDENCE_VALIDITY_WINDOW_BLOCKS`).
+pub const EVIDENCE_VALIDITY_WINDOW_BLOCKS_V7: u64 = 201_600;
+
+/// Correlation window from rules version 7, in blocks (ADR-090): equal to
+/// the evidence window. Any two faults at the same height are then always
+/// in each other's window, whenever within its validity window each proof
+/// is submitted. Up to version 6 it is 6 220 800 blocks.
+pub const CORRELATION_WINDOW_BLOCKS_V7: u64 = 201_600;
+
+// The window must never outlast the bond (ADR-090, W-1).
+const _: () =
+    assert!(EVIDENCE_VALIDITY_WINDOW_BLOCKS_V7 <= crate::validator::VALIDATOR_UNBONDING_PERIOD_V7);
+
 /// One signed BFT vote — SPEC-SLASH-001 §6.
 ///
 /// CBOR field keys (ascending integer order, required):

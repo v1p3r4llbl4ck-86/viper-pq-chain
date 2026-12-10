@@ -54,14 +54,26 @@ pub fn apply_validator_register(
         });
     }
 
+    let accountability = pqc_types::bonded_accountability(store.rules_version());
     if let Some(existing) = store.get_validator(&tx.sender) {
         if existing.status != ValidatorStatus::Exited {
             return Err(ApplyError::ValidatorAlreadyRegistered);
+        }
+        // Rules version 7 (ADR-090, W-5): a slashed validator that has
+        // unbonded what was left keeps its tombstone; registering again
+        // at its address would clear it.
+        if accountability && existing.tombstoned {
+            return Err(ApplyError::AlreadyTombstoned);
         }
     }
 
     if store.consensus_key_in_use(&payload.consensus_pk) {
         return Err(ApplyError::ValidatorConsensusKeyConflict);
+    }
+    // Rules version 7 (ADR-090, W-4): the key of a slashed validator is
+    // refused from any address.
+    if accountability && store.key_tombstoned(&payload.consensus_pk) {
+        return Err(ApplyError::ConsensusKeyTombstoned);
     }
 
     // ADR-047: validate on-chain peer_id binding. An empty peer_id is permitted
@@ -97,6 +109,13 @@ pub fn apply_validator_register(
         ValidatorStatus::Candidate
     };
 
+    // Rules version 7: a new registration at an address whose validator
+    // exited starts a new key history (no vote of the old one is still
+    // inside the evidence window, which is no longer than unbonding).
+    if accountability {
+        store.remove_consensus_key_history(&tx.sender);
+    }
+
     store.insert_validator(ValidatorRecord {
         operator: tx.sender.clone(),
         node_id: payload.node_id,
@@ -116,17 +135,25 @@ pub fn apply_validator_register(
 }
 
 /// Apply a `ValidatorExit` transaction.
+///
+/// An Active validator starts unbonding. From rules version 7 (ADR-090,
+/// W-5) a Jailed one may too: a slashed validator unbonds what is left of
+/// its bond, which is paid to its operator after the unbonding period. It
+/// stays tombstoned and can never validate again.
 pub fn apply_validator_exit(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyError> {
-    {
+    let was_active = {
         let record = store
             .get_validator(&tx.sender)
             .ok_or(ApplyError::ValidatorNotFound)?;
-        if record.status != ValidatorStatus::Active {
+        let jailed_may_exit = pqc_types::bonded_accountability(store.rules_version())
+            && record.status == ValidatorStatus::Jailed;
+        if record.status != ValidatorStatus::Active && !jailed_may_exit {
             return Err(ApplyError::ValidatorNotActive);
         }
-    }
+        record.status == ValidatorStatus::Active
+    };
 
-    if store.active_validator_count() <= 1 {
+    if was_active && store.active_validator_count() <= 1 {
         return Err(ApplyError::ValidatorExitWouldEmptySet);
     }
 
