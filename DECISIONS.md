@@ -4294,7 +4294,7 @@ stays the registered one, and the node finds its seed among the entries of its k
 
 The early design of the chain (ADR-024, April 2026) gave it a token in the usual sense: a
 fixed supply of one billion units shared out at genesis among the project's author (released
-over four years), a common fund, the first validators and a reserve, with staking amounts in
+over four years), a treasury, the first validators and a reserve, with staking amounts in
 those units. The plans of that time also counted on grants and equity to fund the work. The
 first public commits of this repository, from 2026-08-24 to 2026-11-16, carry those texts;
 they were removed from the published tree on 2026-11-16, and they are left in the history on
