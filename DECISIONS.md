@@ -4188,6 +4188,38 @@ as long as the chain has such blocks: a node that syncs from genesis verifies th
 rules they were built with (ADR-075, which supersedes the removal schedule of P-COMPAT-001 §7
 for rules that change at a height).
 
+### Retiring the classical half
+
+The P-384 half is there for the transition, not for ever. It is retired when one of these
+happens, whichever comes first:
+
+- NIST (the transition schedule of IR 8547), BSI or ANSSI mark ECDSA P-384 as to be withdrawn,
+  or stop recommending it alongside ML-DSA;
+- a credible estimate of a practical attack on P-384, quantum or classical, is published;
+- a flaw in the P-384 code we depend on cannot be fixed in time, so that the half adds risk
+  instead of removing it.
+
+How it is retired:
+
+1. **Consensus.** A new rules version, scheduled at a height like every other (ADR-075) and
+   announced in `UPGRADES.md` with the usual notice, under which votes and commits are signed
+   with ML-DSA-65 alone again, or with a composite of two post-quantum families if one is
+   standardised by then. The lifecycle of the algorithm registry is not the tool here: it
+   governs which transactions are admitted, not which consensus messages are accepted.
+2. **Accounts with a composite key.** In the same release `0x0030` moves from `Active` to
+   `Discouraged` (still admitted, flagged), and in a later one to `Deprecated` (no longer
+   admitted), so that holders have time to rotate to an ML-DSA-65 key. The states only move
+   forward (`alg.rs`, SPEC-ACCOUNT-001 §7.4).
+
+What stays true of the past: blocks of version 6 are not re-signed and are still verified as
+composite, under the rules of their height. Once P-384 falls, a forger can produce the
+classical half of an old signature but not the ML-DSA-65 half, so an old block proves exactly
+what ML-DSA-65 proves. Nothing that was valid becomes invalid.
+
+The opposite case, a break of ML-DSA while P-384 still holds, is not a retirement: the
+classical half is then what protects consensus, and the answer is a rules version that moves to
+another post-quantum family.
+
 ### Alternatives considered
 
 - **Two signatures side by side in every vote, without a composite algorithm.** Two fields to
