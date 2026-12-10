@@ -11,7 +11,7 @@ an integrator or an auditor needs beyond that.
 |---|---|
 | running a node | [operators/RUNBOOK.md](operators/RUNBOOK.md) → [validator-onboarding.md](validator-onboarding.md) → [observability.md](observability.md) |
 | integrating a client | [../API.md](../API.md), [openapi.yaml](openapi.yaml), the SDKs under `../sdk/`, [use-cases.md](use-cases.md) |
-| auditing | [../audit/README.md](../audit/README.md) → [../specs/audit-scope.md](../specs/audit-scope.md), [../specs/threat-model.md](../specs/threat-model.md), [../KNOWN-ISSUES.md](../KNOWN-ISSUES.md) |
+| auditing | [../audit/README.md](../audit/README.md) → [../specs/audit-scope.md](../specs/audit-scope.md), [../specs/threat-model.md](../specs/threat-model.md), [../specs/validator-accountability.md](../specs/validator-accountability.md), [../KNOWN-ISSUES.md](../KNOWN-ISSUES.md) |
 | deploying on Kubernetes | [../charts/viper-pq-chain/README.md](../charts/viper-pq-chain/README.md) (`pqcd ceremony` + Helm) |
 | deploying on hosts | [../deploy/ansible/README.md](../deploy/ansible/README.md) |
 | reading the plan | [../ROADMAP.md](../ROADMAP.md) |

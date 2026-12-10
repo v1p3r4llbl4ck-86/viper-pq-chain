@@ -7,6 +7,8 @@ directory is the entry point for one.
   [specs/threat-model.md](../specs/threat-model.md).
 - Consensus starter kit for auditors, including the Quint model:
   [specs/bft_consensus_README.md](../specs/bft_consensus_README.md), `specs/bft_consensus.qnt`.
+- Validator accountability in force (equivocation evidence, removal, penalty, known weaknesses):
+  [specs/validator-accountability.md](../specs/validator-accountability.md).
 - Cryptographic conformance evidence: `tests/acvp/` (ACVP vectors) exercised by
   `crates/pqc-crypto/tests/acvp_conformance.rs`.
 - Accepted risks and known gaps: [KNOWN-ISSUES.md](../KNOWN-ISSUES.md).
