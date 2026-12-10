@@ -26,6 +26,9 @@ mod detect;
 mod manifest;
 #[cfg(test)]
 mod tests;
+mod trust;
+#[cfg(test)]
+mod trust_tests;
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -56,10 +59,12 @@ use manifest::{
 
 pub const RENEW_USAGE: &str = "Usage:
   pqcd renew scan <dir|file>... --out <package> [--copy] [--root <dir>]
+                  [--eu-trust [--offline] [--trust-cache <dir>] [--lotl-cert <file>]...
+                   [--lotl-url <url>] [--trust-mirror <url prefix>=<replacement>]...]
   pqcd renew anchor <package> --node <url> [--wallet <keystore>] [--root <dir>] \
 [--wait-secs <n>] [--fee <venom>] [--resubmit] [--refresh]
   pqcd renew verify <package> [--root <dir>] [--file <path>]... [--genesis <genesis.json>] \
-[--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--json]
+[--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--lotl-cert <file>]... [--json]
 
 scan     reads the files (a directory is walked), describes the signatures and
          time-stamps found in them, and writes a renewal package: a manifest, a
@@ -68,6 +73,21 @@ scan     reads the files (a directory is walked), describes the signatures and
          manifest and its evidence files become objects of the new one.
          --copy   also copy the documents into <package>/objects/
          --root   where the documents of the earlier package are now
+         --eu-trust  also look every signer certificate up in the EU trusted
+                  lists. THIS USES THE NETWORK: the list of the lists at
+                  ec.europa.eu, the lists of the member states, and the OCSP
+                  responder or CRL each certificate names. The lists and
+                  answers relied on go into <package>/trust/ and are anchored
+                  with the documents. Not a validation under eIDAS: see
+                  specs/renewal.md (EU trusted lists) for what is and is not checked.
+         --offline   with --eu-trust: no network. Lists come from the cache
+                  of an earlier run, revocation is recorded as not checked
+         --trust-cache  where lists are cached (default ~/.cache/viper/eu-trust)
+         --lotl-cert    accept the list of the lists from this certificate
+                  (PEM or DER) instead of the ones built into this version
+         --lotl-url     where the list of the lists is, when not at ec.europa.eu
+         --trust-mirror  ask <replacement>... where a list or a responder is
+                  at <url prefix>...; what comes back is checked all the same
 anchor   anchors the batch with one long-lived attestation (ML-DSA + SLH-DSA),
          waits for its block and fetches one evidence file per document into
          <package>/evidence/. Run again, it continues where it stopped; on a
@@ -78,6 +98,7 @@ verify   checks the package with no node and no network: every file against its
          fingerprint, its batch proof and its evidence file, and says what the
          bytes of each file carry. Exits non-zero and names what failed.
          --file   check only these (path as in the manifest, or a path on disk)
+         --lotl-cert  as for scan: needed when the package was scanned with it
          --root   where the documents are, when not where they were scanned";
 
 const CREATED_BY: &str = concat!("pqcd ", env!("CARGO_PKG_VERSION"));
@@ -85,7 +106,7 @@ const REPORT_FORMAT: &str = "viper-renewal-report-v1";
 
 pub async fn cmd_renew(args: &[String]) -> Result<()> {
     match args.get(2).map(String::as_str) {
-        Some("scan") => cmd_scan(args),
+        Some("scan") => cmd_scan(args).await,
         Some("anchor") => cmd_anchor(args).await,
         Some("verify") => cmd_verify(args),
         _ => bail!("{RENEW_USAGE}"),
@@ -512,7 +533,108 @@ fn plan_renewal(old_dir: &Path, root: Option<PathBuf>) -> Result<ScanPlan> {
 
 /// Fingerprint the sources, describe them and write the package under
 /// `out`. Returns the manifest written.
+#[cfg(test)]
 fn build_package(plan: ScanPlan, out: &Path, copy: bool) -> Result<Manifest> {
+    build_package_with(plan, out, copy, None)
+}
+
+/// The signer certificates in the files of a plan, each with the
+/// certificates beside it and the time its signature is judged at: what
+/// `--eu-trust` has to look up before the package is built.
+fn signers_of(plan: &ScanPlan) -> Result<Vec<trust::SignerSeen>> {
+    let mut files = Vec::with_capacity(plan.sources.len());
+    for source in &plan.sources {
+        let hash = hash_file(&source.abs)?;
+        files.push(FileRef {
+            path: source.path.clone(),
+            abs: source.abs.clone(),
+            size: hash.size,
+            sha256: hash.sha256,
+        });
+    }
+    let set = FileSet { files };
+    let mut seen: Vec<trust::SignerSeen> = Vec::new();
+    for (source, file) in plan.sources.iter().zip(&set.files) {
+        if source.fixed_role.is_some() || file.size > INSPECT_LIMIT {
+            continue;
+        }
+        let bytes = std::fs::read(&source.abs)
+            .with_context(|| format!("failed to read {}", source.abs.display()))?;
+        let detection = detect(&source.path, &bytes, &set);
+        for signature in detection.protections.iter().flat_map(|p| &p.signatures) {
+            if signature.check != CHECK_VERIFIED {
+                continue;
+            }
+            let Some(der) = signature.signer.as_ref().and_then(|signer| {
+                detection
+                    .certificates
+                    .iter()
+                    .find(|der| hex::encode(sha2::Sha256::digest(der)) == signer.sha256)
+            }) else {
+                continue;
+            };
+            let reference_unix = match trust::reference_time(signature, 0) {
+                (_, trust::TIME_OF_CHECK) => None,
+                (unix, _) => Some(unix),
+            };
+            if !seen
+                .iter()
+                .any(|s| &s.der == der && s.reference_unix == reference_unix)
+            {
+                seen.push(trust::SignerSeen {
+                    der: der.clone(),
+                    pool: detection.certificates.clone(),
+                    reference_unix,
+                });
+            }
+        }
+    }
+    Ok(seen)
+}
+
+/// Look the signers of the plan up in the trusted lists, and make the
+/// lists and answers relied on objects of the package.
+async fn add_trust(
+    plan: &mut ScanPlan,
+    options: &trust::TrustOptions,
+) -> Result<trust::TrustContext> {
+    let signers = signers_of(plan)?;
+    let context = trust::gather(&signers, options).await?;
+    for file in &context.files {
+        if plan.sources.iter().any(|s| s.path == file.path) {
+            bail!(
+                "the documents already hold a file named {}: scan them from another root",
+                file.path
+            );
+        }
+        plan.sources.push(Source {
+            path: file.path.clone(),
+            location: LOCATION_PACKAGE,
+            abs: file.abs.clone(),
+            fixed_role: Some(file.role.to_string()),
+        });
+    }
+    Ok(context)
+}
+
+fn judge_protections(
+    protections: &mut [Protection],
+    pool: &[Vec<u8>],
+    judge: &dyn Fn(&SignatureEntry, &[Vec<u8>]) -> manifest::TrustEntry,
+) {
+    for protection in protections {
+        for signature in &mut protection.signatures {
+            signature.trust = Some(judge(signature, pool));
+        }
+    }
+}
+
+fn build_package_with(
+    plan: ScanPlan,
+    out: &Path,
+    copy: bool,
+    trust: Option<&trust::TrustContext>,
+) -> Result<Manifest> {
     if plan.sources.is_empty() {
         bail!("there is no file to renew");
     }
@@ -569,7 +691,7 @@ fn build_package(plan: ScanPlan, out: &Path, copy: bool) -> Result<Manifest> {
     let mut objects = Vec::with_capacity(plan.sources.len());
     for (index, (source, hash)) in plan.sources.iter().zip(&hashes).enumerate() {
         let mut not_inspected = None;
-        let detection = match &source.fixed_role {
+        let mut detection = match &source.fixed_role {
             Some(role) => Detection {
                 role: fixed_role_name(role),
                 ..Detection::default()
@@ -590,6 +712,12 @@ fn build_package(plan: ScanPlan, out: &Path, copy: bool) -> Result<Manifest> {
                 detect(&source.path, &bytes, &set)
             }
         };
+        if let Some(context) = trust {
+            let pool = std::mem::take(&mut detection.certificates);
+            judge_protections(&mut detection.protections, &pool, &|signature, pool| {
+                context.judge(signature, pool)
+            });
+        }
         let proof_name = leaf_name(index);
         let (batch_index, duplicate_of) = placement.get(index).copied().unwrap_or((None, None));
         objects.push(ObjectEntry {
@@ -650,6 +778,7 @@ fn build_package(plan: ScanPlan, out: &Path, copy: bool) -> Result<Manifest> {
         batch_root: hex::encode(root),
         objects,
         previous: plan.previous,
+        trust: trust.map(|context| context.record.clone()),
     };
     write_json(&out.join(MANIFEST_FILE), &manifest)?;
     Ok(manifest)
@@ -664,6 +793,8 @@ fn fixed_role_name(role: &str) -> &'static str {
         ROLE_RENEWAL_MANIFEST,
         ROLE_RENEWAL_BATCH,
         ROLE_RENEWAL_EVIDENCE,
+        trust::ROLE_TRUST_LIST,
+        trust::ROLE_REVOCATION_ANSWER,
     ]
     .into_iter()
     .find(|known| *known == role)
@@ -747,22 +878,70 @@ fn print_scan_summary(manifest: &Manifest, out: &Path) {
             }
         }
     }
+    if let Some(record) = &manifest.trust {
+        println!(
+            "EU trusted lists ({}): list of the lists number {} of {}, {} member state list(s) \
+             read, {} kept in the package",
+            record.mode,
+            record.lotl.sequence_number,
+            record.lotl.issued,
+            record.lists.len(),
+            record.lists.iter().filter(|l| l.path.is_some()).count()
+        );
+        for failure in &record.lists_not_loaded {
+            println!(
+                "  list of {} NOT USED: {}",
+                failure.territory, failure.reason
+            );
+        }
+        let mut classes: std::collections::BTreeMap<&str, usize> = Default::default();
+        for object in objects {
+            for signature in object.protections.iter().flat_map(|p| &p.signatures) {
+                if let Some(entry) = &signature.trust {
+                    *classes.entry(entry.class.as_str()).or_default() += 1;
+                    println!(
+                        "  {}: {} — {}",
+                        object.path,
+                        trust::trust_line(entry),
+                        entry.detail
+                    );
+                }
+            }
+        }
+        let counts: Vec<String> = classes.iter().map(|(c, n)| format!("{n} {c}")).collect();
+        println!("signer certificates in the lists: {}", counts.join(", "));
+    }
     println!("batch root ({TREE_HASH}): {}", manifest.batch_root);
     println!("written: {}", out.join(MANIFEST_FILE).display());
-    println!(
-        "note: a check \"verified\" says the signature matches the certificate inside the file. \
-         It says nothing about that certificate (issuer, validity, revocation)."
-    );
+    if manifest.trust.is_some() {
+        println!(
+            "note: the class says where the signer certificate stands in the EU trusted lists \
+             at the time shown. It is not a validation report under eIDAS (specs/renewal.md, \
+             \"EU trusted lists\")."
+        );
+    } else {
+        println!(
+            "note: a check \"verified\" says the signature matches the certificate inside the \
+             file. It says nothing about that certificate (issuer, validity, revocation); \
+             --eu-trust looks it up in the EU trusted lists."
+        );
+    }
     println!(
         "next: pqcd renew anchor {} --wallet <keystore> --node <url>",
         out.display()
     );
 }
 
-fn cmd_scan(args: &[String]) -> Result<()> {
+async fn cmd_scan(args: &[String]) -> Result<()> {
     let mut out: Option<PathBuf> = None;
     let mut root: Option<PathBuf> = None;
     let mut copy = false;
+    let mut eu_trust = false;
+    let mut offline = false;
+    let mut trust_cache: Option<PathBuf> = None;
+    let mut lotl_url = viper_trustlist::EU_LOTL_URL.to_string();
+    let mut lotl_certs: Vec<Vec<u8>> = Vec::new();
+    let mut mirrors: Vec<(String, String)> = Vec::new();
     let mut inputs: Vec<PathBuf> = Vec::new();
     let mut i = 3;
     while i < args.len() {
@@ -779,6 +958,35 @@ fn cmd_scan(args: &[String]) -> Result<()> {
                 copy = true;
                 i += 1;
             }
+            "--eu-trust" => {
+                eu_trust = true;
+                i += 1;
+            }
+            "--offline" => {
+                offline = true;
+                i += 1;
+            }
+            "--trust-cache" => {
+                trust_cache = Some(PathBuf::from(flag_value(args, i, "--trust-cache")?));
+                i += 2;
+            }
+            "--lotl-url" => {
+                lotl_url = flag_value(args, i, "--lotl-url")?.to_string();
+                i += 2;
+            }
+            "--lotl-cert" => {
+                let path = PathBuf::from(flag_value(args, i, "--lotl-cert")?);
+                lotl_certs.extend(trust::read_certificates(&path)?);
+                i += 2;
+            }
+            "--trust-mirror" => {
+                let (from, to) = flag_value(args, i, "--trust-mirror")?
+                    .split_once('=')
+                    .filter(|(from, to)| !from.is_empty() && !to.is_empty())
+                    .context("--trust-mirror takes <url prefix>=<replacement>")?;
+                mirrors.push((from.to_string(), to.to_string()));
+                i += 2;
+            }
             flag if flag.starts_with("--") => bail!("unknown flag: {flag}\n{RENEW_USAGE}"),
             input => {
                 inputs.push(PathBuf::from(input));
@@ -787,11 +995,89 @@ fn cmd_scan(args: &[String]) -> Result<()> {
         }
     }
     let out = out.context(RENEW_USAGE)?;
+    let manifest = scan_package(ScanRequest {
+        inputs,
+        out: out.clone(),
+        root,
+        copy,
+        eu_trust,
+        offline,
+        trust_cache,
+        lotl_url,
+        lotl_certs,
+        mirrors,
+    })
+    .await?;
+    print_scan_summary(&manifest, &out);
+    Ok(())
+}
+
+/// What `renew scan` is asked to do, after the command line is read.
+pub(crate) struct ScanRequest {
+    pub(crate) inputs: Vec<PathBuf>,
+    pub(crate) out: PathBuf,
+    pub(crate) root: Option<PathBuf>,
+    pub(crate) copy: bool,
+    pub(crate) eu_trust: bool,
+    pub(crate) offline: bool,
+    pub(crate) trust_cache: Option<PathBuf>,
+    pub(crate) lotl_url: String,
+    pub(crate) lotl_certs: Vec<Vec<u8>>,
+    pub(crate) mirrors: Vec<(String, String)>,
+}
+
+impl ScanRequest {
+    /// A first scan of `inputs` into `out`, with the defaults of the command.
+    pub(crate) fn new(inputs: Vec<PathBuf>, out: PathBuf) -> Self {
+        Self {
+            inputs,
+            out,
+            root: None,
+            copy: false,
+            eu_trust: false,
+            offline: false,
+            trust_cache: None,
+            lotl_url: viper_trustlist::EU_LOTL_URL.to_string(),
+            lotl_certs: Vec::new(),
+            mirrors: Vec::new(),
+        }
+    }
+}
+
+/// Everything `renew scan` does but read its command line and print: the
+/// package is written under `out`, and its manifest is returned.
+pub(crate) async fn scan_package(req: ScanRequest) -> Result<Manifest> {
+    let ScanRequest {
+        inputs,
+        out,
+        root,
+        copy,
+        eu_trust,
+        offline,
+        trust_cache,
+        lotl_url,
+        lotl_certs,
+        mirrors,
+    } = req;
     if inputs.is_empty() {
         bail!("give at least one file or directory\n{RENEW_USAGE}");
     }
+    if !eu_trust
+        && (offline || trust_cache.is_some() || !lotl_certs.is_empty() || !mirrors.is_empty())
+    {
+        bail!(
+            "--offline, --trust-cache, --trust-mirror and --lotl-cert go with --eu-trust\n\
+             {RENEW_USAGE}"
+        );
+    }
     let packages: Vec<&PathBuf> = inputs.iter().filter(|p| is_package(p)).collect();
-    let plan = match packages.as_slice() {
+    if eu_trust && !packages.is_empty() {
+        bail!(
+            "--eu-trust is for a first scan. A renewal carries the record and the lists of the \
+             earlier package forward (they are objects of it) and does not ask again"
+        );
+    }
+    let mut plan = match packages.as_slice() {
         [] => {
             if root.is_some() {
                 bail!("--root is for renewing an earlier package");
@@ -804,9 +1090,71 @@ fn cmd_scan(args: &[String]) -> Result<()> {
              new documents in a package of their own"
         ),
     };
-    let manifest = build_package(plan, &out, copy)?;
-    print_scan_summary(&manifest, &out);
-    Ok(())
+    let context = if eu_trust {
+        let options = trust::TrustOptions {
+            offline,
+            cache: trust_cache.unwrap_or_else(trust::default_cache_dir),
+            lotl_url,
+            lotl_certs,
+            mirrors,
+        };
+        Some(add_trust(&mut plan, &options).await?)
+    } else {
+        None
+    };
+    build_package_with(plan, &out, copy, context.as_ref())
+}
+
+/// One signature of an object of a package, as a person is told about it.
+pub(crate) struct SignatureSummary {
+    /// Path of the object in the package.
+    pub(crate) path: String,
+    pub(crate) algorithm: String,
+    pub(crate) family: String,
+    pub(crate) quantum_vulnerable: Option<bool>,
+    pub(crate) signer: Option<String>,
+    /// `verified`, `failed` or `not-checked`.
+    pub(crate) check: String,
+    /// The class of the signer certificate in the EU trusted lists
+    /// (`trust::CLASS_*`), when they were asked.
+    pub(crate) trust_class: Option<String>,
+    pub(crate) trust_detail: Option<String>,
+    /// The line `scan` prints for that class.
+    pub(crate) trust_line: Option<String>,
+}
+
+/// The signatures of the documents of a manifest, in the order `scan` lists
+/// them.
+pub(crate) fn signature_summaries(manifest: &Manifest) -> Vec<SignatureSummary> {
+    let mut out = Vec::new();
+    for object in &manifest.objects {
+        for signature in object.protections.iter().flat_map(|p| &p.signatures) {
+            out.push(SignatureSummary {
+                path: object.path.clone(),
+                algorithm: signature.algorithm.clone(),
+                family: signature.family.clone(),
+                quantum_vulnerable: signature.quantum_vulnerable,
+                signer: signature.signer.as_ref().map(|c| c.subject.clone()),
+                check: signature.check.clone(),
+                trust_class: signature.trust.as_ref().map(|t| t.class.clone()),
+                trust_detail: signature.trust.as_ref().map(|t| t.detail.clone()),
+                trust_line: signature.trust.as_ref().map(trust::trust_line),
+            });
+        }
+    }
+    out
+}
+
+/// Counts of a manifest for a summary: `(objects, documents)`.
+pub(crate) fn manifest_counts(manifest: &Manifest) -> (usize, usize) {
+    (
+        manifest.objects.len(),
+        manifest
+            .objects
+            .iter()
+            .filter(|o| o.role == ROLE_DOCUMENT)
+            .count(),
+    )
 }
 
 // ── anchor ──────────────────────────────────────────────────────────────────
@@ -849,15 +1197,18 @@ async fn attestation_on_chain(node: &Node, id_hex: &str, wait_secs: u64) -> Resu
     }
 }
 
-struct AnchorArgs {
-    package: PathBuf,
-    node_url: String,
-    wallet: Option<String>,
-    root: Option<PathBuf>,
-    wait_secs: u64,
-    fee: Option<u64>,
-    resubmit: bool,
-    refresh: bool,
+pub(crate) struct AnchorArgs {
+    pub(crate) package: PathBuf,
+    pub(crate) node_url: String,
+    pub(crate) wallet: Option<String>,
+    pub(crate) root: Option<PathBuf>,
+    pub(crate) wait_secs: u64,
+    pub(crate) fee: Option<u64>,
+    pub(crate) resubmit: bool,
+    pub(crate) refresh: bool,
+    /// The passphrase of the wallet, when the caller already holds it (the
+    /// graphical interface). `None`: `VIPER_PASSPHRASE`, or the terminal.
+    pub(crate) passphrase: Option<zeroize::Zeroizing<String>>,
 }
 
 fn parse_anchor_args(args: &[String]) -> Result<AnchorArgs> {
@@ -909,6 +1260,7 @@ fn parse_anchor_args(args: &[String]) -> Result<AnchorArgs> {
         fee,
         resubmit,
         refresh,
+        passphrase: None,
     })
 }
 
@@ -963,6 +1315,7 @@ async fn ensure_anchored(args: &AnchorArgs, package: &Package) -> Result<(String
             request.node_url = Some(args.node_url.clone());
             request.batch_path = Some(batch_path.display().to_string());
             request.fee_override = args.fee;
+            request.passphrase = args.passphrase.clone();
             let submitted = attest_lt_submit(request).await?;
             let state = AnchorState {
                 chain_id: submitted.chain_name,
@@ -1005,10 +1358,71 @@ fn anchor_weight(evidence: &viper_evidence::Evidence) -> (usize, usize) {
     }
 }
 
+/// What `renew anchor` did.
+pub(crate) struct AnchorOutcome {
+    pub(crate) chain_id: String,
+    pub(crate) attestation_id: String,
+    /// The report of the first evidence file checked.
+    pub(crate) report: Report,
+    pub(crate) written: usize,
+    pub(crate) kept: usize,
+    pub(crate) evidence_dir: PathBuf,
+    pub(crate) package_dir: PathBuf,
+}
+
 async fn cmd_anchor(args: &[String]) -> Result<()> {
     let args = parse_anchor_args(args)?;
+    let AnchorOutcome {
+        chain_id,
+        attestation_id: id_hex,
+        report,
+        written,
+        kept,
+        evidence_dir,
+        package_dir,
+    } = anchor_package(&args).await?;
+    if anchor_unverified(&report) {
+        eprintln!("{}", anchor_warning(&report.network.chain_id));
+    }
+    println!("network: {chain_id}");
+    println!("attestation_id: {id_hex}");
+    println!(
+        "anchored in block: {} ({})",
+        report.block.height,
+        unix_seconds_utc(report.block.timestamp_unix_seconds)
+    );
+    println!(
+        "evidence files: {written} written, {kept} kept, under {}",
+        evidence_dir.display()
+    );
+    match &report.anchors {
+        Some(anchors) => println!(
+            "external anchors: window {}..={}, {} time-stamp(s), {} OpenTimestamps proof(s)",
+            anchors.first_height,
+            anchors.last_height,
+            anchors.tsa.len(),
+            anchors.ots.len()
+        ),
+        None => println!(
+            "external anchors: none yet for block {}. If the node anchors its windows outside \
+             the chain, run this command again later: the evidence files are replaced when \
+             the node has more to say.",
+            report.block.height
+        ),
+    }
+    println!(
+        "Check it anywhere, with no node and no network:\n  pqcd renew verify {}",
+        package_dir.display()
+    );
+    Ok(())
+}
+
+/// Everything `renew anchor` does but read its command line and print its
+/// summary: the batch anchored (or found anchored), one checked evidence
+/// file per document written into the package.
+pub(crate) async fn anchor_package(args: &AnchorArgs) -> Result<AnchorOutcome> {
     let package = Package::open(&args.package, args.root.clone())?;
-    let (chain_id, id_hex) = ensure_anchored(&args, &package).await?;
+    let (chain_id, id_hex) = ensure_anchored(args, &package).await?;
     let id: [u8; 32] = hex::decode(&id_hex)
         .ok()
         .and_then(|bytes| bytes.try_into().ok())
@@ -1086,40 +1500,15 @@ async fn cmd_anchor(args: &[String]) -> Result<()> {
         first_report.get_or_insert(report);
     }
     let report = first_report.context("the package has no object")?;
-    if anchor_unverified(&report) {
-        eprintln!("{}", anchor_warning(&report.network.chain_id));
-    }
-    println!("network: {chain_id}");
-    println!("attestation_id: {id_hex}");
-    println!(
-        "anchored in block: {} ({})",
-        report.block.height,
-        unix_seconds_utc(report.block.timestamp_unix_seconds)
-    );
-    println!(
-        "evidence files: {written} written, {kept} kept, under {}",
-        evidence_dir.display()
-    );
-    match &report.anchors {
-        Some(anchors) => println!(
-            "external anchors: window {}..={}, {} time-stamp(s), {} OpenTimestamps proof(s)",
-            anchors.first_height,
-            anchors.last_height,
-            anchors.tsa.len(),
-            anchors.ots.len()
-        ),
-        None => println!(
-            "external anchors: none yet for block {}. If the node anchors its windows outside \
-             the chain, run this command again later: the evidence files are replaced when \
-             the node has more to say.",
-            report.block.height
-        ),
-    }
-    println!(
-        "Check it anywhere, with no node and no network:\n  pqcd renew verify {}",
-        package.dir.display()
-    );
-    Ok(())
+    Ok(AnchorOutcome {
+        chain_id,
+        attestation_id: id_hex,
+        report,
+        written,
+        kept,
+        evidence_dir,
+        package_dir: package.dir.clone(),
+    })
 }
 
 // ── verify ──────────────────────────────────────────────────────────────────
@@ -1172,6 +1561,19 @@ struct PackageOutcome {
     files: Vec<FileOutcome>,
     /// The first verified report, for what is common to the package.
     report: Option<Report>,
+    /// The EU trusted lists of the package, when the scan used them.
+    trust: Option<TrustOutcome>,
+}
+
+/// The trust record of a package and whether its files still support it.
+#[derive(Debug, serde::Serialize)]
+struct TrustOutcome {
+    /// The lists in the package were read and their signatures verified
+    /// again; the classes shown were computed from them in this run.
+    reproduced: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<String>,
+    record: manifest::TrustRecord,
 }
 
 fn anchored_of(generation: u32, report: &Report) -> Anchored {
@@ -1405,7 +1807,22 @@ fn verify_package(
     options: &VerifyOptions,
     only: Option<&[String]>,
 ) -> Result<PackageOutcome> {
+    verify_package_with(package, options, only, &[])
+}
+
+fn verify_package_with(
+    package: &Package,
+    options: &VerifyOptions,
+    only: Option<&[String]>,
+    lotl_certs: &[Vec<u8>],
+) -> Result<PackageOutcome> {
     let manifest = &package.manifest;
+    // The lists the scan relied on, read again from the package: their
+    // signatures are verified here, nothing is taken from the record.
+    let trust_context = manifest
+        .trust
+        .as_ref()
+        .map(|record| trust::TrustContext::from_package(&package.dir, record, lotl_certs));
     // Fingerprints, from the files as they are now.
     let hashes: Vec<std::result::Result<Hashes, String>> = manifest
         .objects
@@ -1542,7 +1959,7 @@ fn verify_package(
         }
 
         // What the bytes just proven carry.
-        let detection = if entry.location == LOCATION_PACKAGE {
+        let mut detection = if entry.location == LOCATION_PACKAGE {
             Detection {
                 role: fixed_role_name(&entry.role),
                 ..Detection::default()
@@ -1573,6 +1990,26 @@ fn verify_package(
                 .or_default()
                 .push(entry.path.clone());
         }
+        match &trust_context {
+            Some(Ok(context)) => {
+                let pool = std::mem::take(&mut detection.certificates);
+                judge_protections(&mut detection.protections, &pool, &|signature, pool| {
+                    context.judge(signature, pool)
+                });
+            }
+            Some(Err(why)) => {
+                judge_protections(&mut detection.protections, &[], &|_, _| {
+                    manifest::TrustEntry {
+                        class: trust::CLASS_NOT_CHECKED.to_string(),
+                        detail: format!(
+                            "the trust record of the package was not reproduced: {why}"
+                        ),
+                        ..manifest::TrustEntry::default()
+                    }
+                });
+            }
+            None => {}
+        }
         outcome.role = detection.role.to_string();
         outcome.statement = Some(statement(
             detection.role,
@@ -1594,6 +2031,14 @@ fn verify_package(
     Ok(PackageOutcome {
         files,
         report: first_report,
+        trust: manifest.trust.clone().map(|record| TrustOutcome {
+            reproduced: matches!(trust_context, Some(Ok(_))),
+            failure: match &trust_context {
+                Some(Err(why)) => Some(why.clone()),
+                _ => None,
+            },
+            record,
+        }),
     })
 }
 
@@ -1631,6 +2076,28 @@ fn print_protection(protection: &Protection) {
                 .map(|d| format!(" ({d})"))
                 .unwrap_or_default()
         );
+        if let Some(entry) = &signature.trust {
+            println!("{indent}  {}", trust::trust_line(entry));
+            println!("{indent}    {}", entry.detail);
+            println!(
+                "{indent}    judged at {} (time from: {})",
+                entry.reference_time, entry.reference_time_source
+            );
+            if let Some(answer) = &entry.revocation {
+                println!(
+                    "{indent}    revocation: {} by {} of {}, signed by {}{}",
+                    answer.status,
+                    answer.source,
+                    answer.produced_at,
+                    answer.signed_by,
+                    answer
+                        .revoked_at
+                        .as_ref()
+                        .map(|at| format!("; revoked on {at}"))
+                        .unwrap_or_default()
+                );
+            }
+        }
     };
     for signature in &protection.signatures {
         print_signature(signature, "      ");
@@ -1737,6 +2204,53 @@ fn print_outcome(outcome: &FileOutcome) {
     }
 }
 
+fn print_trust(trust: &TrustOutcome) {
+    let record = &trust.record;
+    println!(
+        "EU trusted lists, as checked on {} ({}):",
+        record.checked_at, record.mode
+    );
+    let print_list = |what: &str, list: &manifest::ListEntry| {
+        println!(
+            "    {what}: number {}, issued {}, next update {}, {}",
+            list.sequence_number,
+            list.issued,
+            list.next_update.as_deref().unwrap_or("none (closed)"),
+            match &list.path {
+                Some(path) => format!("in the package at {path}"),
+                None => format!("not kept (SHA-256 {})", list.sha256),
+            }
+        );
+    };
+    print_list("list of the lists", &record.lotl);
+    println!("      signer: {}", record.lotl_signer);
+    for list in record.lists.iter().filter(|l| l.path.is_some()) {
+        print_list(&format!("list of {}", list.territory), list);
+    }
+    let others: Vec<&str> = record
+        .lists
+        .iter()
+        .filter(|l| l.path.is_none())
+        .map(|l| l.territory.as_str())
+        .collect();
+    if !others.is_empty() {
+        println!("    also read, no path ended there: {}", others.join(" "));
+    }
+    for failure in &record.lists_not_loaded {
+        println!(
+            "    list of {} NOT USED: {}",
+            failure.territory, failure.reason
+        );
+    }
+    match &trust.failure {
+        None => println!(
+            "    the signatures of the lists in the package verify; the classes below were \
+             computed again from them, offline"
+        ),
+        Some(why) => println!("    NOT REPRODUCED: {why}"),
+    }
+}
+
 fn cmd_verify(args: &[String]) -> Result<()> {
     let dir = PathBuf::from(args.get(3).context(RENEW_USAGE)?);
     let mut root = None;
@@ -1744,6 +2258,7 @@ fn cmd_verify(args: &[String]) -> Result<()> {
     let mut genesis = None;
     let mut bitcoin_headers: Vec<String> = Vec::new();
     let mut tsa_certs: Vec<PathBuf> = Vec::new();
+    let mut lotl_certs: Vec<Vec<u8>> = Vec::new();
     let mut json = false;
     let mut i = 4;
     while i < args.len() {
@@ -1760,6 +2275,7 @@ fn cmd_verify(args: &[String]) -> Result<()> {
             "--genesis" => genesis = Some(PathBuf::from(value)),
             "--bitcoin-header" => bitcoin_headers.push(value.to_string()),
             "--tsa-cert" => tsa_certs.push(PathBuf::from(value)),
+            "--lotl-cert" => lotl_certs.extend(trust::read_certificates(Path::new(value))?),
             _ => bail!("unknown flag: {flag}\n{RENEW_USAGE}"),
         }
         i += 2;
@@ -1804,7 +2320,7 @@ fn cmd_verify(args: &[String]) -> Result<()> {
                 .collect::<Result<_>>()?,
         )
     };
-    let outcome = verify_package(&package, &options, only.as_deref())?;
+    let outcome = verify_package_with(&package, &options, only.as_deref(), &lotl_certs)?;
     let failed = outcome.files.iter().filter(|f| !f.verified).count();
     let unverified_network = outcome.report.as_ref().is_some_and(anchor_unverified);
     if let (true, Some(report)) = (unverified_network, &outcome.report) {
@@ -1817,6 +2333,7 @@ fn cmd_verify(args: &[String]) -> Result<()> {
             "generation": package.manifest.generation,
             "batch_root": package.manifest.batch_root,
             "network_anchor_verified": !unverified_network,
+            "eu_trust": outcome.trust,
             "files": outcome.files,
         });
         println!(
@@ -1830,6 +2347,9 @@ fn cmd_verify(args: &[String]) -> Result<()> {
             package.manifest.objects.len(),
             package.manifest.batch_root
         );
+        if let Some(trust) = &outcome.trust {
+            print_trust(trust);
+        }
         for file in &outcome.files {
             print_outcome(file);
         }

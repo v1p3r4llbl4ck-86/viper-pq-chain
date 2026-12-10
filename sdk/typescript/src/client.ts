@@ -12,16 +12,23 @@ import {
   type ArchivalRecord,
   type ArchivalRecordSummary,
   type Attestation,
+  type AttestationFilter,
   type AttestationSummary,
   type Block,
   type ChainStatus,
   type FeeMarket,
   type FeeMarketDimension,
+  type GovernanceParameters,
+  type Page,
+  type PageOptions,
+  type ProofAnchor,
   type ProposalSummary,
   type ProposalVotes,
   type SigClass,
   type SubmitTxResponse,
   type Transaction,
+  type TransactionFilter,
+  type TransactionSummary,
   type Validator,
   type ValidatorDetail,
 } from "./types.js";
@@ -271,6 +278,73 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
+function parseTransactionSummary(d: Json): TransactionSummary {
+  return {
+    txHash: d.tx_hash,
+    blockHeight: d.block_height,
+    txIndex: d.tx_index,
+    sender: d.sender,
+    msgType: d.msg_type,
+    opType: d.op_type ?? null,
+    status: d.status ?? "",
+  };
+}
+
+function parsePage<T>(d: Json, parse: (item: Json) => T): Page<T> {
+  const pagination = d.meta?.pagination ?? {};
+  const index = d.meta?.index ?? {};
+  return {
+    items: (d.data as Json[]).map(parse),
+    nextCursor: pagination.next_cursor ?? null,
+    limit: pagination.limit ?? 0,
+    firstHeight: index.first_height ?? 0,
+    indexHeight: index.height ?? 0,
+  };
+}
+
+function parseProofAnchor(d: Json): ProofAnchor {
+  return {
+    anchorId: d.anchor_id,
+    claimer: d.claimer,
+    claimType: d.claim_type,
+    claimTypeName: d.claim_type_name ?? null,
+    assetIdHash: d.asset_id_hash,
+    proofHash: d.proof_hash,
+    schemaId: d.schema_id ?? null,
+    anchorHeight: d.anchor_height,
+  };
+}
+
+function parseGovernanceParameters(d: Json): GovernanceParameters {
+  return {
+    height: d.height,
+    rulesVersion: d.rules_version,
+    blockGasLimit: d.block_gas_limit == null ? null : parseVenom(d.block_gas_limit),
+    burnRateBps: d.burn_rate_bps ?? null,
+    algorithms: ((d.algorithms ?? []) as Json[]).map(parseAlgorithm),
+    hashes: d.hashes ?? [],
+    slashingVerifiers: d.slashing_verifiers ?? [],
+    pendingUpgrades: d.pending_upgrades ?? [],
+    lastChangedBy: d.last_changed_by ?? {},
+  };
+}
+
+/** Query string of a list request; `undefined` values are left out. */
+function listQuery(page: PageOptions, filters: Record<string, string | number | undefined>): string {
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined) parts.push(`${key}=${encodeURIComponent(String(value))}`);
+  }
+  if (page.limit !== undefined) {
+    if (!Number.isInteger(page.limit) || page.limit < 1) {
+      throw new Error(`limit must be a positive integer, got ${String(page.limit)}`);
+    }
+    parts.push(`limit=${page.limit}`);
+  }
+  if (page.cursor !== undefined) parts.push(`cursor=${encodeURIComponent(page.cursor)}`);
+  return parts.length > 0 ? `?${parts.join("&")}` : "";
+}
+
 function assertUint(value: number, label: string, max = Number.MAX_SAFE_INTEGER): void {
   if (!Number.isInteger(value) || value < 0 || value > max) {
     throw new Error(`${label} must be an integer in [0, ${max}], got ${String(value)}`);
@@ -356,6 +430,87 @@ export class ViperClient {
   async getAccountAttestations(address: string): Promise<AttestationSummary[]> {
     const d = await this.get(`/v1/accounts/${normalizeHex32(address, "address")}/attestations`);
     return (data(d) as Json[]).map(parseAttestationSummary);
+  }
+
+  /**
+   * One page of finalized transactions, latest first (`GET /v1/txs`).
+   * `limit` is at most 100 (default 50); pass the `nextCursor` of a page as
+   * `cursor` for the next one. A node whose list index is not built answers
+   * 503 (`code === "LIST_INDEX_UNAVAILABLE"`).
+   */
+  async listTransactions(
+    filter: TransactionFilter = {},
+    page: PageOptions = {}
+  ): Promise<Page<TransactionSummary>> {
+    if (filter.height !== undefined) assertUint(filter.height, "height");
+    if (filter.msgType !== undefined) assertUint(filter.msgType, "msgType", 0xffff);
+    const query = listQuery(page, {
+      sender: filter.sender === undefined ? undefined : normalizeHex32(filter.sender, "sender"),
+      height: filter.height,
+      msg_type: filter.msgType,
+    });
+    return parsePage(await this.get(`/v1/txs${query}`), parseTransactionSummary);
+  }
+
+  /** Every transaction `listTransactions` would page through, following the cursor. */
+  async *iterTransactions(
+    filter: TransactionFilter = {},
+    limit?: number
+  ): AsyncGenerator<TransactionSummary> {
+    let cursor: string | undefined;
+    do {
+      const page = await this.listTransactions(filter, { limit, cursor });
+      yield* page.items;
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+  }
+
+  /**
+   * One page of attestations, latest first (`GET /v1/attestations`). The
+   * status filter is the status at the tip. Paging as in `listTransactions`.
+   */
+  async listAttestations(
+    filter: AttestationFilter = {},
+    page: PageOptions = {}
+  ): Promise<Page<AttestationSummary>> {
+    if (filter.attestationType !== undefined) {
+      assertUint(filter.attestationType, "attestationType", 0xffff);
+    }
+    if (filter.status !== undefined && filter.status !== "active" && filter.status !== "revoked") {
+      throw new Error(`status must be "active" or "revoked"`);
+    }
+    const query = listQuery(page, {
+      attester:
+        filter.attester === undefined ? undefined : normalizeHex32(filter.attester, "attester"),
+      subject: filter.subject === undefined ? undefined : normalizeHex32(filter.subject, "subject"),
+      attestation_type: filter.attestationType,
+      status: filter.status,
+    });
+    return parsePage(await this.get(`/v1/attestations${query}`), parseAttestationSummary);
+  }
+
+  /** Every attestation `listAttestations` would page through. */
+  async *iterAttestations(
+    filter: AttestationFilter = {},
+    limit?: number
+  ): AsyncGenerator<AttestationSummary> {
+    let cursor: string | undefined;
+    do {
+      const page = await this.listAttestations(filter, { limit, cursor });
+      yield* page.items;
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+  }
+
+  /** A proof anchor by id, the hash of its `proof_anchor` transaction (`GET /v1/anchors/{anchor_id}`). */
+  async getProofAnchor(anchorId: string): Promise<ProofAnchor> {
+    const id = normalizeHex32(anchorId, "anchorId");
+    return parseProofAnchor(data(await this.get(`/v1/anchors/${id}`)));
+  }
+
+  /** What governance can change, as it is at the tip (`GET /v1/governance/parameters`). */
+  async getGovernanceParameters(): Promise<GovernanceParameters> {
+    return parseGovernanceParameters(data(await this.get("/v1/governance/parameters")));
   }
 
   /** An attestation by id. Long-lived ones carry `longTerm`. */

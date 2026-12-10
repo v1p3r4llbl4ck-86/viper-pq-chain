@@ -142,6 +142,8 @@ pub struct CertificateInfo {
     pub signature_family: AlgorithmFamily,
     /// SHA-256 of the certificate (DER).
     pub sha256: [u8; 32],
+    /// The certificate itself (DER), for a caller that looks it up elsewhere.
+    pub der: Vec<u8>,
 }
 
 /// The statement of an RFC 3161 `TSTInfo`.
@@ -375,6 +377,7 @@ fn certificate_info_of(cert: &Cert<'_>) -> CertificateInfo {
         signature_algorithm,
         signature_family,
         sha256: sha256(cert.der),
+        der: cert.der.to_vec(),
     }
 }
 

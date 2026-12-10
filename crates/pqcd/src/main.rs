@@ -27,6 +27,8 @@
 //!   check an evidence file with no node and no network, against the network genesis alone
 //! - `pqcd anchor run|upgrade|status <node-config.json>` — anchor the block windows of a
 //!   node outside the chain (OpenTimestamps, RFC 3161), by hand (ADR-081)
+//! - `pqcd lists reindex <node-config.json>` — rebuild the list index behind `GET /v1/txs` and
+//!   `GET /v1/attestations` from the stored blocks, node stopped
 //! - `pqcd evidence reindex <node-config.json>` — rebuild the validator-set history index
 //!   of a stopped node (needed once on a node whose chain data predates the index)
 //! - `pqcd renew scan <dir|file>... --out <package>` / `renew anchor <package> --wallet <keystore> --node <url>` /
@@ -38,6 +40,9 @@
 //! - `pqcd print stamp <original.pdf> --evidence <file> --out <printable.pdf>` / `print qr --evidence <file> --out <file.svg>` /
 //!   `print check <qr-url> [--file <copy>]` — the QR on a printed document that points at the attestation of its
 //!   digital original, and the check of what such a QR says (specs/print-qr.md)
+//! - `pqcd gui [<keystore>] [--node <url>] [--port <n>] [--no-open]` — a page in the browser of this computer
+//!   (127.0.0.1 only) to seal a file, verify a file, print its QR and renew a folder, for people who do not
+//!   use a terminal (docs/gui.md, ADR-087)
 //! - `pqcd version`                     — print version
 
 use anyhow::{bail, Context, Result};
@@ -168,9 +173,11 @@ async fn main() -> Result<()> {
         },
         Some("batch") => cmd_batch(&args).await,
         Some("evidence") => cli::evidence::cmd_evidence(&args).await,
+        Some("lists") => cli::lists::cmd_lists(&args),
         Some("renew") => cli::renew::cmd_renew(&args).await,
         Some("export") => cli::export::cmd_export(&args).await,
         Some("print") => cli::print::cmd_print(&args).await,
+        Some("gui") => cli::gui::cmd_gui(&args).await,
         Some("anchor") => cli::anchor::cmd_anchor(&args).await,
         Some("wallet") => {
             match args.get(2).map(String::as_str) {
@@ -192,10 +199,16 @@ async fn main() -> Result<()> {
                 Some("rotate-consensus-key") => cmd_wallet_rotate_consensus_key(&args).await,
                 Some("rotate-peer-id") => cmd_wallet_rotate_peer_id(&args).await,
                 Some("lt-key-add") => cmd_wallet_lt_key_add(&args).await,
+                Some("hybrid-key-add") => cmd_wallet_hybrid_key_add(&args).await,
+                Some("register-classical-key") => {
+                    cmd_wallet_register_classical_key(&args).await
+                }
+                Some("hybrid-status") => cmd_wallet_hybrid_status(&args).await,
                 Some("attest-lt") => cmd_wallet_attest_lt(&args).await,
+                Some("attest") => cmd_wallet_attest(&args).await,
                 Some("kem-init") => cmd_wallet_kem_init(&args),
                 Some("libp2p-init") => cmd_wallet_libp2p_init(&args),
-                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|submit-evidence|register-validator|rotate-consensus-key|rotate-peer-id|lt-key-add|attest-lt|kem-init|libp2p-init>"),
+                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|submit-evidence|register-validator|rotate-consensus-key|rotate-peer-id|register-classical-key|hybrid-status|lt-key-add|hybrid-key-add|attest|attest-lt|kem-init|libp2p-init>"),
             }
         }
         Some("version") | None => {
@@ -206,7 +219,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, export, faucet-serve, fork-digest, keygen, keystore, migrate-store, peer-id, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, export, faucet-serve, fork-digest, gui, keygen, keystore, lists, migrate-store, peer-id, print, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }

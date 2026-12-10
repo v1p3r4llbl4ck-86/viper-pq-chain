@@ -12,7 +12,7 @@ SPDX-FileCopyrightText = "2026 Alberto Galassi"
 SPDX-License-Identifier = "CC-BY-4.0"
 
 [[annotations]]
-path = ["sdk/**", "tests/acvp/**", "crates/pqc-crypto/**", "crates/pqc-types/**", "crates/pqc-tx/**", "crates/pqc-tsa/**", "crates/pqc-light-client/**", "crates/pqc-keystore/**", "crates/viper-evidence/**", "crates/viper-export/**"]
+path = ["sdk/**", "tests/acvp/**", "crates/pqc-crypto/**", "crates/pqc-types/**", "crates/pqc-tx/**", "crates/pqc-tsa/**", "crates/pqc-light-client/**", "crates/pqc-keystore/**", "crates/viper-evidence/**", "crates/viper-export/**", "crates/viper-trustlist/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Alberto Galassi"
 SPDX-License-Identifier = "Apache-2.0"

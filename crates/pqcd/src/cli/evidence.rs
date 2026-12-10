@@ -98,15 +98,15 @@ fn parse_fetch_args(args: &[String]) -> Result<FetchArgs> {
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct VerifyArgs {
-    evidence: PathBuf,
-    file: Option<PathBuf>,
-    fingerprint: Option<String>,
-    genesis: Option<PathBuf>,
-    bitcoin_headers: Vec<String>,
-    tsa_certs: Vec<PathBuf>,
-    json: bool,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct VerifyArgs {
+    pub(crate) evidence: PathBuf,
+    pub(crate) file: Option<PathBuf>,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) genesis: Option<PathBuf>,
+    pub(crate) bitcoin_headers: Vec<String>,
+    pub(crate) tsa_certs: Vec<PathBuf>,
+    pub(crate) json: bool,
 }
 
 /// Arguments of `pqcd evidence verify` (`args[0..3]` = `pqcd evidence
@@ -218,7 +218,7 @@ pub(crate) fn read_tsa_certs(paths: &[PathBuf]) -> Result<Vec<Vec<u8>>> {
 
 /// Why `pqcd evidence verify` did not end in a verified report.
 #[derive(Debug)]
-enum VerifyFailure {
+pub(crate) enum VerifyFailure {
     /// The command line or a file beside the evidence is unusable.
     Usage(anyhow::Error),
     /// The evidence failed a check.
@@ -227,7 +227,7 @@ enum VerifyFailure {
 
 /// Everything `pqcd evidence verify` does before printing. Reads local
 /// files only.
-fn run_verify(args: &VerifyArgs) -> std::result::Result<Report, VerifyFailure> {
+pub(crate) fn run_verify(args: &VerifyArgs) -> std::result::Result<Report, VerifyFailure> {
     let genesis = match &args.genesis {
         Some(path) => Some(
             GenesisFile::from_path(path)
@@ -399,6 +399,37 @@ pub(crate) async fn fetch_evidence(node: &str, id: &[u8; 32]) -> Result<Evidence
     Ok(evidence)
 }
 
+/// The evidence of an attestation as a node gives it, with the batch proof of
+/// one document put inside when there is one, and checked: the node is not
+/// trusted, so what it sent is verified before anyone keeps it.
+pub(crate) async fn fetch_checked_evidence(
+    node: &str,
+    id: &[u8; 32],
+    proof: Option<BatchProofFile>,
+) -> Result<(Evidence, Report)> {
+    check_fetched(fetch_evidence(node, id).await?, proof)
+}
+
+/// What a node sent, with the batch proof of one document put inside when
+/// there is one, verified offline before it is kept.
+pub(crate) fn check_fetched(
+    mut evidence: Evidence,
+    proof: Option<BatchProofFile>,
+) -> Result<(Evidence, Report)> {
+    evidence.batch_proof = proof;
+    let report = verify(&evidence, &VerifyOptions::default()).map_err(|e| {
+        anyhow!("the evidence the node sent does not verify ({e}); nothing was written")
+    })?;
+    Ok((evidence, report))
+}
+
+/// An evidence file as it is written to disk.
+pub(crate) fn evidence_text(evidence: &Evidence) -> Result<String> {
+    let mut text = serde_json::to_string_pretty(evidence).context("failed to encode evidence")?;
+    text.push('\n');
+    Ok(text)
+}
+
 async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
     let parsed = parse_fetch_args(args)?;
     let proof = parsed
@@ -407,17 +438,8 @@ async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
         .map(read_batch_proof)
         .transpose()?;
     let id = resolve_attestation(parsed.attestation.as_deref(), proof.as_ref())?;
-    let mut evidence = fetch_evidence(&parsed.node, &id).await?;
-    evidence.batch_proof = proof;
-
-    // The node is not trusted: what it sent is checked before it is kept.
-    let report = verify(&evidence, &VerifyOptions::default()).map_err(|e| {
-        anyhow!("the evidence the node sent does not verify ({e}); nothing was written")
-    })?;
-
-    let mut text = serde_json::to_string_pretty(&evidence).context("failed to encode evidence")?;
-    text.push('\n');
-    std::fs::write(&parsed.out, text)
+    let (evidence, report) = fetch_checked_evidence(&parsed.node, &id, proof).await?;
+    std::fs::write(&parsed.out, evidence_text(&evidence)?)
         .with_context(|| format!("failed to write {}", parsed.out.display()))?;
 
     if anchor_unverified(&report) {

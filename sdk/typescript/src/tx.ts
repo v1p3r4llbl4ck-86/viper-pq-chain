@@ -21,7 +21,7 @@ const U128_MAX = (1n << 128n) - 1n;
  * Encode an unsigned integer head (major type + argument) per RFC 8949 §3.
  * Emits the shortest form for the given value.
  */
-function encodeUnsignedHead(majorType: number, value: bigint): Uint8Array {
+export function encodeUnsignedHead(majorType: number, value: bigint): Uint8Array {
   if (value < 0n) {
     throw new Error(`CBOR head argument must be non-negative, got ${value}`);
   }
@@ -60,7 +60,7 @@ function encodeUnsignedHead(majorType: number, value: bigint): Uint8Array {
 }
 
 /** Encode a CBOR byte string (major type 2). */
-function encodeBytes(data: Uint8Array): Uint8Array {
+export function encodeBytes(data: Uint8Array): Uint8Array {
   const head = encodeUnsignedHead(2, BigInt(data.length));
   const out = new Uint8Array(head.length + data.length);
   out.set(head, 0);
@@ -69,7 +69,7 @@ function encodeBytes(data: Uint8Array): Uint8Array {
 }
 
 /** Encode a CBOR unsigned integer (major type 0). */
-function encodeUint(value: bigint): Uint8Array {
+export function encodeUint(value: bigint): Uint8Array {
   if (value < 0n) {
     throw new Error(`CBOR uint must be non-negative, got ${value}`);
   }
@@ -80,7 +80,7 @@ function encodeUint(value: bigint): Uint8Array {
 }
 
 /** Concatenate Uint8Array chunks. */
-function concatBytes(chunks: Uint8Array[]): Uint8Array {
+export function concatBytes(chunks: Uint8Array[]): Uint8Array {
   let total = 0;
   for (const c of chunks) total += c.length;
   const out = new Uint8Array(total);

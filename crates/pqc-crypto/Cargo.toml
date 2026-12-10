@@ -21,7 +21,9 @@ stub-verifier = []
 serde = []
 # Real ML-DSA backend (FIPS 204). Enables MlDsaVerifier.
 # Off by default so downstream crates can build without the extra dep tree in test/CI.
-ml-dsa-backend = ["dep:ml-dsa", "dep:getrandom"]
+# Since ADR-088 it also carries the composite ML-DSA-65 + ECDSA P-384
+# signature (`composite`): the same consumers verify both.
+ml-dsa-backend = ["dep:ml-dsa", "dep:getrandom", "dep:p384", "dep:sha2"]
 # Real SLH-DSA backend (FIPS 205). Enables slh_dsa_sha2_128s_* helpers.
 slh-dsa-backend = ["dep:slh-dsa", "dep:rand-core-06"]
 # Full post-quantum verifier: ML-DSA + SLH-DSA dispatch. Enables PqVerifier.
@@ -50,6 +52,19 @@ optional = true
 package = "rand_core"
 version = "0.6"
 features = ["getrandom"]
+optional = true
+
+# Classical half of the composite signature (ADR-088): ECDSA on NIST P-384,
+# and SHA-512 for the composite message representative. Same lines as
+# `pqc-tsa` and `viper-trustlist`.
+[dependencies.p384]
+version = "0.14"
+default-features = false
+features = ["ecdsa", "std"]
+optional = true
+
+[dependencies.sha2]
+version = "0.11"
 optional = true
 
 [dependencies.ml-kem]

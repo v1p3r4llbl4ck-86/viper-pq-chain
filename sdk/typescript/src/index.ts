@@ -1,8 +1,9 @@
 /**
  * @v1p3r4llbl4ck/sdk — TypeScript SDK for Viper PQ Chain.
  *
- * Read client for the node's REST API, a minimum-fee estimate and the
- * `token_transfer` payload encoder. No runtime dependencies.
+ * Read client for the node's REST API, a minimum-fee estimate, the
+ * `token_transfer` payload encoder and the attestation payload encoders
+ * (long-lived profile by default). No runtime dependencies.
  *
  * ```ts
  * import { ViperClient, TESTNET_API_URL } from "@v1p3r4llbl4ck/sdk";
@@ -18,6 +19,19 @@
  */
 
 export { ViperClient, SDK_VERSION, bytesToBase64 } from "./client.js";
+export {
+  COSIG_ALG_SLH_DSA_SHAKE_192S,
+  DEFAULT_FINGERPRINT_ALG,
+  FINGERPRINT_ALGS,
+  MSG_TYPE_ATTESTATION_CREATE,
+  MSG_TYPE_ATTESTATION_CREATE_LT,
+  attestationCosigPreimage,
+  encodeAttestationPayload,
+  encodeShortAttestationPayload,
+  fingerprint,
+  sha3,
+} from "./attest.js";
+export type { AttestationFields, FingerprintAlg, ShortAttestationFields } from "./attest.js";
 export type { ViperClientOptions } from "./client.js";
 export { FeeCalculator } from "./fee.js";
 export type { FeeEstimateOptions } from "./fee.js";
@@ -35,6 +49,7 @@ export type {
   ArchivalRecord,
   ArchivalRecordSummary,
   Attestation,
+  AttestationFilter,
   AttestationSummary,
   Block,
   ChainStatus,
@@ -43,15 +58,21 @@ export type {
   FeeMarket,
   FeeMarketDimension,
   FeeParams,
+  GovernanceParameters,
   Hash,
   KeyEntry,
   LongTermProfile,
+  Page,
+  PageOptions,
+  ProofAnchor,
   ProposalSummary,
   ProposalVotes,
   SigClass,
   SubmitTxResponse,
   TimestampAnchor,
   Transaction,
+  TransactionFilter,
+  TransactionSummary,
   Validator,
   ValidatorDetail,
   VoteRecord,

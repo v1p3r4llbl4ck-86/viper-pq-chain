@@ -17,6 +17,7 @@ pub mod consensus_msg;
 pub mod consensus_rotation;
 pub mod fork;
 pub mod governance;
+pub mod hybrid;
 pub mod keyset;
 pub mod multisig;
 pub mod proof_anchor;
@@ -47,6 +48,10 @@ pub use consensus_msg::{
 pub use consensus_rotation::ConsensusKeyRotation;
 pub use fork::{ForkDigest, FORK_DIGEST_DOMAIN, VIPER_FORK_VERSION_V1};
 pub use governance::{AddHashProposal, GovernanceProposalType, GovernanceReceipt, PendingUpgrade};
+pub use hybrid::{
+    classical_key_registration_preimage, RegisterClassicalKeyPayload, ValidatorClassicalKey,
+    CLASSICAL_KEY_REGISTRATION_DOMAIN, MAX_RETIRED_CLASSICAL_KEYS,
+};
 pub use keyset::{KeyEntry, KeySet, KeyStatus};
 pub use multisig::{
     MultisigAccountState, MultisigDecodeError, MultisigMember, MultisigPolicy, MultisigWitness,
@@ -55,9 +60,9 @@ pub use proof_anchor::{claim_type_name, is_supported_claim_type, AnchorId, Proof
 pub use receipt::{compute_receipts_root, receipt_hash, Receipt};
 pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
-    builtin_schedule, HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule,
-    MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2, RULES_VERSION_V3,
-    RULES_VERSION_V4,
+    builtin_schedule, hybrid_consensus, HeaderVersionError, ScheduleError, Upgrade,
+    UpgradeSchedule, MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2,
+    RULES_VERSION_V3, RULES_VERSION_V4, RULES_VERSION_V5, RULES_VERSION_V6,
 };
 pub use validator::{
     ValidatorRecord, ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_ACTIVATION_PERIOD_BLOCKS,

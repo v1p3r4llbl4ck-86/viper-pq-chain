@@ -308,8 +308,7 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
     // off-runtime in Phase 2.
     struct LocalSigner {
         committee_index: u8,
-        sig_alg_id: pqc_crypto::AlgId,
-        seed: [u8; 32],
+        signer: LocalCommitSigner,
     }
     /// Swarm handle, chain id, header to attest, local committee signers and
     /// the chain's fork digest: what phase 2 needs, read under one lock.
@@ -370,10 +369,24 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
                 .enumerate()
                 .filter_map(|(committee_idx, &orig_idx)| {
                     let addr = validators_vec.get(orig_idx)?.0;
-                    keystore.get(&addr).map(|entry| LocalSigner {
-                        committee_index: committee_idx as u8,
+                    let entry = keystore.get(&addr)?;
+                    let signer = LocalCommitSigner {
+                        validator_address: addr.to_vec(),
                         sig_alg_id: entry.sig_alg_id,
-                        seed: entry.commit_seed,
+                        commit_seed: entry.commit_seed,
+                        classical_seed: None,
+                    };
+                    // The attestation of a header of rules version 6 is
+                    // composite (ADR-088); a member that cannot sign one
+                    // attests nothing.
+                    let signer = if pqc_types::hybrid_consensus(header.header_version) {
+                        signer.into_hybrid(&guard.state, &keystore).ok()?
+                    } else {
+                        signer
+                    };
+                    Some(LocalSigner {
+                        committee_index: committee_idx as u8,
+                        signer,
                     })
                 })
                 .collect();
@@ -403,12 +416,10 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
             let header_root = compact.header_root(fork_digest);
             let mut atts = Vec::with_capacity(signers.len());
             for signer in signers {
-                let sig = pqc_crypto::ml_dsa_sign_with_seed_hedged(
-                    signer.sig_alg_id,
-                    &signer.seed,
-                    &preimage,
-                )
-                .context("light-client ML-DSA signing failed")?;
+                let sig = signer
+                    .signer
+                    .sign_consensus(&preimage)
+                    .context("light-client attestation signing failed")?;
                 atts.push(LightClientAttestation {
                     epoch: compact.epoch,
                     header_root,
@@ -585,9 +596,24 @@ pub(super) async fn handle_inbound_light_client_attestation(
                 select_committee(&compact.state_root, compact.epoch, &stakes)
                     .into_iter()
                     .filter_map(|i| active.get(i))
-                    .map(|v| CommitteeKey {
-                        alg_id: v.consensus_alg_id,
-                        public_key: v.consensus_pk.clone(),
+                    .map(|v| {
+                        // The header's own rules decide (ADR-088): from
+                        // version 6 the attestation is composite. A member
+                        // without a key under those rules keeps its index
+                        // and can verify nothing.
+                        match guard.state.consensus_verification_key(
+                            &v.operator,
+                            pqc_types::hybrid_consensus(compact.header_version),
+                        ) {
+                            Ok(key) => CommitteeKey {
+                                alg_id: key.alg_id,
+                                public_key: key.bytes,
+                            },
+                            Err(_) => CommitteeKey {
+                                alg_id: pqc_crypto::AlgId::MlDsa65EcdsaP384,
+                                public_key: Vec::new(),
+                            },
+                        }
                     })
                     .collect();
             known = Some((compact, committee, height == tip));
@@ -1054,12 +1080,22 @@ pub(super) async fn handle_inbound_precommit(
         step,
         &vote.block_hash,
     );
-    let pk = pqc_crypto::PublicKey {
-        alg_id: record.consensus_alg_id,
-        bytes: record.consensus_pk.clone(),
+    // The key of the vote's own height: from rules version 6 the
+    // composite one (ADR-088). A voter with no key under those rules has
+    // signed nothing valid.
+    let Some(pk) =
+        consensus_message_key(&guard.config, &guard.state, &record.operator.0, vote.height)
+    else {
+        tracing::warn!(
+            voter = %hex::encode(voter_addr_bytes),
+            height = vote.height,
+            "consensus vote from a validator with no classical key registered: under \
+             rules version 6 it cannot vote"
+        );
+        return GossipVerdict::Ignore;
     };
     let sig = pqc_crypto::Signature {
-        alg_id: record.consensus_alg_id,
+        alg_id: pk.alg_id,
         bytes: vote.signature.clone(),
     };
     use pqc_crypto::sign::SignatureVerifier;
@@ -1222,7 +1258,7 @@ pub(super) async fn handle_inbound_proposal(
     {
         return GossipVerdict::Reject;
     }
-    let (record, fork_digest) = {
+    let (pk, fork_digest) = {
         let guard = state.lock().await;
         let tip = guard.disk.height();
         if proposal.height <= tip
@@ -1252,7 +1288,15 @@ pub(super) async fn handle_inbound_proposal(
         else {
             return GossipVerdict::Ignore;
         };
-        (record, guard.state.fork_digest())
+        let Some(pk) = consensus_message_key(
+            &guard.config,
+            &guard.state,
+            &record.operator.0,
+            proposal.height,
+        ) else {
+            return GossipVerdict::Ignore;
+        };
+        (pk, guard.state.fork_digest())
     };
     let preimage = pqc_consensus::proposal_preimage(
         &fork_digest,
@@ -1263,12 +1307,8 @@ pub(super) async fn handle_inbound_proposal(
             .map_or(-1, |r| i32::try_from(r).unwrap_or(i32::MAX)),
         &proposal.block_hash,
     );
-    let pk = pqc_crypto::PublicKey {
-        alg_id: record.consensus_alg_id,
-        bytes: record.consensus_pk.clone(),
-    };
     let sig = pqc_crypto::Signature {
-        alg_id: record.consensus_alg_id,
+        alg_id: pk.alg_id,
         bytes: proposal.signature.clone(),
     };
     use pqc_crypto::sign::SignatureVerifier;

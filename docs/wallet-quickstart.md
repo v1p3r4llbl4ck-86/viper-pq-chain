@@ -153,8 +153,10 @@ active from height: 1234 (now 1224)
 A new key becomes active a few blocks later (about a minute). Then:
 
 ```bash
-pqcd wallet attest-lt wallet.json --node https://pqchain.agwswebconsulting.it --file contract.pdf
+pqcd wallet attest wallet.json --node https://pqchain.agwswebconsulting.it --file contract.pdf
 ```
+
+(`pqcd wallet attest-lt` is the same command under its older name.)
 
 ```text
 fingerprint (sha3-384): ec01…
@@ -167,6 +169,21 @@ included in a block
 `GET /v1/attestations/<attestation_id>` returns the record. The file never leaves your machine:
 only its fingerprint is sent. `--hash` picks SHA-384, SHA3-512 or SHA-512 instead of SHA3-384;
 `--fingerprint <hex>` takes a fingerprint you computed yourself.
+
+**The long-lived profile is the default, everywhere.** `pqcd wallet attest`, `pqcd batch`,
+`pqcd renew` and the encoders of the SDKs write a fingerprint of 384 bits or more with two
+signatures. The chain also has a short attestation (`attestation_create`: a 256-bit hash and the
+ML-DSA signature alone, smaller and cheaper); it is written only when asked for by name:
+
+```bash
+pqcd wallet attest wallet.json --node <url> --file note.txt --short-hash
+```
+
+The command prints a warning, and with reason: for evidence that must hold for more than twenty
+years ETSI TS 119 312 asks for 384 bits or more, and one signature rests on one algorithm. A
+short attestation cannot be printed as a QR (`pqcd print`), because it names no hash function a
+reader could repeat. In the SDKs the short encoder refuses to run without
+`accept_256_bit_hash=True` (Python) or `accept256BitHash: true` (TypeScript).
 
 This costs about thirty times an ordinary transaction, by design: the SLH-DSA signature is 16 KB
 and its verification is the expensive kind. Test coins are free; the price is there so the
@@ -242,6 +259,28 @@ against the network genesis and prints, per file, a sentence such as
    2024-03-01T09:30:00Z by the signer's own clock, existed no later than 2026-12-08T14:02:11Z
    (block 81234 of viper-testnet-7), proven with ML-DSA-65 + SLH-DSA-SHAKE-192s, independent of RSA.
 ```
+
+**Who signed, according to the EU trusted lists** (from v0.16.0). By default the manifest says
+only that a signature matches the certificate inside the file. With `--eu-trust`, `scan` also
+answers whether that certificate comes from a trust service a Member State lists:
+
+```bash
+pqcd renew scan ./archive --out ./renewal-2026 --eu-trust
+```
+
+It downloads the EU list of the lists and the national lists it needs, verifies their XML
+signatures, builds the path from each signer certificate to a listed service, reads the status
+of that service at the time of the signature, and asks the issuer whether the certificate was
+revoked (OCSP, then CRL). Each signature gets a class: `eu-trusted-qualified`, `eu-trusted`,
+`revocation-unchecked`, `revoked`, `service-not-approved`, `certificate-not-valid-at-time`,
+`chain-not-trusted`, `signature-invalid` or `not-checked`, with the reason beside it. The lists
+and the revocation answers that were used go into the package (`trust/`) and into the batch, so
+`pqcd renew verify` works the class out again with no network, years later, and says if it is
+no longer the one the manifest records. `--offline` uses only the lists already in the cache
+(`--trust-cache <dir>`) and checks no revocation: the class then stops at
+`revocation-unchecked`. The signer of the list of the lists is pinned in the binary;
+`--lotl-cert <pem>` replaces the pin. This is a technical check against the lists, not the
+validation report of a qualified validation service: see `specs/renewal.md`, "EU trusted lists".
 
 Change one byte of a file and `verify` fails naming it. Useful flags: `--copy` on `scan` puts
 the documents inside the package; `--root <dir>` on `verify` says where the archive is now;

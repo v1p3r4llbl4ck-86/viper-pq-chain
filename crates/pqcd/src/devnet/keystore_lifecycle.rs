@@ -283,6 +283,7 @@ pub(super) fn snapshot_block_signers(
                     validator_address: addr.to_vec(),
                     sig_alg_id: entry.sig_alg_id,
                     commit_seed: entry.commit_seed,
+                    classical_seed: None,
                 }),
                 None => {
                     // Distinguish two failure modes for the operator:
@@ -344,6 +345,7 @@ pub(super) fn local_commit_signer_from_config(
         )?,
         sig_alg_id,
         commit_seed,
+        classical_seed: None,
     })
 }
 

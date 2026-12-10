@@ -255,6 +255,310 @@ async fn local_tsa() -> (String, tokio::task::JoinHandle<()>) {
     (url, server)
 }
 
+macro_rules! trust_fixture {
+    ($name:literal) => {
+        include_bytes!(concat!("../../viper-trustlist/tests/fixtures/", $name)).as_slice()
+    };
+}
+
+/// The toy trusted lists of `viper-trustlist/tests/fixtures` and the
+/// responders of their toy CAs, on a local port.
+async fn local_trust_services() -> String {
+    use viper_trustlist::{revocation::ocsp_request, x509::Certificate};
+    let cert = |der: &[u8]| Certificate::parse(der).expect("certificate");
+    let for_revoked = ocsp_request(
+        &cert(trust_fixture!("signer-revoked.der")),
+        &cert(trust_fixture!("qca.der")),
+    )
+    .expect("request");
+    let for_qualified = ocsp_request(
+        &cert(trust_fixture!("signer-qualified.der")),
+        &cert(trust_fixture!("qca-sub.der")),
+    )
+    .expect("request");
+    let app = axum::Router::new()
+        .route(
+            "/lotl.xml",
+            axum::routing::get(|| async { trust_fixture!("lotl.xml") }),
+        )
+        .route(
+            "/tsl-xx.xml",
+            axum::routing::get(|| async { trust_fixture!("tsl-xx.xml") }),
+        )
+        .route(
+            "/qca",
+            axum::routing::post(move |body: axum::body::Bytes| async move {
+                if body.as_ref() == for_revoked.as_slice() {
+                    Ok(trust_fixture!("ocsp-revoked.der"))
+                } else {
+                    Err(axum::http::StatusCode::BAD_REQUEST)
+                }
+            }),
+        )
+        .route(
+            "/sub",
+            axum::routing::post(move |body: axum::body::Bytes| async move {
+                if body.as_ref() == for_qualified.as_slice() {
+                    Ok(trust_fixture!("ocsp-qualified-good.der"))
+                } else {
+                    Err(axum::http::StatusCode::BAD_REQUEST)
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let base = format!("http://{}/", listener.local_addr().expect("address"));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    base
+}
+
+/// `renew scan --eu-trust`: the signers looked up in the (toy) trusted
+/// lists, the lists anchored with the documents, the classes shown again by
+/// an offline `verify`, and the package renewed.
+async fn trusted_lists(dir: &TempDir, wallet: &Path, api: &str) {
+    let root = dir.path().join("signed");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("qualified.p7m"),
+        trust_fixture!("signed-qualified.p7m"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("revoked.p7m"),
+        trust_fixture!("signed-revoked.p7m"),
+    )
+    .unwrap();
+    fs::write(root.join("rogue.p7m"), trust_fixture!("signed-rogue.p7m")).unwrap();
+    let lotl_cert = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../viper-trustlist/tests/fixtures/lotl-signer.pem"
+    );
+    let base = local_trust_services().await;
+    let cache = dir.path().join("trust-cache");
+    let package = dir.path().join("trusted-1");
+    let lists = format!("https://lists.fixtures.invalid/={base}");
+    let ocsp = format!("http://ocsp.fixtures.invalid/={base}");
+    let crl = format!("http://crl.fixtures.invalid/={base}");
+    let scan_flags = [
+        "--eu-trust",
+        "--trust-cache",
+        text(&cache),
+        "--lotl-url",
+        "https://lists.fixtures.invalid/lotl.xml",
+        "--lotl-cert",
+        lotl_cert,
+        "--trust-mirror",
+        &lists,
+        "--trust-mirror",
+        &ocsp,
+        "--trust-mirror",
+        &crl,
+    ];
+
+    // The flags of the lookup mean nothing without it.
+    let alone = pqcd(&[
+        "renew",
+        "scan",
+        text(&root),
+        "--out",
+        text(&package),
+        "--offline",
+    ])
+    .await;
+    assert!(!alone.success);
+    assert!(
+        alone.stderr.contains("go with --eu-trust"),
+        "{}",
+        alone.all()
+    );
+
+    let mut args = vec!["renew", "scan", text(&root), "--out", text(&package)];
+    args.extend(scan_flags);
+    let scanned = pqcd(&args).await;
+    assert!(scanned.success, "{}", scanned.all());
+    let out = &scanned.stdout;
+    assert!(
+        out.contains("EU trusted lists (online): list of the lists number 1"),
+        "{out}"
+    );
+    assert!(
+        out.contains("qualified.p7m: EU trusted lists: eu-trusted-qualified"),
+        "{out}"
+    );
+    assert!(
+        out.contains("revoked.p7m: EU trusted lists: revoked"),
+        "{out}"
+    );
+    assert!(
+        out.contains("rogue.p7m: EU trusted lists: chain-not-trusted"),
+        "{out}"
+    );
+    assert!(out.contains("list of YY NOT USED"), "{out}");
+    // 3 documents, the two lists, two answers.
+    assert!(out.contains("objects: 7 (7 distinct"), "{out}");
+    assert!(package.join("trust/eu-lotl.xml").is_file());
+    assert!(package.join("trust/tsl-XX.xml").is_file());
+
+    let anchored = anchor(&package, wallet, api).await;
+    assert!(anchored.success, "{}", anchored.all());
+
+    // Offline, from the package. The toy list of the lists is not signed by
+    // the Commission: without its certificate the renewal still verifies,
+    // and the classes are not shown as reproduced.
+    let plain = pqcd(&["renew", "verify", text(&package)]).await;
+    assert!(plain.success, "{}", plain.all());
+    assert!(plain.stdout.contains("NOT REPRODUCED"), "{}", plain.all());
+    assert!(
+        !plain.stdout.contains("eu-trusted-qualified"),
+        "{}",
+        plain.all()
+    );
+
+    let verified = pqcd(&["renew", "verify", text(&package), "--lotl-cert", lotl_cert]).await;
+    assert!(verified.success, "{}", verified.all());
+    let out = &verified.stdout;
+    assert!(
+        out.contains("checked: 7 file(s), 7 verified, 0 failed"),
+        "{out}"
+    );
+    assert!(out.contains("list of XX: number 42"), "{out}");
+    assert!(out.contains("computed again from them, offline"), "{out}");
+    assert!(
+        out.contains(
+            "EU trusted lists: eu-trusted-qualified (service \"Test qualified certificates\""
+        ),
+        "{out}"
+    );
+    assert!(out.contains("revocation: good by ocsp of "), "{out}");
+    assert!(out.contains("EU trusted lists: revoked"), "{out}");
+    assert!(out.contains("[ok] trust/eu-lotl.xml (trust-list)"), "{out}");
+
+    let json = pqcd(&[
+        "renew",
+        "verify",
+        text(&package),
+        "--lotl-cert",
+        lotl_cert,
+        "--json",
+    ])
+    .await;
+    assert!(json.success, "{}", json.all());
+    let report: serde_json::Value = serde_json::from_str(&json.stdout).expect("report");
+    assert_eq!(report["eu_trust"]["reproduced"], true);
+    assert_eq!(report["eu_trust"]["record"]["lotl"]["sequence_number"], 1);
+    let class_of = |path: &str| {
+        report["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .find(|f| f["path"] == path)
+            .map(|f| f["protections"][0]["signatures"][0]["trust"]["class"].clone())
+            .expect("file")
+    };
+    assert_eq!(class_of("qualified.p7m"), "eu-trusted-qualified");
+    assert_eq!(class_of("revoked.p7m"), "revoked");
+    assert_eq!(class_of("rogue.p7m"), "chain-not-trusted");
+
+    // A renewal carries the lists forward and does not ask again.
+    let next = dir.path().join("trusted-2");
+    let mut again = vec!["renew", "scan", text(&package), "--out", text(&next)];
+    again.extend(scan_flags);
+    let refused = pqcd(&again).await;
+    assert!(!refused.success);
+    assert!(
+        refused.stderr.contains("is for a first scan"),
+        "{}",
+        refused.all()
+    );
+    let renewed = pqcd(&["renew", "scan", text(&package), "--out", text(&next)]).await;
+    assert!(renewed.success, "{}", renewed.all());
+    assert!(next.join("trust/tsl-XX.xml").is_file());
+    assert!(next.join("previous/gen-1/manifest.json").is_file());
+
+    // A list changed in the package: the file fails, and nothing is said of
+    // the signers on its word.
+    flip_byte(&package.join("trust/tsl-XX.xml"), 600);
+    let changed = pqcd(&["renew", "verify", text(&package), "--lotl-cert", lotl_cert]).await;
+    assert!(!changed.success);
+    assert!(
+        changed.stdout.contains("[FAILED] trust/tsl-XX.xml"),
+        "{}",
+        changed.all()
+    );
+    assert!(
+        changed.stdout.contains("NOT REPRODUCED"),
+        "{}",
+        changed.all()
+    );
+    assert!(!changed
+        .stdout
+        .contains("EU trusted lists: eu-trusted-qualified"));
+}
+
+/// `pqcd wallet attest` writes the long-lived profile unless it is told
+/// `--short-hash`, and says so when it is (`KNOWN-ISSUES.md` R-20).
+async fn the_default_attestation_is_long_lived(dir: &TempDir, wallet: &Path, api: &str) {
+    let note = dir.path().join("note.txt");
+    fs::write(&note, b"a note worth keeping\n").unwrap();
+    let record = |id: String| async move {
+        let url = format!("{api}/v1/attestations/{id}");
+        let body: serde_json::Value = reqwest::get(&url).await.unwrap().json().await.unwrap();
+        body
+    };
+
+    let attest = [
+        "wallet",
+        "attest",
+        text(wallet),
+        "--node",
+        api,
+        "--file",
+        text(&note),
+    ];
+    let long = pqcd(&attest).await;
+    assert!(long.success, "{}", long.all());
+    assert!(
+        long.stdout.contains("fingerprint (sha3-384):"),
+        "{}",
+        long.all()
+    );
+    assert!(!long.stderr.contains("256-bit"), "{}", long.all());
+    let long_record = record(field(&long.stdout, "attestation_id:")).await;
+    assert_eq!(long_record["long_term"]["fingerprint_alg"], "sha3-384");
+
+    let mut short_args = attest.to_vec();
+    short_args.push("--short-hash");
+    let short = pqcd(&short_args).await;
+    assert!(short.success, "{}", short.all());
+    assert!(
+        short.stderr.contains("256-bit") && short.stderr.contains("384"),
+        "the short profile must come with its warning: {}",
+        short.all()
+    );
+    assert!(short.stdout.contains("profile: short"), "{}", short.all());
+    let digest: [u8; 32] = {
+        use sha3::Digest as _;
+        sha3::Sha3_256::digest(b"a note worth keeping\n").into()
+    };
+    assert_eq!(
+        field(&short.stdout, "content hash (SHA3-256):"),
+        hex::encode(digest)
+    );
+    let short_record = record(field(&short.stdout, "attestation_id:")).await;
+    assert!(short_record["long_term"].is_null());
+    assert_eq!(short_record["payload_hash"], hex::encode(digest));
+
+    // The short profile has one hash function and no batch.
+    let mut refused = short_args.clone();
+    refused.extend(["--hash", "sha3-512"]);
+    let refused = pqcd(&refused).await;
+    assert!(!refused.success);
+    assert!(refused.stderr.contains("--short-hash"), "{}", refused.all());
+}
+
 fn flip_byte(path: &Path, from_end: usize) {
     let mut bytes = fs::read(path).unwrap();
     let at = bytes.len() - from_end;
@@ -781,6 +1085,9 @@ async fn an_archive_is_renewed_verified_tampered_and_renewed_again() -> Result<(
     assert!(rescanned.stdout.contains("generation: 3"));
     assert!(third.join("previous/gen-1/manifest.json").is_file());
     assert!(third.join("previous/gen-2/manifest.json").is_file());
+
+    trusted_lists(&dir, &wallet, &api).await;
+    the_default_attestation_is_long_lived(&dir, &wallet, &api).await;
 
     node.shutdown().await?;
     Ok(())

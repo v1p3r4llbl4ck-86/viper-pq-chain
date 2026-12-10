@@ -10,7 +10,8 @@ import base64
 import json
 import urllib.error
 import urllib.request
-from typing import Any, Optional, Union
+from typing import Any, Callable, Iterator, Optional, Union
+from urllib.parse import urlencode
 from urllib.request import Request
 
 from .fee import FeeCalculator
@@ -26,13 +27,17 @@ from .types import (
     FeeMarket,
     FeeMarketDimension,
     FeeParams,
+    GovernanceParameters,
     KeyEntry,
     LongTermProfile,
+    Page,
+    ProofAnchor,
     ProposalSummary,
     ProposalVotes,
     SubmitTxResponse,
     TimestampAnchor,
     Transaction,
+    TransactionSummary,
     Validator,
     ValidatorDetail,
     ViperError,
@@ -269,6 +274,70 @@ def _parse_archival_record(d: dict[str, Any]) -> ArchivalRecord:
     )
 
 
+def _parse_transaction_summary(d: dict[str, Any]) -> TransactionSummary:
+    return TransactionSummary(
+        tx_hash=d["tx_hash"],
+        block_height=d["block_height"],
+        tx_index=d["tx_index"],
+        sender=d["sender"],
+        msg_type=d["msg_type"],
+        op_type=d.get("op_type"),
+        status=d.get("status", ""),
+    )
+
+
+def _parse_page(d: dict[str, Any], parse: Callable[[dict[str, Any]], Any]) -> Page[Any]:
+    meta = d.get("meta", {})
+    pagination = meta.get("pagination", {})
+    index = meta.get("index", {})
+    return Page(
+        items=[parse(i) for i in d["data"]],
+        next_cursor=pagination.get("next_cursor"),
+        limit=pagination.get("limit", 0),
+        first_height=index.get("first_height", 0),
+        index_height=index.get("height", 0),
+    )
+
+
+def _parse_proof_anchor(d: dict[str, Any]) -> ProofAnchor:
+    return ProofAnchor(
+        anchor_id=d["anchor_id"],
+        claimer=d["claimer"],
+        claim_type=d["claim_type"],
+        claim_type_name=d.get("claim_type_name"),
+        asset_id_hash=d["asset_id_hash"],
+        proof_hash=d["proof_hash"],
+        schema_id=d.get("schema_id"),
+        anchor_height=d["anchor_height"],
+    )
+
+
+def _parse_governance_parameters(d: dict[str, Any]) -> GovernanceParameters:
+    gas_limit = d.get("block_gas_limit")
+    return GovernanceParameters(
+        height=d["height"],
+        rules_version=d["rules_version"],
+        algorithms=[_parse_algorithm(a) for a in d.get("algorithms", [])],
+        hashes=d.get("hashes", []),
+        slashing_verifiers=d.get("slashing_verifiers", []),
+        pending_upgrades=d.get("pending_upgrades", []),
+        last_changed_by=d.get("last_changed_by", {}),
+        block_gas_limit=int(gas_limit) if gas_limit is not None else None,
+        burn_rate_bps=d.get("burn_rate_bps"),
+    )
+
+
+def _list_query(limit: Optional[int], cursor: Optional[str], **filters: Any) -> str:
+    params: dict[str, Any] = {k: v for k, v in filters.items() if v is not None}
+    if limit is not None:
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ViperError("limit must be a positive integer", code="INVALID_ARGUMENT")
+        params["limit"] = limit
+    if cursor is not None:
+        params["cursor"] = cursor
+    return f"?{urlencode(params)}" if params else ""
+
+
 def _data(d: Any) -> Any:
     """Unwrap the ``{"data": ...}`` envelope some endpoints use."""
     return d["data"] if isinstance(d, dict) and "data" in d else d
@@ -315,6 +384,32 @@ class ViperClient:
         tx_hash = normalize_hex32(tx_hash, "tx_hash")
         return _parse_transaction(self._get(f"/v1/txs/{tx_hash}"))
 
+    def list_transactions(
+        self,
+        *,
+        sender: Optional[str] = None,
+        height: Optional[int] = None,
+        msg_type: Optional[int] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Page[TransactionSummary]:
+        """One page of finalized transactions, latest first
+        (``GET /v1/txs``). Filters: ``sender``, ``height`` (one block),
+        ``msg_type``. ``limit`` is at most 100 (default 50); pass the
+        ``next_cursor`` of a page as ``cursor`` for the next one. A node
+        whose list index is not built answers 503
+        (``code == "LIST_INDEX_UNAVAILABLE"``)."""
+        if sender is not None:
+            sender = normalize_hex32(sender, "sender")
+        query = _list_query(limit, cursor, sender=sender, height=height, msg_type=msg_type)
+        return _parse_page(self._get(f"/v1/txs{query}"), _parse_transaction_summary)
+
+    def iter_transactions(self, **filters: Any) -> Iterator[TransactionSummary]:
+        """Every transaction :meth:`list_transactions` would page through,
+        following the cursor. Takes the same filters and ``limit`` (the page
+        size)."""
+        return self._iterate(self.list_transactions, filters)
+
     def submit_tx(self, tx_bytes: Union[bytes, bytearray]) -> SubmitTxResponse:
         """
         Submit a signed transaction.
@@ -350,6 +445,46 @@ class ViperClient:
         address = normalize_hex32(address, "address")
         items = _data(self._get(f"/v1/accounts/{address}/attestations"))
         return [_parse_attestation_summary(a) for a in items]
+
+    def list_attestations(
+        self,
+        *,
+        attester: Optional[str] = None,
+        subject: Optional[str] = None,
+        attestation_type: Optional[int] = None,
+        status: Optional[str] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Page[AttestationSummary]:
+        """One page of attestations, latest first (``GET /v1/attestations``).
+        Filters: ``attester``, ``subject``, ``attestation_type``, ``status``
+        (``"active"`` or ``"revoked"``, as of the tip). Paging as in
+        :meth:`list_transactions`."""
+        if attester is not None:
+            attester = normalize_hex32(attester, "attester")
+        if subject is not None:
+            subject = normalize_hex32(subject, "subject")
+        if status is not None and status not in ("active", "revoked"):
+            raise ViperError("status must be 'active' or 'revoked'", code="INVALID_ARGUMENT")
+        query = _list_query(
+            limit,
+            cursor,
+            attester=attester,
+            subject=subject,
+            attestation_type=attestation_type,
+            status=status,
+        )
+        return _parse_page(self._get(f"/v1/attestations{query}"), _parse_attestation_summary)
+
+    def iter_attestations(self, **filters: Any) -> Iterator[AttestationSummary]:
+        """Every attestation :meth:`list_attestations` would page through."""
+        return self._iterate(self.list_attestations, filters)
+
+    def get_proof_anchor(self, anchor_id: str) -> ProofAnchor:
+        """A proof anchor by id, the hash of its ``proof_anchor`` transaction
+        (``GET /v1/anchors/{anchor_id}``)."""
+        anchor_id = normalize_hex32(anchor_id, "anchor_id")
+        return _parse_proof_anchor(_data(self._get(f"/v1/anchors/{anchor_id}")))
 
     def get_attestation(self, attestation_id: str) -> Attestation:
         """An attestation by id. Long-lived ones carry ``long_term``."""
@@ -390,6 +525,11 @@ class ViperClient:
         """Pending governance proposals."""
         return [_parse_proposal(p) for p in _data(self._get("/v1/governance/proposals"))]
 
+    def get_governance_parameters(self) -> GovernanceParameters:
+        """What governance can change, as it is at the tip
+        (``GET /v1/governance/parameters``)."""
+        return _parse_governance_parameters(_data(self._get("/v1/governance/parameters")))
+
     def get_proposal(self, proposal_id: str) -> ProposalSummary:
         proposal_id = normalize_hex32(proposal_id, "proposal_id")
         return _parse_proposal(_data(self._get(f"/v1/governance/proposals/{proposal_id}")))
@@ -417,6 +557,18 @@ class ViperClient:
         return _parse_archival_record(self._get(f"/v1/archival/records/{epoch}"))
 
     # -- HTTP ----------------------------------------------------------------
+
+    @staticmethod
+    def _iterate(fetch: Callable[..., Page[Any]], filters: dict[str, Any]) -> Iterator[Any]:
+        if "cursor" in filters:
+            raise ViperError("an iterator starts at the first page", code="INVALID_ARGUMENT")
+        cursor: Optional[str] = None
+        while True:
+            page = fetch(cursor=cursor, **filters)
+            yield from page.items
+            cursor = page.next_cursor
+            if cursor is None:
+                return
 
     def _get(self, path: str) -> Any:
         url = f"{self._base_url}{path}"

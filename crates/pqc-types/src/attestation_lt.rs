@@ -279,9 +279,145 @@ fn hash32(value: Option<Value>, key: u8) -> Result<Option<[u8; 32]>, LtPayloadEr
     }
 }
 
+/// Payload of the short attestation, `attestation_create` (`0x0100`): a
+/// 32-byte content hash and no co-signature. Deterministic CBOR, integer
+/// keys in ascending order, optional fields omitted when absent.
+///
+/// | key | field | type |
+/// |---|---|---|
+/// | 1 | `subject` | bstr(32) |
+/// | 2 | `attestation_type` | uint (u16) |
+/// | 3 | `content_hash` | bstr(32) |
+/// | 4 | `schema_id` | bstr(32) |
+/// | 5 | `metadata_hash` | bstr(32), optional |
+/// | 6 | `expires_at_height` | uint (u64), optional |
+///
+/// This is **not** the long-lived profile: a 256-bit hash, one signature.
+/// The wallet and the SDKs write [`AttestationCreateLtPayload`] unless the
+/// caller asks for this one by name (`KNOWN-ISSUES.md` R-20).
+pub fn encode_short_attestation_payload(
+    subject: &[u8; 32],
+    attestation_type: u16,
+    content_hash: &[u8; 32],
+    schema_id: &[u8; 32],
+    metadata_hash: Option<&[u8; 32]>,
+    expires_at_height: Option<u64>,
+) -> Vec<u8> {
+    let k = |n: u64| Value::Integer(n.into());
+    let mut map = vec![
+        (k(1), Value::Bytes(subject.to_vec())),
+        (k(2), Value::Integer(u64::from(attestation_type).into())),
+        (k(3), Value::Bytes(content_hash.to_vec())),
+        (k(4), Value::Bytes(schema_id.to_vec())),
+    ];
+    if let Some(h) = metadata_hash {
+        map.push((k(5), Value::Bytes(h.to_vec())));
+    }
+    if let Some(h) = expires_at_height {
+        map.push((k(6), Value::Integer(h.into())));
+    }
+    let mut out = Vec::new();
+    // Writing a `Value` into a `Vec` cannot fail: no I/O, no unsupported type.
+    let _ = ciborium::into_writer(&Value::Map(map), &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The vectors the SDK tests assert (`sdk/python/tests/test_attest.py`,
+    /// `sdk/typescript/src/__tests__/attest.test.ts`): if an encoder changes
+    /// here, the SDKs must change with it.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn sdk_vectors_match_the_rust_encoder() {
+        use sha2::Digest as _;
+        const ABC_SHA3_384: &str =
+            "ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c2596da7cf0e49be4b2\
+                                    98d88cea927ac7f539f1edf228376d25";
+        const ABC_SHA_512: &str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+                                   2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+        let fork = ForkDigest([1, 2, 3, 4]);
+        let sender = Address([0x33; 32]);
+        let eleven = "11".repeat(32);
+        let twenty_two = "22".repeat(32);
+
+        let first = AttestationCreateLtPayload {
+            subject: [0x11; 32],
+            attestation_type: 1,
+            fingerprint_alg: FingerprintAlg::Sha3_384,
+            fingerprint: hex::decode(ABC_SHA3_384).unwrap(),
+            schema_id: [0x22; 32],
+            metadata_hash: None,
+            expires_at_height: Some(1_000_000),
+            cosig_alg_id: AlgId::SlhDsaShake192s,
+            cosig_key_version: 2,
+            cosignature: vec![0xab; 5],
+        };
+        assert_eq!(
+            hex::encode(first.encode()),
+            format!(
+                "a9015820{eleven}02010301045830{ABC_SHA3_384}055820{twenty_two}\
+                 071a000f424008182109020a45ababababab"
+            )
+        );
+        assert_eq!(
+            hex::encode(first.cosig_preimage(&fork, &sender, 7)),
+            format!(
+                "56495045522d4154544553542d4c542d434f5349472d563101020304{}0000000000000007\
+                 {eleven}00010130{ABC_SHA3_384}{twenty_two}000100000000000f4240002100000002",
+                "33".repeat(32)
+            )
+        );
+
+        let second = AttestationCreateLtPayload {
+            fingerprint_alg: FingerprintAlg::Sha512,
+            fingerprint: hex::decode(ABC_SHA_512).unwrap(),
+            metadata_hash: Some([0x55; 32]),
+            expires_at_height: None,
+            cosignature: vec![0xab; 300],
+            ..first
+        };
+        let payload = second.encode();
+        assert_eq!(payload.len(), 486);
+        assert_eq!(
+            hex::encode(sha2::Sha256::digest(&payload)),
+            "c1b3dd19ce264cf5c191619d3ec59ebe36fc9f1e82bd46228bc2a0bdba964726"
+        );
+        assert_eq!(
+            hex::encode(sha2::Sha256::digest(
+                second.cosig_preimage(&fork, &sender, 7)
+            )),
+            "f88a92126ac56660f177f3a4aa89f5d1ba94398a4bfdd6e8484db5b214824ed7"
+        );
+
+        let short =
+            encode_short_attestation_payload(&[0x11; 32], 1, &[0x44; 32], &[0x22; 32], None, None);
+        assert_eq!(
+            hex::encode(&short),
+            format!(
+                "a4015820{eleven}0201035820{}045820{twenty_two}",
+                "44".repeat(32)
+            )
+        );
+        let with_options = encode_short_attestation_payload(
+            &[0x11; 32],
+            1,
+            &[0x44; 32],
+            &[0x22; 32],
+            Some(&[0x55; 32]),
+            Some(9),
+        );
+        assert_eq!(
+            hex::encode(&with_options),
+            format!(
+                "a6015820{eleven}0201035820{}045820{twenty_two}055820{}0609",
+                "44".repeat(32),
+                "55".repeat(32)
+            )
+        );
+    }
 
     fn sample() -> AttestationCreateLtPayload {
         AttestationCreateLtPayload {

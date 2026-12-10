@@ -171,6 +171,7 @@ pub fn alg_name(alg_id: u16) -> String {
         Some(AlgId::SlhDsaShake128s) => "SLH-DSA-SHAKE-128s".into(),
         Some(AlgId::SlhDsaShake192s) => "SLH-DSA-SHAKE-192s".into(),
         Some(AlgId::SlhDsaShake256s) => "SLH-DSA-SHAKE-256s".into(),
+        Some(AlgId::MlDsa65EcdsaP384) => "ML-DSA-65 + ECDSA P-384".into(),
         Some(AlgId::MlKem768) => "ML-KEM-768".into(),
         None => format!("algorithm {alg_id:#06x}"),
     }
@@ -191,7 +192,13 @@ pub fn rules_version_at(schedule: &[RulesUpgrade], height: u64) -> u16 {
 }
 
 /// Active validators: operator address to (signature algorithm, public key).
-type ValidatorSet = BTreeMap<Vec<u8>, (u16, Vec<u8>)>;
+/// Active validators by address: consensus algorithm, consensus public key
+/// and, once registered, the classical key of the composite signature.
+type ValidatorSet = BTreeMap<Vec<u8>, (u16, Vec<u8>, Option<Vec<u8>>)>;
+
+/// Rules version from which commit signatures are composite, ML-DSA-65
+/// and ECDSA P-384 (ADR-088).
+pub const HYBRID_RULES_VERSION: u16 = 6;
 
 fn fail<T>(check: Check, detail: impl Into<String>) -> Result<T, VerifyError> {
     Err(VerifyError::new(check, detail))
@@ -275,7 +282,11 @@ fn check_anchor(anchor: &NetworkAnchor) -> Result<ValidatorSet, VerifyError> {
         })?;
         let previous = set.insert(
             validator.address.0.clone(),
-            (validator.consensus_alg_id, validator.consensus_pk.0.clone()),
+            (
+                validator.consensus_alg_id,
+                validator.consensus_pk.0.clone(),
+                None,
+            ),
         );
         ensure(previous.is_none(), check, || {
             format!(
@@ -418,7 +429,7 @@ fn check_quorum(
         ensure(seen.insert(address), check, || {
             format!("block {height}: validator {address_hex} signed twice")
         })?;
-        let Some((alg_id, public_key)) = set.get(address) else {
+        let Some((alg_id, public_key, classical_key)) = set.get(address) else {
             return fail(
                 check,
                 format!(
@@ -434,9 +445,35 @@ fn check_quorum(
                 format!("block {height}: unknown signature algorithm for {address_hex}"),
             );
         };
-        let public_key = PublicKey {
-            alg_id: key_alg,
-            bytes: public_key.clone(),
+        // From rules version 6 the key is the composite of the ML-DSA-65
+        // key and the registered classical key, and nothing else: an
+        // ML-DSA signature alone does not finalize a block.
+        let public_key = if block.header.header_version >= HYBRID_RULES_VERSION {
+            let joined = match (key_alg, classical_key) {
+                (AlgId::MlDsa65, Some(classical)) => {
+                    pqc_crypto::composite::composite_public_key_join(public_key, classical).ok()
+                }
+                _ => None,
+            };
+            let Some(bytes) = joined else {
+                return fail(
+                    check,
+                    format!(
+                        "block {height}: signer {address_hex} has no classical key in the \
+                         validator set in force, and from rules version \
+                         {HYBRID_RULES_VERSION} a commit signature is a composite"
+                    ),
+                );
+            };
+            PublicKey {
+                alg_id: AlgId::MlDsa65EcdsaP384,
+                bytes,
+            }
+        } else {
+            PublicKey {
+                alg_id: key_alg,
+                bytes: public_key.clone(),
+            }
         };
         let signature = Signature {
             alg_id: sig_alg,
@@ -496,6 +533,7 @@ fn check_validator_set_proof(
             leaves.len()
         )
     })?;
+    let classical = check_classical_keys_proof(proof, state_root, height, records_check)?;
     let mut active = ValidatorSet::new();
     for (record, leaf) in proof.records.iter().zip(leaves) {
         let operator = record.operator.to_hex();
@@ -531,11 +569,66 @@ fn check_validator_set_proof(
         if record.status == ValidatorStatusName::Active {
             active.insert(
                 record.operator.0.clone(),
-                (record.consensus_alg_id, record.consensus_pk.0.clone()),
+                (
+                    record.consensus_alg_id,
+                    record.consensus_pk.0.clone(),
+                    classical.get(&record.operator.0).cloned(),
+                ),
             );
         }
     }
     Ok(active)
+}
+
+/// The classical keys of a validator list against the same state root:
+/// complete, each record hashing to its leaf. Empty when the file carries
+/// none, which is right for a state that has none; for a state that has
+/// some, the blocks they sign do not verify.
+fn check_classical_keys_proof(
+    proof: &ValidatorSetProof,
+    state_root: &[u8; 32],
+    height: u64,
+    check: Check,
+) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, VerifyError> {
+    let mut keys = BTreeMap::new();
+    let Some(classical) = &proof.classical_keys else {
+        return Ok(keys);
+    };
+    verify_category_witness(
+        &classical.witness,
+        hashing::CATEGORY_CLASSICAL_KEY,
+        state_root,
+    )
+    .map_err(|err| VerifyError::new(check, format!("classical keys at block {height}: {err}")))?;
+    let leaves: Vec<_> = classical
+        .witness
+        .leaves
+        .iter()
+        .filter(|l| l.category == hashing::CATEGORY_CLASSICAL_KEY)
+        .collect();
+    ensure(leaves.len() == classical.records.len(), check, || {
+        format!(
+            "classical keys at block {height}: {} records for {} state leaves",
+            classical.records.len(),
+            leaves.len()
+        )
+    })?;
+    for (record, leaf) in classical.records.iter().zip(leaves) {
+        let operator = record.operator.to_hex();
+        ensure(
+            record.operator == leaf.sort_key
+                && hashing::classical_key_leaf_hash(record).as_slice() == leaf.leaf_hash.as_slice(),
+            check,
+            || {
+                format!(
+                    "classical keys at block {height}: record {operator} does not hash to \
+                     its state leaf"
+                )
+            },
+        )?;
+        keys.insert(record.operator.0.clone(), record.classical_pk.0.clone());
+    }
+    Ok(keys)
 }
 
 /// A single leaf against a state root: exactly one leaf, of the expected

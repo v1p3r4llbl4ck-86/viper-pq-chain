@@ -58,6 +58,11 @@ pub fn apply_consensus_key_rotate(
     if !alg_id.allowed_for_consensus() {
         return Err(ApplyError::AlgorithmNotAllowedForConsensus);
     }
+    // Rules version 6 (ADR-088): consensus messages are composite, and the
+    // composite is defined for ML-DSA-65.
+    if pqc_types::hybrid_consensus(store.rules_version()) && alg_id != AlgId::MlDsa65 {
+        return Err(ApplyError::AlgorithmNotAllowedForConsensus);
+    }
 
     // pk_bytes size must match registry spec.
     let entry = store

@@ -122,6 +122,12 @@ pub const GAS_ARCHIVAL_RECORD_ADD_ANCHOR: u64 = 8;
 /// Gas cost for `ArchivalRecordRenew` (≈12 µs: record lookup, version bump, leaf hash recompute).
 pub const GAS_ARCHIVAL_RECORD_RENEW: u64 = 12;
 
+/// Gas cost for `ValidatorRegisterClassicalKey` (ADR-088): one ML-DSA-65 and
+/// one ECDSA P-384 verification of the proof, record write, leaf hash. Same
+/// order as the two verifications of an equivocation evidence, plus the
+/// slower classical one.
+pub const GAS_VALIDATOR_REGISTER_CLASSICAL_KEY: u64 = 40;
+
 /// Return the deterministic scheduled gas for a supported operation.
 pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> {
     match msg_type {
@@ -144,6 +150,7 @@ pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> 
         MsgType::SubmitEquivocationEvidence => Ok(GAS_SUBMIT_EQUIVOCATION_EVIDENCE),
         MsgType::GovernanceVote => Ok(GAS_GOVERNANCE_VOTE),
         MsgType::ValidatorRegisterArchivalKey => Ok(GAS_VALIDATOR_REGISTER_ARCHIVAL_KEY),
+        MsgType::ValidatorRegisterClassicalKey => Ok(GAS_VALIDATOR_REGISTER_CLASSICAL_KEY),
         MsgType::ArchivalRecordSubmit => Ok(GAS_ARCHIVAL_RECORD_SUBMIT),
         MsgType::ArchivalRecordAddAnchor => Ok(GAS_ARCHIVAL_RECORD_ADD_ANCHOR),
         MsgType::ArchivalRecordRenew => Ok(GAS_ARCHIVAL_RECORD_RENEW),

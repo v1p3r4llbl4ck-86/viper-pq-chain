@@ -41,6 +41,12 @@ mod inner {
                 AlgId::MlDsa44 => verify_ml_dsa_44(&public_key.bytes, preimage, &signature.bytes),
                 AlgId::MlDsa65 => verify_ml_dsa_65(&public_key.bytes, preimage, &signature.bytes),
                 AlgId::MlDsa87 => verify_ml_dsa_87(&public_key.bytes, preimage, &signature.bytes),
+                // Composite (ADR-088): both halves must verify.
+                AlgId::MlDsa65EcdsaP384 => crate::composite::composite_verify(
+                    &public_key.bytes,
+                    preimage,
+                    &signature.bytes,
+                ),
                 other => Err(CryptoError::NotASigningAlgorithm(other)),
             }
         }
@@ -125,7 +131,7 @@ mod pq_inner {
             }
 
             match signature.alg_id {
-                AlgId::MlDsa44 | AlgId::MlDsa65 | AlgId::MlDsa87 => {
+                AlgId::MlDsa44 | AlgId::MlDsa65 | AlgId::MlDsa87 | AlgId::MlDsa65EcdsaP384 => {
                     MlDsaVerifier.verify(public_key, preimage, signature)
                 }
                 AlgId::SlhDsaSha2128s => {

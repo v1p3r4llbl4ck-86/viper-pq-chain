@@ -9,6 +9,37 @@ Both SDKs ship in lockstep and share a major.minor.patch line.
 The chain itself is tagged `vX.Y.Z` (top-level `CHANGELOG.md`); the SDK changelog is separate to keep dependency
 diffs reviewable independently of node-binary diffs.
 
+## [Unreleased]
+
+Follows `pqcd` v0.16.0. Additions only; nothing that worked changes.
+
+### Added
+
+- **Lists** (`GET /v1/txs`, `GET /v1/attestations`): `listTransactions` /
+  `list_transactions` and `listAttestations` / `list_attestations` return one
+  page (`items`, `nextCursor` / `next_cursor`, the page size the node applied
+  and the heights its index covers); `iterTransactions` / `iter_transactions`
+  and `iterAttestations` / `iter_attestations` follow the cursor to the end. A
+  page of a filtered list can be short or empty before the list ends: use the
+  iterators, or follow the cursor until it is null. A node whose list index
+  is not built answers 503 with code `LIST_INDEX_UNAVAILABLE`.
+- `getProofAnchor` / `get_proof_anchor` (`GET /v1/anchors/{anchor_id}`) and
+  `getGovernanceParameters` / `get_governance_parameters`
+  (`GET /v1/governance/parameters`).
+- **Attestation encoders, long-lived profile by default** (`attest` module):
+  `fingerprint` / `fingerprint_file` (SHA3-384 unless another of `sha-384`,
+  `sha3-512`, `sha-512` is named; a 256-bit function is refused),
+  `attestationCosigPreimage` / `attestation_cosig_preimage` (the bytes the
+  SLH-DSA co-signature covers) and `encodeAttestationPayload` /
+  `encode_attestation_payload` (the `attestation_create_lt` payload). The
+  short `attestation_create` payload has a separate encoder,
+  `encodeShortAttestationPayload` / `encode_short_attestation_payload`, which
+  throws unless called with `accept256BitHash: true` /
+  `accept_256_bit_hash=True`. The SDKs still do not sign. Vectors are shared
+  with `crates/pqc-types` (`sdk_vectors_match_the_rust_encoder`). The
+  TypeScript SDK computes SHA-3 itself (no new dependency) and SHA-2 with Web
+  Crypto.
+
 ## [0.4.0] - 2026-11-30
 
 Realigns both SDKs with the REST API of `pqcd` v0.4.0. Every method was run

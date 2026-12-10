@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.10.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.15.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -394,6 +394,25 @@ devnet-serve`.
 A validator that is down does not stop the others as long as a quorum
 (`2n/3 + 1`) is up: when its turn to propose comes they wait about three
 seconds and the next validator proposes.
+
+### 7.2 Hybrid signatures (rules versions 5 and 6, ADR-088)
+
+On a network that has scheduled rules versions 5 and 6 a validator signs, from the second
+height, with its ML-DSA-65 consensus key **and** an ECDSA P-384 key. The second key is
+derived from the seed the validator already has; it must be registered on chain between the
+two heights (or at any time after the first, for a validator that joins later, before it can
+be activated):
+
+```
+pqcd wallet register-classical-key <operator-keystore> --node <url>
+pqcd wallet hybrid-status --node <url>          # every validator, ready or not
+curl -s <your node>/v1/status | jq .hybrid.local  # can_sign must be true
+```
+
+A validator without a registered key at the second height is not penalised, but its node
+refuses to sign (`HYBRID CONSENSUS: this validator CANNOT SIGN` in the log,
+`hybrid.refusing_to_sign` in `/v1/status`) until the key is registered. The procedure for a
+whole network is in [`UPGRADES.md`](../UPGRADES.md), "Hybrid signatures".
 
 ## 8. Leaving
 

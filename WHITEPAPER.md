@@ -5,7 +5,7 @@ cryptographic architecture, account model, transaction format, consensus and fee
 the design as built. Two sections are framed differently from the original: §12 — the validator set
 is operator-run proof of authority; §13 — the chain's test coins sit behind the `token_economics`
 feature, which the public test network switches on and which is not an offer of anything. The public
-**test** network is `viper-testnet-7` (release v0.10.0): operator-run, test coins without value; from this
+**test** network is `viper-testnet-7` (release v0.15.0): operator-run, test coins without value; from this
 network on rules change at a block height (`UPGRADES.md`) instead of a new genesis; `viper-testnet-1`
 to `-6` ran from 2026-08-25 and are retired.
 
@@ -234,6 +234,7 @@ HotStuff-like linear communication complexity (`O(n)` vs. `O(n²)` for Tendermin
 ### 8.4 PQ-Aware Consensus Constraints
 
 - all vote and commit signatures use an active PQ algorithm with NIST L≥3 (ADR-046): ML-DSA-65 / ML-DSA-87 default lattice signatures; SLH-DSA-SHAKE-192s permitted as the hash-based fallback (ADR-043); ML-DSA-44, FN-DSA-padded-512, and the SLH-DSA-128s variants are registered but **not** consensus-eligible
+- from rules version 6 (ADR-088, SPEC-CONSENSUS-001 §8.4) every proposal, vote and commit signature is a composite of the validator's ML-DSA-65 key and an ECDSA P-384 key, valid only if both verify: a flaw in ML-DSA or in its one implementation is not enough to sign for a validator. Rules version 5 comes first and lets validators register the second key (SPEC-STAKING-001 §4.1)
 - commit material (the quorum of Precommit signatures) is stored in the block body; the block header contains only `commit_hash = SHAKE-256("VIPER-COMMIT-V1" || sorted_precommits, 32)`, keeping headers compact
 - at 17 quorum signers (ML-DSA-65), commit overhead is ~56 KB per block and verification costs ~4 ms — both well within the Phase 1 block budget
 - SNARK-based signature aggregation is tracked as a future path to reduce commit overhead at validator set sizes above 50
@@ -432,4 +433,4 @@ Phase 9+ (post-launch soak): final `block_time_ms` decision, follower prune scri
 
 ---
 
-*This document is the vision-and-overview reference for the design as built; `viper-testnet-7` (a test network, release v0.10.0) is the current public network. Section-level normative detail lives in the `specs/` corpus referenced inline. Forward-looking items are tagged "Forward:" or marked with a referenced ADR; sections with no such tag describe the as-built protocol.*
+*This document is the vision-and-overview reference for the design as built; `viper-testnet-7` (a test network, release v0.15.0) is the current public network. Section-level normative detail lives in the `specs/` corpus referenced inline. Forward-looking items are tagged "Forward:" or marked with a referenced ADR; sections with no such tag describe the as-built protocol.*

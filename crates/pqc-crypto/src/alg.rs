@@ -51,6 +51,12 @@ pub enum AlgId {
     /// use (AA accounts). Multicodec: `slhdsa-shake-128s-pub` (proposed
     /// `0x1212`).
     SlhDsaShake128s = 0x0023,
+    /// Composite ML-DSA-65 + ECDSA P-384 (ADR-088; the construction
+    /// `id-MLDSA65-ECDSA-P384-SHA512` of the IETF LAMPS composite ML-DSA
+    /// draft): valid only if both signatures verify. On chain from rules
+    /// version 5; what validators sign consensus messages with from rules
+    /// version 6. See [`crate::composite`].
+    MlDsa65EcdsaP384 = 0x0030,
     /// ML-KEM-768 (FIPS 203, NIST Level 3) — P2P key agreement only; not a
     /// signing algorithm. Multicodec: `mlkem768-pub` (proposed `0x1221`).
     MlKem768 = 0x0100,
@@ -68,6 +74,7 @@ impl AlgId {
             0x0021 => Some(Self::SlhDsaShake192s),
             0x0022 => Some(Self::SlhDsaShake256s),
             0x0023 => Some(Self::SlhDsaShake128s),
+            0x0030 => Some(Self::MlDsa65EcdsaP384),
             0x0100 => Some(Self::MlKem768),
             _ => None,
         }

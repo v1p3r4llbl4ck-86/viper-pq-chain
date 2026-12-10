@@ -470,3 +470,19 @@ pub(super) fn compute_slashing_verifier_leaf_hash(entry: &SlashingVerifierEntry)
     d.push_chunk(&[encode_lifecycle_byte(entry.lifecycle)]);
     d.finish()
 }
+
+/// Leaf hash of a validator's classical key (ADR-088).
+pub(super) fn compute_classical_key_leaf_hash(key: &pqc_types::ValidatorClassicalKey) -> [u8; 32] {
+    let mut d = TaggedHasher::new(b"VIPER-CLASSICAL-KEYS-V1");
+    d.push_chunk(&key.operator);
+    d.push_chunk(&key.composite_alg_id.as_u16().to_be_bytes());
+    d.push_u64(key.classical_pk.len() as u64);
+    d.push_chunk(&key.classical_pk);
+    d.push_chunk(&key.registered_at_height.to_be_bytes());
+    d.push_u64(key.retired.len() as u64);
+    for (pk, retired_at) in &key.retired {
+        d.push_chunk(pk);
+        d.push_chunk(&retired_at.to_be_bytes());
+    }
+    d.finish()
+}

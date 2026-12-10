@@ -136,6 +136,7 @@ Expected public key sizes:
 | 0x0011 | FN-DSA-padded-1024 | 1,793 B |
 | 0x0020 | SLH-DSA-SHA2-128s | 32 B |
 | 0x0021 | SLH-DSA-SHA2-192s | 48 B |
+| 0x0030 | ML-DSA-65 + ECDSA P-384 (from rules version 5) | 2,049 B |
 
 #### 5.3.3 `key_version`
 
@@ -296,6 +297,28 @@ No algorithm is implicitly supported. An algorithm MUST be present in the Regist
 | 0x0011 | FIPS-206-draft | FN-DSA-padded-1024 | 1,793 B | 1,280 B | 0x0F | active |
 | 0x0020 | FIPS-205 | SLH-DSA-SHA2-128s | 32 B | 7,856 B | 0x04 | active |
 | 0x0021 | FIPS-205 | SLH-DSA-SHA2-192s | 48 B | 16,224 B | 0x04 | active |
+
+#### 6.3.1 Composite ML-DSA-65 + ECDSA P-384, `0x0030` (rules version 5, ADR-088)
+
+| alg_id | spec_ref | param_set | pk_size | sig_size | fee class | lifecycle_status |
+|--------|----------|-----------|---------|----------|-----------|-----------------|
+| 0x0030 | FIPS 204 + FIPS 186-5 (composite, ADR-088) | ML-DSA-65 + ECDSA P-384 | 2,049 B | 3,405 B | premium | active |
+
+The entry is **not** in the registry at genesis: it enters the state at the first block of rules version 5, on every network, and the state root of earlier blocks is unchanged. From that block an account MAY add a key of this algorithm (`KeyAdd`, §5) with any `allowed_tx_types`, an account MAY be created with one as its only key (the address is derived from the 2 049-byte key as for any algorithm, SPEC-ADDRESS-001), and a transaction MAY be signed with it.
+
+- Public key: `ML-DSA-65 public key (1952) || P-384 point, uncompressed with leading 0x04 (97)`. A key whose second part is not a point of the curve is refused at `KeyAdd`.
+- Signature: `ML-DSA-65 signature (3309) || r (48) || s (48)`; `r`, `s` big-endian in `[1, n-1]`, `s ≤ n/2`.
+- Verification of a signature over a message `M` (here: a transaction preimage or a consensus preimage):
+
+```
+M'  = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA65-ECDSA-P384-SHA512" || 0x00 || SHA-512(M)
+ok  = ML-DSA-65.Verify(pk[0..1952], M', ctx = "COMPSIG-MLDSA65-ECDSA-P384-SHA512", sig[0..3309])
+      AND ECDSA-P384-SHA384.Verify(pk[1952..2049], M', sig[3309..3405])
+```
+
+  This is `id-MLDSA65-ECDSA-P384-SHA512` of `draft-ietf-lamps-pq-composite-sigs` with an empty application context; the only difference is the fixed-width, low-`s` encoding of the ECDSA part where the draft uses DER (ADR-088 point 1). Both verifications MUST succeed; an implementation MUST NOT accept a signature on one of them.
+- A key of this algorithm cannot be the ML-DSA half of the long-lived profile (§6.4 of SPEC-OPS-001, ADR-074), which stays ML-DSA with SLH-DSA.
+- Reference implementation and test vectors: `crates/pqc-crypto/src/composite.rs`, `crates/pqc-crypto/tests/vectors/`.
 
 `allowed_use_cases = 0x0F` means all four Phase 1 operation ranges are permitted.  
 `allowed_use_cases = 0x04` means key management operations only (bit 2).

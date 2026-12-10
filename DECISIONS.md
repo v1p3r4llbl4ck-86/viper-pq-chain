@@ -3119,6 +3119,7 @@ choices.
 - The evidence shows the attester's account leaf (balance, nonce, public keys), also where
   `api.expose_token_state` is off. Acceptable on a public test network; a deployment that hides
   token state must decide before exposing the route.
+  *Closed in v0.16.0 (ADR-085 §9): the route answers 403 on a node that hides token state.*
 - One more thing on disk to keep level with the chain. It is derived data: deleting it (node
   stopped) costs a reindex.
 - Cost of a request and of a reindex grows with the state; not measured on a large state yet. If
@@ -3678,3 +3679,575 @@ passes with the licences already allowed.
   prefix needs `/v/` beside `/v1/`.
 - The stamped file is not the attested file; its prefix is. PDF/A conformance of the stamped
   file is not preserved.
+
+## ADR-085 - Lists In The Read API Come From A File Index Beside The Chain Store
+
+**Date:** 2026-12-09 · **Status:** Accepted · No consensus rule changes, no new transaction type; a module (`pqcd::list_index`), a command (`pqcd lists reindex`) and four routes of the public API
+
+### Context
+
+`API.md` specified four routes no node served (`KNOWN-ISSUES.md` D-07): `GET /v1/txs`,
+`GET /v1/attestations`, `GET /v1/anchors/{id}`, `GET /v1/governance/parameters`. The last two
+read the state and needed only a handler. The two lists could not be answered from what a node
+keeps: the chain store maps a transaction hash to its block and a height to its block, so "the
+latest transactions" means walking the chain backwards through blocks that are almost all empty,
+and "the transactions of this sender" means walking all of it.
+
+### Decision
+
+1. **A list index of its own, as files**: `<data_dir>/list-index/` holds `txs.log` (one 80-byte
+   record per transaction, in the order the chain commits them: height, position in the block,
+   message type, hash, sender), `attestations.log` (the same record, again, for the transactions
+   that create an attestation, so that listing attestations does not scan every transfer) and
+   `meta.json` (heights covered, records in each log). It is **not** a column family of the
+   chain store, for the reason the evidence index (ADR-080) is not: RocksDB refuses to open a
+   database that holds a column family the opening binary does not name, so a new one would make
+   a downgrade to 0.15.x impossible. The previous binary ignores the directory; the blocks it
+   commits meanwhile are read from the chain store at the next start of a binary that knows the
+   index.
+
+2. **The index holds no state.** A record names a transaction. Whether an attestation is active
+   or revoked, its subject and its type are read from the state when a list is served, so a
+   revocation changes no file and the index is built from the stored blocks alone: no block is
+   executed to build it. That makes the rebuild cheap (`pqcd lists reindex` reads the blocks; the
+   evidence reindex replays them) and lets a node without the first blocks have an index from
+   its first stored block (`first_height`, reported in every answer).
+
+3. **Cursor, not offset.** Records are fixed-size and in ascending height: a height is found by
+   bisection, and a cursor is a record number. Since the log only grows, a cursor stays valid
+   while blocks arrive and pages neither repeat nor skip. `offset` is refused (400) instead of
+   being accepted with a meaning that moves with every block. `limit` is at most 100.
+
+4. **A request reads a bounded number of records** (20,000 for transactions, 5,000 for
+   attestations, each of which may cost a state lookup), under the state lock, and shares the
+   per-IP limit of `POST /v1/txs`. A filter is applied to the records as they are read, so a
+   filter that matches little is answered over several requests: a page can be short or empty
+   and still carry `next_cursor`. A per-sender index would give full pages at the price of a
+   second structure to keep consistent; it can be added beside the logs if a use needs it.
+
+5. **503 until the index is level with the chain.** A node that starts this version on existing
+   chain data more than 50,000 blocks long does not build the index at start-up (it would delay
+   the start by the time it takes to read every block): the lists answer 503
+   `LIST_INDEX_UNAVAILABLE` naming `pqcd lists reindex <node.json>`, run with the node stopped.
+   Shorter gaps (a crash between a block and its records, blocks committed by an older binary, a
+   new node) are closed at start-up. A block the index did not expect marks it incomplete, for
+   good, until the rebuild: an index with a hole is never served. Nothing here can stop a node
+   from starting or from committing blocks.
+
+6. **Crashes.** Records are appended first and the metadata written after; both are synced at
+   the heights a checkpoint is written at. At open, records beyond the metadata are dropped; a
+   log shorter than its metadata (data that never reached the disk) steps the index back to the
+   last height whole in every log, and the start-up reads the missing blocks again.
+
+7. **`GET /v1/governance/parameters` says what governance governs here.** The example in the
+   specification listed fee prices and staking limits; on this chain those are node
+   configuration and constants. The route returns the rules version, the block gas limit and the
+   burn rate, the algorithm, hash and slashing registries and the pending upgrades.
+   `last_changed_by` covers registry entries only, the one kind of change that leaves a receipt.
+
+8. **`GET /v1/anchors/{id}`** is the handler of `GET /v1/proofs/{anchor_id}` under the name the
+   specification gave it.
+
+9. **Privacy switch.** No list carries a balance, a fee or an account nonce. The two fee
+   parameters of the governance route are left out when `api.expose_token_state` is off. The
+   open point of ADR-080 is closed the same way: `GET /v1/evidence/{id}` answers **403
+   `TOKEN_STATE_HIDDEN`** on a node that hides token state, because an evidence file proves the
+   attester's keys with the whole account leaf (balance and nonce included) and a leaf cannot be
+   cut without breaking the proof. Such a node serves no evidence over HTTP; the page of a
+   printed QR (`GET /v/{id}`) on it reports that the evidence cannot be fetched. On
+   `viper-testnet-7` the public full node exposes token state and is unaffected; validators and
+   bootnodes (flag off in their role configs) stop serving evidence.
+
+### Consequences
+
+- One more derived directory to keep level with the chain; deleting it (node stopped) costs a
+  reindex, or nothing on a chain shorter than 50,000 blocks.
+- About 80 bytes of disk per transaction, 160 for one that creates an attestation.
+- An existing node needs one `pqcd lists reindex` after the upgrade, or its lists answer 503.
+  Everything else on it works as before.
+- `status` of `GET /v1/txs` has one value. The mempool is not listed.
+- A reader of a filtered list must follow `next_cursor` to its end; the SDKs have iterators that
+  do (`iter_transactions`, `iterTransactions`).
+
+### Tests
+
+`crates/pqcd/src/list_index/tests.rs` (record encoding, paging without repeats at several page
+sizes, height filter, scan budget, reopen, gap, start above height 1, torn write, lost tail,
+unreadable metadata); `crates/pqcd/tests/list_api.rs` (an in-process node with real signatures:
+order, cursors, every filter, every 400, the routes of the two lookups, restart, index deleted,
+index with a gap answering 503 while the node goes on, rebuild; a node that hides token state;
+the shared rate limit); SDK tests in `sdk/python/tests` and `sdk/typescript/src/__tests__`.
+
+## ADR-086 - `pqcd renew` Looks Signer Certificates Up In The EU Trusted Lists
+
+**Date:** 2026-12-09 · **Status:** Accepted · Follows ADR-082 · No consensus rule changes, no new transaction type; a crate (`viper-trustlist`), a flag of `pqcd renew scan` (`--eu-trust`) and two optional members of the `viper-renewal-v1` manifest
+
+### Context
+
+A renewal package (ADR-082) says of a classical signature only that it matches the certificate
+beside it (`KNOWN-ISSUES.md` R-22 (a)): "a self-made certificate passes". An archive of signed
+contracts is renewed because the signatures in it matter, and the first thing a reader of the
+package asks is whether the signer was a certificate of a qualified trust service provider. The
+answer is public: every EU member state publishes a signed trusted list (ETSI TS 119 612), and
+the Commission publishes a signed list of those lists. Nothing in the project could read them:
+they are XML signatures over a canonical form, and the project had no XML canonicaliser (R-22
+(b) records XML signatures as `not-checked` for that reason).
+
+### Decision
+
+1. **A lookup, on request, recorded with what it rests on.** `pqcd renew scan --eu-trust`
+   fetches the list of the lists, the member state lists it needs and one OCSP answer or CRL per
+   signer certificate; checks them; gives each signature a class (`eu-trusted-qualified`,
+   `eu-trusted`, `revocation-unchecked`, `revoked`, `service-not-approved`,
+   `certificate-not-valid-at-time`, `chain-not-trusted`, `signature-invalid`, `not-checked`);
+   and writes into the manifest which lists were read (territory, sequence number, issue date,
+   SHA-256, signer) and which answers were obtained. Without the flag a scan is what it was:
+   offline, and silent about the certificate. Format and rules: `specs/renewal.md`, "EU trusted
+   lists".
+
+2. **The files relied on become objects of the package.** The list of the lists, the lists a
+   path ended in and the revocation answers are copied to `<package>/trust/` and are leaves of
+   the batch like any document. Two things follow. `pqcd renew verify` needs no network to show
+   the classes: it reads the lists from the package, **verifies their signatures again**, builds
+   the paths again and judges the stored answers again, taking from the record only the place of
+   the files and the time of the check (the rule of ADR-082: the manifest is an index, not a
+   proof). And an OCSP answer anchored with the documents is dated by the chain: years later it
+   still shows the certificate was good on a day nobody can move.
+
+3. **A crate with no network: `viper-trustlist` (Apache-2.0).** It judges bytes its caller
+   obtained: exclusive XML canonicalisation, the enveloped XML signature of a list, the list
+   itself, the path from a signer certificate to a listed service with the status of the
+   service at a time, an OCSP response and a CRL. `pqcd` does the fetching and the caching
+   (`reqwest`, already a dependency). The verification path stays buildable without a node
+   crate.
+
+4. **Dependencies: one new crate, `roxmltree` (MIT OR Apache-2.0), an XML tree parser with no
+   dependencies of its own that refuses a DTD.** The rest was already in the tree for RFC 3161
+   (`x509-cert`, `rsa`, `p256`, `p384`, `sha2`, `sha1`). What is written here instead of taken:
+   - *Exclusive canonicalisation.* No maintained pure-Rust crate does XML Signature; the
+     alternatives bind to libxml2 and xmlsec (C, and a system library on every machine that
+     runs `pqcd`). The trusted lists need one algorithm (exclusive C14N without comments, no
+     `InclusiveNamespaces` list) over documents with no DTD, which is about 200 lines over
+     `roxmltree`. It is tested against the examples of the recommendation and against
+     `xmllint --exc-c14n` (the fixtures are signed over xmllint's output), and it verifies the
+     real list of the lists and a real member state list.
+   - *OCSP.* The RustCrypto `x509-ocsp` crate is a release candidate against other versions of
+     `der`. One request shape is written and one response shape is read (RFC 6960 basic
+     response), with a 150-line DER reader.
+
+5. **The trust anchor of the list of the lists is stated for what it is.** The program carries
+   the certificates the list announced for its own signature when it was fetched over HTTPS on
+   2026-12-09 (`crates/viper-trustlist/pins/eu-lotl-signers.pem`, append only). That is trust on
+   first use; the authoritative anchor is the Official Journal (C 276, 16.8.2019) and the pivot
+   lists. `--lotl-cert` replaces the built-in set with the operator's. A list signed with an
+   unexpected certificate is accepted only when the last cached list, itself verified,
+   announced that certificate; otherwise the scan stops and says what to check.
+
+6. **Classes are conservative.** No class of trust without a verified revocation answer
+   (`revocation-unchecked` instead). A list whose signature does not verify, or is made in a way
+   that is not implemented, is not used and is named. A revoked certificate is `revoked`
+   whenever it was revoked, with both times shown: the reference time is the signer's own clock
+   unless a time-stamp covers the signature, and this is not the place to decide a dispute.
+   Addresses of responders and CRLs are taken only from certificates a listed service issued.
+
+### What this does not establish
+
+It is not a validation under eIDAS and not ETSI EN 319 102-1. The `Sie` qualifiers of the lists
+(`QCWithSSCD`, `QCForESig`, `QCForESeal`, `NotQualified`) are not read, so "qualified" here
+means: a certificate that states `QcCompliance`, under a `CA/QC` service approved at the
+reference time; whether the key was in a qualified device, and whether it is a signature or a
+seal, is not decided. No name or policy constraints. Time-stamping authorities are not looked
+up. Revocation is asked on the day of the scan. XML signatures inside documents stay
+`not-checked`. The full list is in `specs/renewal.md` ("What this is not") and in R-22.
+
+### Consequences
+
+- A scan with `--eu-trust` is no longer offline, and tells the Commission, a member state and a
+  CA which lists and which certificate serial numbers it asked about. `--offline` uses the
+  cache and records revocation as not checked.
+- A package grows by the lists it keeps: about half a megabyte for the list of the lists and up
+  to a few megabytes for a member state list.
+- The built-in certificates age. When the Commission rotates its signing certificate past what
+  one cached list announces, a release must add the new one (the file is append only, so old
+  packages keep verifying), or the operator gives it with `--lotl-cert`.
+- `CertificateInfo` of `pqc-tsa` carries the DER of the certificate (one more public field).
+- The manifest format is unchanged for a scan without the flag; with it, two optional members
+  appear (`trust` at the top and in each signature). A reader that does not know them ignores
+  them. `viper-renewal-v1` stays.
+
+### Tests
+
+`crates/viper-trustlist` (unit tests of canonicalisation, DER and time; `tests/trust.rs` on
+generated fixtures, `tests/fixtures/generate.py`); `crates/pqcd/src/cli/renew/trust_tests.rs`
+(scan against a local server, the package judged again offline, offline from the cache, an
+expired answer, a signer of the list of the lists announced and not announced);
+`crates/pqcd/tests/renew_e2e.rs` (the binary: scan with `--eu-trust`, anchor, verify offline);
+`crates/pqcd/tests/renew_trust_network.rs` (ignored: the real lists from the network).
+
+---
+
+## ADR-087 - A Graphical Interface Served By The Binary On The Loopback Address (`pqcd gui`)
+
+**Date:** 2026-12-09 · **Status:** Accepted · Follows ADR-074, ADR-080, ADR-082, ADR-084, ADR-086 · No consensus rule changes, no new transaction type, no new route on a node; one new command of `pqcd` and one new direct dependency that was already in the tree (`http-body-util`)
+
+### Context
+
+Everything the chain offers a user (seal a document, verify it, put a QR on its print, renew an
+archive of signed documents) was reachable only through `pqcd` in a terminal. The people the
+product is for are notaries, archivists, law firms and public offices: they will not type a
+command, and a product they cannot use does not exist for them. The verification page of a
+node (ADR-084) covers one case, a reader who scans a QR; it cannot seal, because sealing needs
+a key.
+
+Three shapes were possible. A **hosted web application** would hold users' keys, or sign in the
+browser with JavaScript implementations of ML-DSA and SLH-DSA that this project does not have
+and could not audit, and it would receive every document. A **desktop application** (a webview
+shell or a native toolkit) is a second program to build, sign and distribute for each system,
+with tens of new dependencies in a tree that `cargo deny` keeps small. A **page served by the
+binary itself on the loopback address** needs neither: the key stays where the commands already
+use it, the documents stay on the machine, and the code that runs is the code of the commands.
+
+### Decision
+
+1. **`pqcd gui` serves one page on `127.0.0.1` and nothing else.** A free port unless `--port`;
+   the address is printed and, unless `--no-open`, handed to the desktop (`xdg-open`, `open`,
+   `start`). There is no flag to listen on another address: a remote interface is a hosted
+   application, which is the shape rejected above. Ctrl-C stops it.
+
+2. **The page calls the commands' functions; it implements nothing.** The functions behind
+   `wallet attest`, `wallet lt-key-add`, `wallet faucet`, `batch build`/`stamp`, `evidence
+   fetch`/`verify`, `print stamp`/`qr`/`check` and `renew scan`/`anchor` were split where
+   needed into a part that reads the command line and prints, and a part that takes a request
+   and returns a result (`attest_lt_prepare` + `PreparedAttestation::sign_and_submit`,
+   `lt_key_add_submit`, `faucet_request`, `check_fetched`, `scan_package`, `anchor_package`;
+   `run_verify`, `run_stamp`, `run_qr`, `check_reference` were already that). The handlers of
+   the page (`crates/pqcd/src/cli/gui/api.rs`) call those. A seal made from the page is the
+   transaction `pqcd wallet attest` makes: `attestation_create_lt`, SHA3-384, ML-DSA envelope
+   and SLH-DSA co-signature (ADR-074, the default since 0.16.0); several files are one batch
+   (ADR-080). The split of `attest` into "build and price" and "sign and submit" is what lets
+   the page show the cost and ask before anything is signed; the command signs right after.
+
+3. **Who may talk to it: three checks on every request** (`gui/guard.rs`).
+   - `Host` is `127.0.0.1:<port>` or `localhost:<port>`, exactly once. A page of another site
+     whose name is made to resolve to 127.0.0.1 (DNS rebinding) sends its own name and is
+     refused.
+   - `Origin`, when present, is this origin; `Sec-Fetch-Site`, when present, is `same-origin`
+     or `none`. A page of another site cannot make the program act (CSRF), whatever it holds.
+   - Every route under `/api/` needs the token of the run as `Authorization: Bearer`. The token
+     is 256 random bits, made at start, compared in constant time, and printed in the
+     **fragment** of the address (`http://127.0.0.1:<port>/#t=<token>`): a fragment is not sent
+     in a request, so the token is in no request line, no `Referer` and no log. The page reads
+     it, keeps it in `sessionStorage` and removes it from the address bar.
+   - **No cookie.** A session cookie (`HttpOnly`, `SameSite=Strict`) was the first design and
+     was dropped: cookies are not kept apart by port, so the browser would send it to any other
+     program listening on another port of 127.0.0.1 that the person is led to open, and on a
+     machine with several users that program can belong to someone else. `sessionStorage` is
+     kept apart by origin, port included, and ends with the tab.
+   - The page itself (`GET /`) is served without the token: it is the same for everyone, holds
+     no secret, and can do nothing without one.
+
+4. **Keys and passphrase.** The keystore is read by the process, as by the commands. The page
+   sends the passphrase in the body of the request that signs; the handler reads that body into
+   memory that is zeroized on drop, hands the passphrase to the signing function and drops it.
+   It is never logged, never echoed (a body that does not parse is answered with a fixed
+   sentence, because a parser's message can quote its input), and not taken from
+   `VIPER_PASSPHRASE`. No key, seed or mnemonic is in any answer; for that reason **creating
+   and recovering a wallet stay commands**: showing the 24 words in a browser is exactly what
+   this rule forbids. What cannot be promised: the HTTP layer's own read buffer is not wiped,
+   and a process of the same user can read the memory of this one.
+
+5. **Uploads go to disk as they arrive.** `POST /api/upload` writes the body piece by piece
+   into a private directory (0700) under the temporary directory and stops at
+   `--max-upload-mib` (default 512) with 413; a declared `Content-Length` over the limit is
+   refused before a byte is read. The file is then hashed from disk by `fingerprint_file`, the
+   function of the command. Stamping a PDF reads it whole, as `pqcd print stamp` does. The
+   directory is removed when the program stops (Ctrl-C, hang-up, termination). A copy of each evidence file (digests and signatures, no
+   document content) is kept under `~/.viper/evidence`, so that "verify" finds the evidence of
+   a file sealed on this machine from the file alone.
+
+6. **The page follows ADR-084.** One HTML document, style and script inline and named by
+   SHA-256 in the content security policy (`default-src 'none'`, requests to this origin only),
+   `no-store`, no external resource, no tracking, icons as inline SVG, Italian and English with
+   the first taken from `Accept-Language`. The DOM is built with `textContent`, never with
+   markup from an answer.
+
+7. **Errors are sentences.** The commands' errors are written for a terminal. `gui/plain.rs`
+   maps the known ones to a code the page acts on and a sentence in the two languages
+   (`needs_key`: "this wallet is not ready to seal yet", with the button that fixes it); the
+   original text travels as a "technical detail". Unknown errors get a generic sentence and
+   the same detail. Never a backtrace.
+
+8. **Every screen says what a seal does not prove**: not the identity behind the key, not the
+   truth or legal value of the content, nothing about a printed copy; and that the network is a
+   test network. A verification against a network the build does not know and without
+   `--genesis` is shown with the warning `pqcd evidence verify` prints.
+
+### What this does not do
+
+It is not an installer, not a desktop application and not a hosted service: someone installs
+`pqcd`, makes the wallet in a terminal once and starts `pqcd gui` (or prepares an icon that
+does). Renewal takes a folder path typed by hand and a first scan only; a second generation,
+exports, revocation, transfers and key management stay commands. The local routes under
+`/api/` are the page's, not a public interface: they are not in `API.md` and may change with
+the page. The limits are in `KNOWN-ISSUES.md` (D-09) and in `docs/gui.md`.
+
+### Alternatives considered
+
+- **Hosted web application**, **desktop shell**: above.
+- **A cookie for the session**: above (point 3).
+- **The token in the query string**: sent to the server in the request line and kept in the
+  browser history; the fragment is neither sent nor needed by the server.
+- **Unix socket or named pipe instead of TCP**: browsers do not open them.
+- **TLS on loopback**: a certificate for 127.0.0.1 means a private CA in the user's trust
+  store, a larger risk than the one it removes; the traffic never leaves the machine.
+- **Multipart uploads**: a new dependency (`multer`) for what a request body already does.
+
+### Consequences
+
+- `pqcd` gains a command and about 3 000 lines, a third of them the page. One direct
+  dependency is declared (`http-body-util`, already in `Cargo.lock` through axum and reqwest).
+- `pqcd wallet attest`, `lt-key-add`, `evidence fetch`, `renew scan` and `renew anchor` print
+  what they printed; `attest` and `renew anchor` now ask for the passphrase after the node has
+  been reached and the cost computed instead of before (a wrong node address fails before the
+  prompt).
+- The security of a seal made from the page is the security of the machine it runs on, as for
+  the commands; the page adds a browser to what must be trusted on that machine.
+
+### Tests
+
+`crates/pqcd/src/cli/gui/tests.rs` (no node: the command line, Host / Origin / token, the
+upload limit, a good file and a changed file and a broken evidence file, the passphrase in no
+answer, errors in plain words, the page and its policy);
+`crates/pqcd/tests/gui_e2e.rs` (the binary and an in-process node: the address without the
+token, the status line, the second signature switched on from the page, a PDF sealed and
+compared with what `pqcd wallet attest` writes on chain, the evidence accepted by `pqcd
+evidence verify`, the stamped PDF and the QR, verification of the file and of the file with
+one byte changed, a batch of three, a folder renewed and accepted by `pqcd renew verify`, the
+passphrase absent from every answer and from everything the program printed, the files of the
+run removed at Ctrl-C, at a hang-up and at a termination).
+
+---
+
+## ADR-088 - Hybrid Signatures As Rules Versions 5 And 6: ML-DSA-65 With ECDSA P-384
+
+**Status:** Accepted (2026-12-10). Implemented in v0.16.0 behind rules versions 5 and 6; **no
+network has them scheduled**: the heights are chosen at release time (`UPGRADES.md`).
+**Closes:** KNOWN-ISSUES R-19. **Touches:** ADR-074 (long-lived profile, unchanged), ADR-075
+(rules upgrades), ADR-077 (two voting phases), ADR-078 (validators), ADR-080 (evidence files).
+
+### Context
+
+Up to rules version 4 every signature that agreement rests on is one ML-DSA-65 signature:
+proposals, prevotes, precommits (which are the commit signatures of a block), the attestations
+of state roots to light clients, the two votes of an equivocation proof. So are ordinary
+transactions. BSI TR-02102-1 and ANSSI recommend ML-DSA only together with an established
+scheme, and ANSSI requires it for qualified products; ETSI TS 119 312 §6.4.1 describes the same
+combination. The long-lived attestation profile (ADR-074) already carries two signatures, but
+both post-quantum (ML-DSA and SLH-DSA), and it covers one record, not the agreement that
+finalizes it. A break of ML-DSA alone (a flaw in the scheme or in the one implementation every
+validator runs) would let its author sign for every validator.
+
+### Decision
+
+1. **One composite algorithm, `alg_id = 0x0030`, `ml-dsa-65-ecdsa-p384`.** The construction is
+   `id-MLDSA65-ECDSA-P384-SHA512` of the IETF LAMPS draft *Composite ML-DSA for use in X.509
+   Public Key Infrastructure and CMS* (`draft-ietf-lamps-pq-composite-sigs`), read in the
+   editor's copy on 2026-12-10: the text that uses the prefix
+   `CompositeAlgorithmSignatures2025` and the label `COMPSIG-MLDSA65-ECDSA-P384-SHA512`.
+   `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` with an empty `ctx`; ML-DSA-65 signs
+   `M'` with the label as its FIPS 204 context, ECDSA P-384 signs `M'` with SHA-384. A
+   signature is valid only if **both** verify. Because both halves sign a message that names
+   the composite, a half does not verify as a plain signature over `M` and a plain signature is
+   not half of a composite.
+   - Public key: `ML-DSA-65 pk (1952) || P-384 point, uncompressed (97)` = 2 049 bytes, as in
+     the draft.
+   - Signature: `ML-DSA-65 sig (3309) || r (48) || s (48)` = 3 405 bytes. **This is the one
+     deviation**: the draft carries the ECDSA part as a DER `Ecdsa-Sig-Value` of variable
+     length; here it is fixed-width and `s` must be in the lower half of the order. A consensus
+     object needs one length per algorithm and one encoding per signature (with DER and either
+     `s` anybody can make a second valid signature from a valid one). The components are the
+     draft's: a test verifies the draft's own vector for this algorithm after re-encoding its
+     ECDSA part (`crates/pqc-crypto/src/composite/tests.rs`, vectors under
+     `crates/pqc-crypto/tests/vectors/`).
+   - The draft is not an RFC. Its prefix and labels changed between revisions; the datatracker
+     could not be read from the build machine, so which numbered revision the editor's copy
+     corresponds to is not recorded here. If the final text differs, the fix is a new `alg_id`
+     next to this one, not a change of `0x0030`.
+   - P-384 and not P-256 or Ed25519: it is the curve BSI and ANSSI list at the level of
+     ML-DSA-65 (NIST category 3), and the pair is one of the draft's named combinations.
+     Implementation: the `p384` and `ecdsa` crates of RustCrypto, constant-time in the secret.
+   - Both secret keys come from the 32-byte seed a wallet or a validator already keeps: the
+     ML-DSA-65 key as FIPS 204 derives it, the P-384 scalar from
+     `SHAKE-256("VIPER-ECDSA-P384-KEYGEN-V1" || seed || counter)`. There is no second secret to
+     generate, store, back up or move to a new machine. The two keys are computationally
+     independent; a stolen seed gives both, as a stolen file with two keys would.
+   - Signing is hedged (FIPS 204 `rnd`; RFC 6979 nonce mixed with fresh randomness).
+   - Fee class: premium, as SLH-DSA. A composite verification is one ML-DSA-65 verification
+     plus one P-384 verification and measured about five times the cost of ML-DSA-65 alone
+     (registry figure 11 400/s against 55 000/s); there is no class between standard and
+     premium, and the higher one is the safe side for a new algorithm. Consensus signatures
+     pay no fee.
+
+2. **Two rules versions, not one.**
+   - **Rules version 5, "classical keys".** From its first block the composite algorithm is in
+     the algorithm registry of the state: an account may hold a composite key and sign with it.
+     The transaction `ValidatorRegisterClassicalKey` (`0x0406`) becomes valid. Consensus
+     signatures do not change.
+   - **Rules version 6, "hybrid consensus signatures".** From its first block every proposal,
+     prevote, precommit and commit signature, every light-client attestation and both votes of
+     an equivocation proof about such a height are composite signatures, by the validator's
+     ML-DSA-65 consensus key and its registered P-384 key. An ML-DSA-65 signature alone is not
+     a vote and finalizes nothing.
+
+   One version would mean registering keys under rules that do not know the transaction, or
+   switching on signatures nobody could have registered keys for. With two, the interval
+   between the heights is the time validators have to register, and the chain itself shows who
+   has (`GET /v1/status`, `hybrid`). The schedule format already forces version 6 after
+   version 5.
+
+3. **A validator registers its classical key with a proof of both keys.**
+   `ValidatorRegisterClassicalKey` is sent by the operator account and carries the algorithm
+   (`0x0030`), the P-384 public key and one composite signature, by the validator's current
+   consensus key and the new key, over a preimage that names the network (fork digest), the
+   operator, the algorithm and both public keys. The chain refuses a key another validator
+   holds, a malformed point, a proof that does not verify, a validator that is exiting or
+   tombstoned, a consensus key that is not ML-DSA-65. Registering again replaces the key; the
+   replaced keys stay in the record (at most four, each until the evidence window of its last
+   height has passed) so that a double vote signed with a replaced key can still be proven.
+   State: one leaf per validator in a new category `0x12`, and a singleton `0x13` with the
+   first height of hybrid consensus. Both are absent, and the state root is what it was, until
+   version 5.
+
+4. **Under version 6 the active set stays what it is; who has no key cannot sign.**
+   - Nobody is jailed or removed for not having a key. A validator without one stays in the
+     set and in the turn order: its turns as proposer cost a round, its vote is missing. If
+     fewer than a quorum have a key at the height, the chain stops there until enough register
+     (the registration is a transaction, so it needs a block: **a network must not reach the
+     height without a quorum of ready validators**, and the rollout checks it,
+     `pqcd wallet hybrid-status`).
+   - A candidate without a classical key is not activated (the ones behind it in the queue
+     are); a jailed validator without one cannot unjail; a new validator, or a rotated
+     consensus key, must be ML-DSA-65.
+   - A node whose validator has no classical key on chain, or whose keystore does not hold the
+     seed of the registered key, **refuses to sign**: it logs an error at every height
+     (`HYBRID CONSENSUS: this validator CANNOT SIGN`), reports `hybrid.refusing_to_sign` in
+     `/v1/status`, keeps following the chain and starts signing when the key is registered.
+     It does not exit: registering needs a synced node. Before the height it logs a
+     warning at regular intervals of blocks.
+
+5. **Accounts: composite keys are accepted, ML-DSA-only keys stay valid.**
+   - `pqcd wallet create --alg ml-dsa-65-ecdsa-p384` makes an account whose only key is
+     composite: every transaction it signs is hybrid.
+   - `pqcd wallet hybrid-key-add` adds a composite key (from the same seed) to an existing
+     ML-DSA-65 account; `wallet send` and `wallet attest` then sign with it.
+   - `wallet create` keeps ML-DSA-65 as its default in this release: the release ships before
+     any network is at version 5, where a composite account cannot be opened. The default can
+     change in the release after the heights have passed on the public network.
+   - **Transactions signed with ML-DSA alone remain valid after version 6.** Refusing them
+     would lock every existing account out of its funds at a height (the key that would have
+     to sign the move to a composite key is the key being refused), and would break every
+     client and hardware signer that knows ML-DSA only. What a forged user signature can do is
+     bounded by that account; what a forged consensus signature can do is not. A user who
+     wants hybrid protection has it today; a deadline for ML-DSA-only accounts, if one is ever
+     set, is a later rules version with a long notice.
+   - The long-lived profile (ADR-074) is unchanged: ML-DSA with SLH-DSA, both required. A
+     composite key cannot be its lattice half.
+
+6. **Evidence files** (`viper-evidence-v1`, ADR-080) carry, for a block of rules version 6,
+   the classical keys of the validators with a proof that they are all the keys of that state
+   (the whole category `0x12` under the state root). The verifier checks commit signatures of
+   such a block as composite ones and refuses a file without the keys. Files about earlier
+   blocks are unchanged and verify as before. A registration of a classical key is a change of
+   the validator set for the chain of handoffs.
+
+### What stays ML-DSA only, or not hybrid
+
+- The identity of a node on the network (ML-DSA-65, ADR-079). The key exchange between nodes
+  is a separate matter and is already a hybrid of ML-KEM and X25519.
+- Checkpoints and archival signatures (SLH-DSA, hash-based, which BSI and ANSSI accept alone).
+- The long-lived profile (two post-quantum families).
+- Ordinary transactions of accounts that did not add a composite key (point 5).
+- Blocks before the first height of version 6: their commit signatures are ML-DSA-65 and are
+  not re-signed.
+- Signing paths of rules versions 1 and 2 (single proposer): a network at version 6 is past
+  them.
+
+### Compatibility
+
+Up to the first block of version 5 a node of this release builds and accepts exactly the
+blocks of 0.15.x: same transactions, same state root (the new categories contribute no leaf
+while empty), same signatures. The replay and cold-sync gates (ADR-052, P-COMPAT-001) and
+`crates/pqcd/tests/upgrade_boundary.rs` run unchanged. A node of 0.15.x stops one block before
+the first height of version 5 and says why, as at every rules upgrade (ADR-075).
+
+The checkpoint record gains two optional fields (classical keys, first hybrid height); a
+checkpoint written before them restores as before.
+
+The ML-DSA-only rule for heights before the first block of version 6 stays in the binary for
+as long as the chain has such blocks: a node that syncs from genesis verifies them under the
+rules they were built with (ADR-075, which supersedes the removal schedule of P-COMPAT-001 §7
+for rules that change at a height).
+
+### Alternatives considered
+
+- **Two signatures side by side in every vote, without a composite algorithm.** Two fields to
+  keep consistent in every structure that carries a signature, and no binding between the two
+  (a half could be reused as a plain signature). The composite is one signature with one
+  identifier everywhere.
+- **SLH-DSA as the second signature of votes** (hash-based, accepted alone): 7 856 to 49 856
+  bytes and tens of milliseconds per vote, three votes per validator per block.
+- **Ed25519 or P-256**: below the level of ML-DSA-65; Ed25519 is not in the BSI list.
+- **A separate keystore for the classical key**: a second secret for every operator to protect
+  and to forget in a migration, for no gain against the attacker this defends from (one who
+  can forge ML-DSA, not one who reads the disk).
+- **Jail validators without a key at the height**: turns a missed step of an operator into a
+  penalty and a state change at the boundary; refusing their signatures is enough.
+- **Exit the node when it cannot sign**: the operator then cannot register the key through it.
+- **Refuse ML-DSA-only transactions from version 6**: point 5.
+
+### Consequences
+
+- A block of version 6 with n signatures is 96·n bytes larger; a vote 96 bytes. Verifying a
+  vote costs one P-384 verification more.
+- A forger needs both ML-DSA-65 and ECDSA P-384 to sign a vote. Against a quantum computer
+  alone the protection is ML-DSA-65's, as before; against a break of ML-DSA alone it is
+  P-384's.
+- An operator has one more step before the second height, and none after.
+- The seed now protects two keys; its handling does not change.
+
+### Tests
+
+`crates/pqc-crypto/src/composite/tests.rs` (the draft's vector, each half wrong, malleability,
+lengths); `crates/pqc-state/src/tests/hybrid.rs` (state root unchanged up to version 4,
+registration and its refusals, replaced keys, activation and unjail under version 6);
+`crates/pqc-consensus/src/commit/hybrid_tests.rs` (a block of version 6 with ML-DSA
+signatures, with one wrong half, with a signer without key; versions up to 5 unchanged);
+`crates/pqc-consensus/src/storage/tests.rs` (checkpoint with and without the new fields);
+`crates/pqc-state/tests/evidence_cross.rs` (the leaf of a classical key in the node and in the
+verifier); `crates/pqcd/tests/hybrid_consensus.rs` (four validators across both heights, a
+composite account key, a restart, a late joiner, a node without the schedule; a validator
+without key reported, taking no part, ML-DSA votes refused, registered late);
+`crates/pqcd/tests/byzantine_collusion.rs` (two of seven signing everything twice across both
+heights, removed by proofs from each side of the second); `fuzz/fuzz_targets/fuzz_composite_sig.rs`.
+
+### Rehearsal
+
+`scripts/hybrid-rehearsal.py`, run on 2026-12-10 with the v0.15.0 release binary and a release
+build of this code (`--features hybrid-kem-tls`) on a private network of four validators, a
+sentry and full nodes on one machine. The network started on v0.15.0; the nodes were moved
+to the new binary one at a time while blocks went on being signed by validators on both
+binaries; a node left on v0.15.0 stopped one block before the first height and said why;
+three validators registered, the fourth did not, and was reported; at the second height the
+last ML-DSA block was followed by blocks with composite signatures only (algorithm 48, 3 405
+bytes), none by the fourth validator, whose node logged that it could not sign and went on
+following; it registered and signed again a few blocks later, without a restart; transfers
+and attestations were signed with a composite key added to an ML-DSA account and with a
+composite-only account, an ML-DSA-only account went on working, and the evidence files of the
+attestations verified offline (and did not without the classical keys); a validator
+restarted after the height signed again; the old node, upgraded in place, and a node started
+from an empty disk reached the same block and state root as the others.
+
+Not rehearsed: moving the second height forward after a chain has stopped at it for lack of
+a quorum (`UPGRADES.md`); a consensus key rotation to a new ML-DSA-65 key under version 6
+on a running network (only the refusal of another algorithm is tested; the classical key
+stays the registered one, and the node finds its seed among the entries of its keystore).

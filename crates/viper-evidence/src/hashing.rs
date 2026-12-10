@@ -42,6 +42,10 @@ pub const CATEGORY_ACCOUNT: u8 = 0x01;
 pub const CATEGORY_ATTESTATION: u8 = 0x02;
 /// State tree category of the validator leaves.
 pub const CATEGORY_VALIDATOR: u8 = 0x07;
+/// Classical keys of validators (ADR-088).
+pub const CATEGORY_CLASSICAL_KEY: u8 = 0x12;
+/// Domain of a classical-key leaf.
+pub const CLASSICAL_KEY_LEAF_DOMAIN: &[u8] = b"VIPER-CLASSICAL-KEYS-V1";
 
 /// Transaction hash: SHAKE-256 of the canonical transaction bytes, 32 bytes.
 /// The id of an attestation is the hash of the transaction that created it.
@@ -278,6 +282,22 @@ pub fn validator_leaf_hash(record: &ValidatorEntry) -> Option<[u8; 32]> {
     }
     h.push_chunk(&[u8::from(record.tombstoned)]);
     Some(h.finish())
+}
+
+/// Leaf hash of a validator's classical key (category `0x12`).
+pub fn classical_key_leaf_hash(entry: &crate::types::ClassicalKeyEntry) -> [u8; 32] {
+    let mut h = TaggedHasher::new(CLASSICAL_KEY_LEAF_DOMAIN);
+    h.push_chunk(entry.operator.as_slice());
+    h.push_chunk(&entry.composite_alg_id.to_be_bytes());
+    h.push_u64(entry.classical_pk.0.len() as u64);
+    h.push_chunk(entry.classical_pk.as_slice());
+    h.push_chunk(&entry.registered_at_height.to_be_bytes());
+    h.push_u64(entry.retired.len() as u64);
+    for retired in &entry.retired {
+        h.push_chunk(retired.classical_pk.as_slice());
+        h.push_chunk(&retired.retired_at_height.to_be_bytes());
+    }
+    h.finish()
 }
 
 /// The 32-byte content hash the chain stores for a long-term attestation:

@@ -30,6 +30,11 @@ pub fn apply_validator_register(
     if !consensus_alg_id.allowed_for_consensus() {
         return Err(ApplyError::AlgorithmNotAllowedForConsensusKey);
     }
+    // Rules version 6 (ADR-088): consensus messages are composite, and the
+    // composite is defined for ML-DSA-65.
+    if pqc_types::hybrid_consensus(store.rules_version()) && consensus_alg_id != AlgId::MlDsa65 {
+        return Err(ApplyError::AlgorithmNotAllowedForConsensusKey);
+    }
 
     let entry = store
         .alg_entry(consensus_alg_id)
@@ -149,6 +154,14 @@ pub fn apply_validator_unjail(store: &mut StateStore, tx: &Transaction) -> Resul
         if record.status != ValidatorStatus::Jailed {
             return Err(ApplyError::ValidatorNotJailed);
         }
+    }
+
+    // Rules version 6 (ADR-088): back into the active set only if it can
+    // sign a composite consensus message.
+    if pqc_types::hybrid_consensus(store.rules_version())
+        && !store.validator_ready_for_hybrid(&tx.sender)
+    {
+        return Err(ApplyError::ValidatorClassicalKeyRequired);
     }
 
     let active_count = store.active_validator_count();

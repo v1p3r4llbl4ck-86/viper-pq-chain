@@ -56,6 +56,17 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
         "validator_set_changes": index.handoffs,
         "gap_reason": index.gap_reason,
     });
+    // Whether this node can serve the lists (`GET /v1/txs`,
+    // `GET /v1/attestations`), and why not if it cannot.
+    let list_coverage = guard.list_index.coverage();
+    let lists = serde_json::json!({
+        "available": guard.list_index.covers(height).is_ok(),
+        "first_height": list_coverage.first_height,
+        "index_height": list_coverage.last_height,
+        "transactions": list_coverage.transactions,
+        "attestations": list_coverage.attestations,
+        "gap_reason": list_coverage.gap_reason,
+    });
     // External anchors (ADR-081): what is anchored outside the chain. The
     // window list comes from the files; the counts of proofs from the
     // anchoring task, when it runs in this node.
@@ -80,11 +91,16 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
             "last_error": status.last_error,
         })
     };
+    let hybrid = hybrid_status(&guard, &schedule, height);
     (
         StatusCode::OK,
         Json(serde_json::json!({
             "height": height,
+            // Hybrid consensus signatures (ADR-088): which validators can
+            // sign under rules version 6, and whether this node can.
+            "hybrid": hybrid,
             "evidence": evidence,
+            "lists": lists,
             "anchors": anchors,
             // Rules the next block is built under, and the next scheduled
             // change of rules if there is one (UPGRADES.md).
@@ -109,6 +125,87 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
         })),
     )
         .into_response()
+}
+
+/// The `hybrid` object of `GET /v1/status` (ADR-088): for every active
+/// validator, whether it has what rules version 6 asks of it (a classical
+/// ECDSA P-384 key registered on chain, next to an ML-DSA-65 consensus
+/// key); for the validators this node holds the keys of, whether it can
+/// sign; and whether the ready ones make a quorum.
+pub(super) fn hybrid_status(
+    guard: &super::LiveNodeState,
+    schedule: &pqc_types::UpgradeSchedule,
+    height: u64,
+) -> serde_json::Value {
+    let rules = schedule.rules_version_at(height + 1);
+    let active_now = pqc_types::hybrid_consensus(rules);
+    let active = guard.state.active_validators();
+    let keystore = guard.keystore.read().expect("keystore RwLock poisoned");
+    let mut ready_count = 0usize;
+    let mut local = Vec::new();
+    let validators: Vec<serde_json::Value> = active
+        .iter()
+        .map(|v| {
+            let key = guard.state.get_classical_key(&v.operator);
+            let ready = guard.state.validator_ready_for_hybrid(&v.operator);
+            if ready {
+                ready_count += 1;
+            }
+            if keystore.contains(&v.operator.0) {
+                let holds_seed = key.is_some_and(|k| {
+                    keystore
+                        .classical_seed_for(&v.operator.0, &k.classical_pk)
+                        .is_some()
+                });
+                let reason = if !ready {
+                    Some("no classical key registered on chain: run `pqcd wallet register-classical-key`")
+                } else if !holds_seed {
+                    Some("the classical key registered on chain does not come from a seed in this node's keystore")
+                } else {
+                    None
+                };
+                local.push(serde_json::json!({
+                    "operator": hex::encode(v.operator.0),
+                    "classical_key_registered": key.is_some(),
+                    "keystore_holds_classical_key": holds_seed,
+                    "can_sign": ready && holds_seed,
+                    "reason": reason,
+                }));
+            }
+            serde_json::json!({
+                "operator": hex::encode(v.operator.0),
+                "node_id": v.node_id,
+                "classical_key_registered": key.is_some(),
+                "classical_pk": key.map(|k| hex::encode(&k.classical_pk)),
+                "registered_at_height": key.map(|k| k.registered_at_height),
+                "ready": ready,
+            })
+        })
+        .collect();
+    let quorum = pqc_consensus::quorum_size(active.len());
+    let local_cannot_sign = local.iter().any(|l| l["can_sign"] == false);
+    serde_json::json!({
+        // Consensus messages of the next block are composite.
+        "active": active_now,
+        // First height of composite consensus on this chain, once reached.
+        "since_height": guard.state.hybrid_consensus_since(),
+        // Height at which rules version 6 is scheduled, if it is.
+        "activation_height": schedule.activation_height_of(pqc_types::RULES_VERSION_V6),
+        // Rules version 5: classical keys can be registered and composite
+        // account keys used.
+        "classical_keys_accepted": rules >= pqc_types::RULES_VERSION_V5,
+        "validators": validators,
+        "active_validators": active.len(),
+        "ready_validators": ready_count,
+        "quorum": quorum,
+        // Would the ready validators alone finalize blocks.
+        "quorum_ready": !active.is_empty() && ready_count >= quorum,
+        // The validators whose keys this node holds.
+        "local": local,
+        // `true`: rules version 6 is in force and this node's validator
+        // cannot sign; it takes no part in consensus until it registers.
+        "refusing_to_sign": active_now && local_cannot_sign,
+    })
 }
 
 /// GET /v1/fee-market — returns the current EIP-4844 multi-dim fee
@@ -446,6 +543,12 @@ pub(super) async fn handle_validator_get(
                         "registered_height": v.registered_height,
                         "tombstoned": v.tombstoned,
                         "peer_id_hex": peer_id,
+                        // Classical key of the composite consensus
+                        // signature (ADR-088); `null` until registered.
+                        "classical_pk_hex": guard
+                            .state
+                            .get_classical_key(&v.operator)
+                            .map(|k| hex::encode(&k.classical_pk)),
                     }
                 })),
             )
@@ -486,22 +589,7 @@ pub(super) async fn handle_account_attestations(
         .attestations_in_order()
         .into_iter()
         .filter(|a| a.attester == addr)
-        .map(|a| {
-            serde_json::json!({
-                "attestation_id": a.attestation_id.to_hex(),
-                "attester": a.attester.to_hex(),
-                "subject": hex::encode(a.subject),
-                "attestation_type": a.attestation_type,
-                "content_hash": hex::encode(a.content_hash),
-                "schema_id": hex::encode(a.schema_id),
-                "metadata_hash": a.metadata_hash.map(hex::encode),
-                "anchor_height": a.anchor_height,
-                "status": match a.status {
-                    pqc_types::attestation::AttestationStatus::Active => "active",
-                    pqc_types::attestation::AttestationStatus::Revoked => "revoked",
-                },
-            })
-        })
+        .map(super::list_api::attestation_summary_json)
         .collect();
     (StatusCode::OK, Json(serde_json::json!({ "data": items }))).into_response()
 }
@@ -668,6 +756,17 @@ async fn block_response(state: &SharedLiveNodeState, height: Option<u64>) -> Res
                     "tx_count": b.tx_hashes.len(),
                     "tx_hashes": b.tx_hashes.iter().map(|h| hex::encode(h.0)).collect::<Vec<_>>(),
                     "bytes_used": m.bytes_used,
+                    // Since v0.16.0 (ADR-088): the rules version the block
+                    // states, and who signed its commit with which
+                    // algorithm (2 = ML-DSA-65, 48 = the composite with
+                    // ECDSA P-384, every signature from rules version 6).
+                    "rules_version": b.header.header_version,
+                    "commit_signatures": b.commit_signatures.iter().map(|c| serde_json::json!({
+                        "validator": hex::encode(&c.validator_address),
+                        "sig_alg_id": c.sig_alg_id.as_u16(),
+                        "round": c.round,
+                        "signature_bytes": c.signature.len(),
+                    })).collect::<Vec<_>>(),
                 })),
             )
                 .into_response()
@@ -755,6 +854,10 @@ pub(super) async fn handle_attestation(
 /// - 200: the evidence file.
 /// - 400: the id is not 64 hex characters.
 /// - 404: no such attestation in the state.
+/// - 403: the node hides token state (`api.expose_token_state` off). An
+///   evidence file proves the attester's keys with the whole account leaf,
+///   balance and nonce included, and a leaf cannot be cut without breaking
+///   the proof: such a node serves no evidence.
 /// - 429: per-IP limit (the one of `POST /v1/txs`; building evidence walks
 ///   the whole state three times under the state lock).
 /// - 503: this node cannot build evidence — its validator-set history index
@@ -795,6 +898,18 @@ pub(super) async fn handle_evidence(
                 "message": format!(
                     "rate limit exceeded: max {max} requests per {window_secs}s per IP"
                 ),
+            })),
+        )
+            .into_response();
+    }
+    if !guard.config.api.expose_token_state {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "TOKEN_STATE_HIDDEN",
+                "message": "this node hides token state (api.expose_token_state is off) and \
+                            an evidence file contains the attester's account leaf, balance \
+                            and nonce included: ask a node that exposes it",
             })),
         )
             .into_response();
@@ -871,6 +986,7 @@ pub(super) async fn handle_account_nonce(
                         pqc_types::KeyStatus::Revoked => "revoked",
                     },
                     "allowed_tx_types": k.allowed_tx_types,
+                    "public_key": hex::encode(&k.pk_bytes[..]),
                 })).collect::<Vec<_>>(),
             })),
         )

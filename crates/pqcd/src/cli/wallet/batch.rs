@@ -239,6 +239,7 @@ pub(crate) fn build_batch(out: &Path, files: &[PathBuf], alg: FingerprintAlg) ->
 }
 
 /// A batch file read back and checked: its documents rebuild its root.
+#[derive(Clone)]
 pub(crate) struct LoadedBatch {
     pub(crate) root: BatchNode,
     pub(crate) documents: usize,

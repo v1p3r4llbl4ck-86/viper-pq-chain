@@ -17,6 +17,7 @@
 
 pub mod address;
 pub mod alg;
+pub mod composite;
 pub mod envelope;
 pub mod error;
 pub mod hash;
@@ -46,6 +47,12 @@ pub use verify::MlDsaVerifier;
 
 #[cfg(feature = "ml-dsa-backend")]
 pub use sign::{ml_dsa_public_key_from_seed, ml_dsa_sign_with_seed, ml_dsa_sign_with_seed_hedged};
+
+#[cfg(feature = "ml-dsa-backend")]
+pub use composite::{
+    composite_public_key_from_seed, composite_sign_deterministic, composite_sign_hedged,
+    composite_sign_hedged_with_seeds, composite_verify, ecdsa_p384_public_key_from_seed,
+};
 
 #[cfg(feature = "slh-dsa-backend")]
 pub use sign::{

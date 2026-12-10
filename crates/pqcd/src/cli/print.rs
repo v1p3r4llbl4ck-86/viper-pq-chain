@@ -187,14 +187,14 @@ const LIMIT_NOTE: &str = "note: the QR ties the text to an anchored digital orig
 // ── stamp ───────────────────────────────────────────────────────────────────
 
 #[derive(Debug, PartialEq)]
-struct StampArgs {
-    original: PathBuf,
-    evidence: PathBuf,
-    out: PathBuf,
-    options: StampOptions,
-    ecc: Ecc,
-    base_url: Option<String>,
-    text: bool,
+pub(crate) struct StampArgs {
+    pub(crate) original: PathBuf,
+    pub(crate) evidence: PathBuf,
+    pub(crate) out: PathBuf,
+    pub(crate) options: StampOptions,
+    pub(crate) ecc: Ecc,
+    pub(crate) base_url: Option<String>,
+    pub(crate) text: bool,
 }
 
 /// Arguments of `pqcd print stamp` (`args[0..3]` = `pqcd print stamp`).
@@ -290,7 +290,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// Everything `pqcd print stamp` does but print. Returns the lines of its
 /// report.
-fn run_stamp(args: &StampArgs) -> Result<Vec<String>> {
+pub(crate) fn run_stamp(args: &StampArgs) -> Result<Vec<String>> {
     if !args.original.is_file() {
         bail!("{}: no such file", args.original.display());
     }
@@ -394,14 +394,14 @@ fn run_stamp(args: &StampArgs) -> Result<Vec<String>> {
 // ── qr ──────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, PartialEq)]
-struct QrArgs {
-    evidence: PathBuf,
-    document: Option<String>,
-    file: Option<PathBuf>,
-    out: PathBuf,
-    size_mm: f64,
-    ecc: Ecc,
-    base_url: Option<String>,
+pub(crate) struct QrArgs {
+    pub(crate) evidence: PathBuf,
+    pub(crate) document: Option<String>,
+    pub(crate) file: Option<PathBuf>,
+    pub(crate) out: PathBuf,
+    pub(crate) size_mm: f64,
+    pub(crate) ecc: Ecc,
+    pub(crate) base_url: Option<String>,
 }
 
 /// Arguments of `pqcd print qr` (`args[0..3]` = `pqcd print qr`).
@@ -569,7 +569,7 @@ fn describe_document(evidence: &Evidence) -> String {
     }
 }
 
-fn run_qr(args: &QrArgs) -> Result<Vec<String>> {
+pub(crate) fn run_qr(args: &QrArgs) -> Result<Vec<String>> {
     let extension = args
         .out
         .extension()
@@ -687,10 +687,10 @@ fn parse_check_args(args: &[String]) -> Result<CheckArgs> {
 
 /// The outcome of a check: what to print, and whether everything held.
 #[derive(Debug, PartialEq, Eq)]
-struct CheckOutcome {
-    lines: Vec<String>,
+pub(crate) struct CheckOutcome {
+    pub(crate) lines: Vec<String>,
     /// `None` when everything held, else why not.
-    failure: Option<String>,
+    pub(crate) failure: Option<String>,
 }
 
 fn short(hex_text: &str) -> String {
@@ -706,7 +706,7 @@ fn short(hex_text: &str) -> String {
 /// Check what a QR says against the evidence of its attestation. Reads
 /// local files only: `evidence` was fetched or read by the caller, from
 /// `source`.
-fn check_reference(
+pub(crate) fn check_reference(
     reference: &PrintReference,
     mut evidence: Evidence,
     source: &str,

@@ -215,6 +215,24 @@ pub enum ApplyError {
     #[error("ARCHIVAL_NOT_RENEWER: sender must be Active validator or a governance-registered archival_renewer")]
     ArchivalNotRenewer,
 
+    // classical keys and hybrid consensus (ADR-088)
+    #[error("CLASSICAL_KEY_RULES_NOT_ACTIVE: ValidatorRegisterClassicalKey is valid from rules version 5")]
+    ClassicalKeyRulesNotActive,
+    #[error("CLASSICAL_KEY_ALGORITHM_NOT_ALLOWED: the composite is defined for an ML-DSA-65 consensus key and ECDSA P-384 (alg_id 0x0030)")]
+    ClassicalKeyAlgorithmNotAllowed,
+    #[error("CLASSICAL_KEY_MALFORMED: classical_pk must be a 97-byte uncompressed P-384 point and proof a 3405-byte composite signature")]
+    ClassicalKeyMalformed,
+    #[error("CLASSICAL_KEY_VALIDATOR_NOT_ELIGIBLE: sender must be a candidate, active or jailed validator that is not tombstoned")]
+    ClassicalKeyValidatorNotEligible,
+    #[error("CLASSICAL_KEY_CONFLICT: this classical key is registered by another validator")]
+    ClassicalKeyConflict,
+    #[error("CLASSICAL_KEY_REPLACEMENT_LIMIT: four replaced keys are still inside the equivocation evidence window; wait for the oldest to age out")]
+    ClassicalKeyReplacementLimit,
+    #[error("CLASSICAL_KEY_PROOF_INVALID: the proof is not a composite signature of the consensus key and the classical key over the registration preimage")]
+    ClassicalKeyProofInvalid,
+    #[error("VALIDATOR_CLASSICAL_KEY_REQUIRED: from rules version 6 a validator enters the active set only with a registered classical key and an ML-DSA-65 consensus key")]
+    ValidatorClassicalKeyRequired,
+
     // payload decoding
     #[error("PAYLOAD_DECODE_ERROR: {0}")]
     PayloadDecode(String),

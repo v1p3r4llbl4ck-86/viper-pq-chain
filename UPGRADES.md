@@ -12,6 +12,8 @@ A network is born once, from its genesis. After that its rules do not change wit
 | `viper-testnet-7` | 2 | 2400 | v0.8.0 | Block time as specified: `BlockHeader.timestamp` is Unix nanoseconds and strictly greater than the parent's. Until then nodes wrote Unix seconds and checked nothing (ADR-076). The read API keeps `timestamp` in seconds and adds `timestamp_ns`. First scheduled at block 12000 by v0.6.0; brought forward by v0.8.0 before the network reached it. |
 | `viper-testnet-7` | 3 | 2500 | v0.8.0 | Agreement in two voting phases with rounds: a block is final with the precommits of one round, built by a validator that had its turn; a validator executes a block before voting for it (ADR-077). A node votes as one validator. |
 | `viper-testnet-7` | 4 | 4000 | v0.9.0 | Admission of validators (ADR-078): `ValidatorRegister` needs a self-bond of at least 1 000 000 000 000 venom and makes the validator a candidate; candidates become active at heights that are multiples of 60, one at a time while the active stake is small. Until then any bond above zero was enough and the validator was active from the next block. |
+| `viper-testnet-7` | 5 | 13600 | v0.16.0 | Classical keys (ADR-088): composite `alg_id 0x0030` (ML-DSA-65 + ECDSA P-384) accepted for account keys; validators register their P-384 key with `ValidatorRegisterClassicalKey` (`0x0406`). |
+| `viper-testnet-7` | 6 | 15100 | v0.16.0 | Hybrid consensus signatures (ADR-088): proposals, votes, commit signatures, light-client attestations and equivocation evidence must carry the composite signature; ML-DSA alone finalizes nothing. |
 
 `viper-testnet-7` is live since 2026-12-01. Networks up to `viper-testnet-6` were replaced by a new genesis at each incompatible release and are listed in [`genesis/README.md`](genesis/README.md).
 
@@ -51,3 +53,85 @@ through the faucet and the public API, each becomes active, and the chain goes o
 the four down. Between the first and the third registration the network has two, then three
 validators and needs every one of them: a validator that stops then stops the chain until it is
 back.
+
+## Hybrid signatures: rules versions 5 and 6 (ADR-088)
+
+Scheduled on `viper-testnet-7` by v0.16.0: version 5 at block 13 600, version 6 at block 15 100
+(register above, `BUILTIN_SCHEDULES`, `KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`).
+
+**What the two versions are.** Version 5 lets validators register an ECDSA P-384 key next to
+their ML-DSA-65 consensus key, and lets accounts hold composite keys; nothing else changes.
+Version 6 makes every proposal, vote and commit signature the composite of the two keys. A
+validator that reaches the second height without a registered key cannot sign: it is not
+penalised, but it does not count toward the quorum either, and **with fewer than a quorum of
+registered validators the chain stops at that height** until enough of them register.
+
+**Choosing the heights.**
+
+- The first height (version 5) far enough ahead for every validator and every public node to
+  install the release: a node on an older release stops one block before it.
+- The second height (version 6) far enough after the first for every operator to register
+  and for the registrations to be checked: at least a day of blocks on a public network. The
+  registration is one command and one transaction; the margin is for people, not for the
+  chain.
+- Before publishing the second height as final, and again before it arrives:
+  `pqcd wallet hybrid-status --node <url>` must show every active validator ready (it exits 1
+  when fewer than a quorum are). A candidate about to be activated must be ready too, or it
+  will not be activated under version 6.
+
+**Order of operations.**
+
+1. Release with both heights in the schedule. Every operator installs it before the first
+   height: full nodes and sentries first, validators one at a time, checking after each that
+   the chain goes on and the validator signs (`GET /v1/blocks/{height}`: `commit_signatures`).
+   Until the first height the new release builds and accepts the same blocks as 0.15.x, so
+   validators on both releases sign together.
+2. After the first height, each operator registers the classical key of its validator, from
+   the machine that holds the operator's wallet keystore:
+
+   ```
+   pqcd wallet register-classical-key <operator-keystore.json> --node <url>
+   pqcd wallet hybrid-status --node <url>
+   ```
+
+   The P-384 key is derived from the seed in the keystore, the same seed the node signs with:
+   there is no new secret and nothing to copy to the node. The command costs one fee from the
+   operator account. For a validator whose operator account is the address of its consensus
+   key and has no wallet keystore (a genesis validator set up by `pqcd ceremony`), make one
+   from the consensus seed first: `pqcd wallet import-seed <hex-seed> --network <chain id>
+   --output <operator-keystore.json>`, on a trusted machine, and delete it afterwards if the
+   seed lives elsewhere.
+3. On each validator's own node, `GET /v1/status` → `hybrid.local[0].can_sign` must be true:
+   the key on chain is the one the node's keystore derives. If it is false the `reason` says
+   why (a key registered from another seed, a node started with another keystore).
+4. The second height arrives. `GET /v1/blocks/{height}` from it shows `rules_version: 6` and
+   `sig_alg_id: 48` with 3 405 bytes on every commit signature.
+
+**If a validator is not ready at the second height.** Its node logs `HYBRID CONSENSUS: this
+validator CANNOT SIGN` at every height and reports `hybrid.refusing_to_sign: true`; the chain
+goes on while a quorum of the others sign (its turns as proposer take a round timeout).
+Registering then, through a node that accepts transactions (a full or rpc node: a validator's
+own API does not), makes it sign again from the next height; no restart is needed.
+
+**Rollback.**
+
+- Before the first height: remove the two rows and ship a release without them, or move the
+  heights forward; nothing on chain has changed.
+- Between the heights: the second height can still be moved forward by a release that every
+  node installs before the old second height. Registered keys stay and are harmless.
+  Version 5 itself cannot be undone on a running chain (the registry entry and the
+  registrations are in the state).
+- After the second height there is no way back on the same chain, as for every rules
+  version.
+- If the chain stops at the second height for lack of a quorum of ready validators, a
+  registration cannot be included any more (it needs a block, and a block needs the quorum).
+  No block of version 6 exists at that point, so the way out is a release (or, on a private
+  network, a configuration) that moves the second height forward, installed on enough
+  validators to make a quorum: the chain resumes under version 5, the missing operators
+  register, and the new height is crossed with everybody ready. This path has not been
+  rehearsed; the checks above exist so that it is never needed.
+
+**Rehearsal.** `scripts/hybrid-rehearsal.py` runs the whole procedure with a v0.15.x binary
+and the new one on a private network of four validators: the move of each node, both
+heights, a validator that registers late, composite account keys, a restart, a node left on
+the old binary, a new node syncing across both heights.

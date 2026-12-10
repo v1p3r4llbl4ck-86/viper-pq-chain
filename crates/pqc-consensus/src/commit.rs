@@ -6,7 +6,7 @@
 //! signatures that can be checked against a static validator set and an
 //! explicit quorum threshold.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use pqc_crypto::{
     sign::{PublicKey, Signature, SignatureVerifier},
@@ -63,6 +63,10 @@ pub struct CommitQuorumPolicy {
     quorum_threshold: usize,
     preimage_mode: CommitPreimageMode,
     fork_digest: ForkDigest,
+    /// Classical (ECDSA P-384) key per validator address, for the blocks
+    /// whose commit signatures are composite (rules version 6, ADR-088).
+    /// A validator absent from this map has no key under that rule.
+    classical_keys: HashMap<Vec<u8>, Vec<u8>>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -124,6 +128,7 @@ impl CommitQuorumPolicy {
             quorum_threshold,
             preimage_mode: CommitPreimageMode::Legacy,
             fork_digest: ForkDigest::viper_research_1(),
+            classical_keys: HashMap::new(),
         })
     }
 
@@ -137,6 +142,48 @@ impl CommitQuorumPolicy {
     pub fn with_fork_digest(mut self, fork_digest: ForkDigest) -> Self {
         self.fork_digest = fork_digest;
         self
+    }
+
+    /// The classical keys of the validators (ADR-088): what makes this
+    /// policy able to validate a block of rules version 6.
+    pub fn with_classical_keys(mut self, keys: HashMap<Vec<u8>, Vec<u8>>) -> Self {
+        self.classical_keys = keys;
+        self
+    }
+
+    /// The key a commit signature of `validator` is verified against in a
+    /// block of `header_version`: the ML-DSA key, or from rules version 6
+    /// the composite of an ML-DSA-65 key and the registered classical key.
+    /// There is no fallback from the second to the first.
+    pub fn verification_key(
+        &self,
+        validator: &CommitValidator,
+        header_version: u16,
+    ) -> Result<PublicKey, String> {
+        if !pqc_types::hybrid_consensus(header_version) {
+            return Ok(PublicKey {
+                alg_id: validator.sig_alg_id,
+                bytes: validator.public_key.clone(),
+            });
+        }
+        if validator.sig_alg_id != AlgId::MlDsa65 {
+            return Err(format!(
+                "rules version {header_version} requires composite signatures and the consensus key is {:?}, not ML-DSA-65",
+                validator.sig_alg_id
+            ));
+        }
+        let classical = self.classical_keys.get(&validator.address).ok_or_else(|| {
+            format!(
+                "rules version {header_version} requires composite signatures and this validator has no classical key registered"
+            )
+        })?;
+        let bytes =
+            pqc_crypto::composite::composite_public_key_join(&validator.public_key, classical)
+                .map_err(|err| format!("composite public key: {err}"))?;
+        Ok(PublicKey {
+            alg_id: AlgId::MlDsa65EcdsaP384,
+            bytes,
+        })
     }
 
     pub fn fork_digest(&self) -> &ForkDigest {
@@ -199,8 +246,22 @@ impl CommitQuorumPolicy {
             })
             .collect();
 
-        CommitQuorumPolicy::new(validators, quorum_threshold)
-            .map(|policy| Some(policy.with_fork_digest(store.fork_digest())))
+        let classical_keys: HashMap<Vec<u8>, Vec<u8>> = validators
+            .iter()
+            .filter_map(|v| {
+                let address: [u8; 32] = v.address.as_slice().try_into().ok()?;
+                let key = store.get_classical_key(&pqc_types::Address(address))?;
+                Some((v.address.clone(), key.classical_pk.clone()))
+            })
+            .collect();
+
+        CommitQuorumPolicy::new(validators, quorum_threshold).map(|policy| {
+            Some(
+                policy
+                    .with_fork_digest(store.fork_digest())
+                    .with_classical_keys(classical_keys),
+            )
+        })
     }
 }
 
@@ -315,10 +376,14 @@ pub fn validate_block_commit_quorum(
             }
         };
 
-        let public_key = PublicKey {
-            alg_id: validator.sig_alg_id,
-            bytes: validator.public_key.clone(),
-        };
+        // Rules version 6 (ADR-088): the key is the composite one, and an
+        // ML-DSA signature alone does not verify against it.
+        let public_key = policy
+            .verification_key(validator, block.header.header_version)
+            .map_err(|detail| CommitValidationError::InvalidSignature {
+                validator_address_hex: signer_hex.clone(),
+                detail,
+            })?;
         let signature = Signature {
             alg_id: commit.sig_alg_id,
             bytes: commit.signature.clone(),
@@ -351,3 +416,6 @@ mod byzantine_fault_tests;
 
 #[cfg(test)]
 mod adr_051_preimage_mode_tests;
+
+#[cfg(test)]
+mod hybrid_tests;

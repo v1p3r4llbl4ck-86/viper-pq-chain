@@ -3941,7 +3941,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-consensus"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "ciborium",
  "criterion",
@@ -3962,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-crypto"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "bech32",
  "criterion",
@@ -3970,9 +3970,11 @@ dependencies = [
  "hex",
  "ml-dsa",
  "ml-kem",
+ "p384",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "sha3 0.10.9",
  "slh-dsa",
  "thiserror 2.0.18",
@@ -3981,7 +3983,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-hsm"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "cryptoki",
@@ -3997,7 +3999,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-keystore"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4018,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-light-client"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "ciborium",
  "hex",
@@ -4027,7 +4029,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-mempool"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "hex",
  "pqc-crypto",
@@ -4040,7 +4042,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-p2p"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -4060,7 +4062,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-state"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "ciborium",
  "pqc-crypto",
@@ -4074,7 +4076,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-tsa"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "p256",
  "p384",
@@ -4086,7 +4088,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-tx"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "ciborium",
  "hex",
@@ -4100,19 +4102,20 @@ dependencies = [
 
 [[package]]
 name = "pqc-types"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "ciborium",
  "hex",
  "pqc-crypto",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "pqcd"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4160,6 +4163,7 @@ dependencies = [
  "tracing-subscriber",
  "viper-evidence",
  "viper-export",
+ "viper-trustlist",
  "zeroize",
  "zstd",
 ]
@@ -4634,6 +4638,15 @@ checksum = "6bd13e55d6d7b8cd0ea569161127567cd587676c99f4472f779a0279aa60a7a7"
 dependencies = [
  "libc",
  "librocksdb-sys",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -5852,7 +5865,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viper-archival-sidecar"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5877,7 +5890,7 @@ dependencies = [
 
 [[package]]
 name = "viper-evidence"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "ciborium",
  "hex",
@@ -5895,7 +5908,7 @@ dependencies = [
 
 [[package]]
 name = "viper-export"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -5920,6 +5933,20 @@ dependencies = [
  "pqc-crypto",
  "pqc-tx",
  "pqc-types",
+]
+
+[[package]]
+name = "viper-trustlist"
+version = "0.16.0"
+dependencies = [
+ "base64 0.22.1",
+ "p256",
+ "p384",
+ "roxmltree",
+ "rsa",
+ "sha1",
+ "sha2 0.11.0",
+ "x509-cert",
 ]
 
 [[package]]

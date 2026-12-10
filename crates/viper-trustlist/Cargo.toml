@@ -1,0 +1,28 @@
+[package]
+name = "viper-trustlist"
+description = "EU trusted lists (ETSI TS 119 612) read and checked offline: XML signature of a list, path from a signer certificate to a listed trust service, OCSP and CRL answers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# No network and no node crate here: this crate judges bytes the caller
+# obtained. `pqcd renew` fetches and caches them.
+roxmltree = { version = "0.21", default-features = false, features = ["std", "positions"] }
+base64 = { workspace = true }
+x509-cert = { version = "0.3", default-features = false, features = ["std", "pem"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+sha2 = { version = "0.11", features = ["oid"] }
+# Only for the SHA-1 `CertID` of an OCSP request and answer (RFC 6960): a
+# name, not a security property.
+sha1 = { version = "0.11" }
+
+[lints]
+workspace = true

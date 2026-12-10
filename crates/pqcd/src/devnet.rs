@@ -232,6 +232,10 @@ struct LiveNodeState {
     /// every committed block by `index_committed_block`. See
     /// `crate::evidence::index`.
     evidence_index: crate::evidence::index::ValidatorSetIndex,
+    /// The transactions of every committed block in chain order, behind
+    /// `GET /v1/txs` and `GET /v1/attestations`: told of every committed
+    /// block by `index_committed_block`. See `crate::list_index`.
+    list_index: crate::list_index::ListIndex,
     /// Which block windows are anchored outside the chain (ADR-081): read
     /// by the evidence builder. See `crate::anchors`.
     anchor_index: crate::anchors::AnchorIndex,
@@ -273,6 +277,62 @@ struct LocalCommitSigner {
     validator_address: Vec<u8>,
     sig_alg_id: AlgId,
     commit_seed: [u8; 32],
+    /// Seed of the validator's classical (ECDSA P-384) key, set for the
+    /// heights at which consensus messages are composite (rules version 6,
+    /// ADR-088) and only then. With it, this signer signs composite.
+    classical_seed: Option<[u8; 32]>,
+}
+
+impl LocalCommitSigner {
+    /// Sign a consensus message (proposal, vote, light-client
+    /// attestation): ML-DSA, or the composite when the classical seed is
+    /// set. Hedged either way.
+    fn sign_consensus(&self, preimage: &[u8]) -> Result<Vec<u8>, pqc_crypto::CryptoError> {
+        match &self.classical_seed {
+            Some(classical_seed) => pqc_crypto::composite_sign_hedged_with_seeds(
+                &self.commit_seed,
+                classical_seed,
+                preimage,
+            ),
+            None => ml_dsa_sign_with_seed_hedged(self.sig_alg_id, &self.commit_seed, preimage),
+        }
+    }
+
+    /// The same signer for a height of hybrid consensus: it needs the
+    /// validator's classical key on chain and, in `keystore`, the seed
+    /// that key comes from. The error says which of the two is missing.
+    fn into_hybrid(
+        mut self,
+        state: &pqc_state::StateStore,
+        keystore: &Keystore,
+    ) -> Result<Self, String> {
+        let Ok(address) = <[u8; 32]>::try_from(self.validator_address.as_slice()) else {
+            return Err("validator address is not 32 bytes".into());
+        };
+        let operator = pqc_types::Address(address);
+        if self.sig_alg_id != AlgId::MlDsa65 {
+            return Err(format!(
+                "the consensus key is {:?}: composite consensus signatures need ML-DSA-65",
+                self.sig_alg_id
+            ));
+        }
+        let Some(on_chain) = state.get_classical_key(&operator) else {
+            return Err(
+                "no classical key is registered on chain for this validator: run \
+                 `pqcd wallet register-classical-key`"
+                    .into(),
+            );
+        };
+        let Some(seed) = keystore.classical_seed_for(&address, &on_chain.classical_pk) else {
+            return Err(
+                "the classical key registered on chain does not come from any seed in this \
+                 node's keystore"
+                    .into(),
+            );
+        };
+        self.classical_seed = Some(seed);
+        Ok(self)
+    }
 }
 
 // HSM phase-plan integration — `LocalCommitSigner` doubles as the
@@ -547,6 +607,19 @@ impl DevnetNodeHandle {
             .map(|block| block.header.proposer.clone())
     }
 
+    /// Hash of the committed block at `height`, or `None` if this node has
+    /// no block there. For tests that compare the chains of several nodes
+    /// height by height.
+    #[doc(hidden)]
+    pub async fn block_hash_at(&self, height: u64) -> Option<[u8; 32]> {
+        let guard = self.state.lock().await;
+        guard
+            .disk
+            .chain()
+            .get_stored_block_by_height(height)
+            .map(|stored| stored.metadata.block_hash.0)
+    }
+
     /// `(validator address, round)` of every commit signature of the
     /// committed block at `height`.
     pub async fn block_commit_rounds_at(&self, height: u64) -> Option<Vec<(Vec<u8>, u32)>> {
@@ -558,6 +631,26 @@ impl DevnetNodeHandle {
                 .map(|c| (c.validator_address.clone(), c.round))
                 .collect()
         })
+    }
+
+    /// The commit signatures of the block at `height`: signer, algorithm
+    /// and length of each.
+    pub async fn block_commit_algs_at(&self, height: u64) -> Option<Vec<(Vec<u8>, AlgId, usize)>> {
+        let guard = self.state.lock().await;
+        guard.disk.chain().get_block_by_height(height).map(|block| {
+            block
+                .commit_signatures
+                .iter()
+                .map(|c| (c.validator_address.clone(), c.sig_alg_id, c.signature.len()))
+                .collect()
+        })
+    }
+
+    /// The `hybrid` object of `GET /v1/status` (ADR-088).
+    pub async fn hybrid_status(&self) -> serde_json::Value {
+        let guard = self.state.lock().await;
+        let schedule = guard.config.upgrade_schedule().unwrap_or_default();
+        read_api::hybrid_status(&guard, &schedule, guard.state.block_height())
     }
 
     /// `header_version` of the committed block at `height`: the rules
@@ -605,6 +698,12 @@ impl DevnetNodeHandle {
         attestation_id: &pqc_types::attestation::AttestationId,
     ) -> std::result::Result<viper_evidence::Evidence, crate::evidence::EvidenceError> {
         self.state.lock().await.build_evidence(&attestation_id.0)
+    }
+
+    /// Coverage of this node's list index (`GET /v1/txs`,
+    /// `GET /v1/attestations`).
+    pub async fn list_index_coverage(&self) -> crate::list_index::ListCoverage {
+        self.state.lock().await.list_index.coverage()
     }
 
     /// Coverage of this node's validator-set history index.
@@ -1065,8 +1164,12 @@ impl LiveNodeState {
             self.evidence_index.mark_incomplete(
                 "a block was committed but the chain store has no tip".to_string(),
             );
+            self.list_index.mark_incomplete(
+                "a block was committed but the chain store has no tip".to_string(),
+            );
             return;
         };
+        self.list_committed_block(meta.height);
         use crate::evidence::index::Recorded;
         let outcome = self.evidence_index.record_block(
             meta.height,
@@ -1091,6 +1194,39 @@ impl LiveNodeState {
             outcome == Recorded::Handoff || meta.height.is_multiple_of(CHECKPOINT_INTERVAL);
         if let Err(e) = self.evidence_index.persist_meta(durable) {
             self.evidence_index
+                .mark_incomplete(format!("the index metadata could not be written: {e:#}"));
+        }
+    }
+
+    /// Tell the list index of the block just committed (see
+    /// `index_committed_block`, which calls this). The metadata is synced
+    /// to disk at the heights a checkpoint is written at; in between a
+    /// crash loses at most the last blocks, which the next start reads
+    /// again from the chain store.
+    fn list_committed_block(&mut self, height: u64) {
+        if !self.list_index.is_complete() {
+            return;
+        }
+        // The tip is still in memory: this does not touch the database.
+        let recorded = match self.disk.chain().get_stored_block_by_height(height) {
+            Some(stored) => self.list_index.record_block(stored),
+            None => match self.disk.read_stored_block_at_height(height) {
+                Ok(Some(stored)) => self.list_index.record_block(&stored),
+                _ => {
+                    self.list_index
+                        .mark_incomplete(format!("block {height} could not be read back"));
+                    false
+                }
+            },
+        };
+        if !recorded {
+            return;
+        }
+        if let Err(e) = self
+            .list_index
+            .persist(height.is_multiple_of(CHECKPOINT_INTERVAL))
+        {
+            self.list_index
                 .mark_incomplete(format!("the index metadata could not be written: {e:#}"));
         }
     }
@@ -1266,6 +1402,9 @@ impl LiveNodeState {
             // hash of the tip it is level with.
             self.evidence_index
                 .note_tip_replaced(height, &candidate_hash.0);
+            // Same `tx_root`, so the same transactions: the list index too
+            // only tracks the hash.
+            self.list_index.note_tip_replaced(height, &candidate_hash.0);
             self.last_sync_error = None;
             self.blocks_imported += 1;
             tracing::warn!(
@@ -1597,6 +1736,12 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         },
     );
 
+    // List index (`GET /v1/txs`, `GET /v1/attestations`): the same, from
+    // the stored blocks alone. Never fatal: without it the lists answer 503.
+    let mut list_index = crate::list_index::ListIndex::open(&config.data_dir)
+        .context("failed to open the list index")?;
+    crate::list_index::sync_list_index_at_startup(&mut list_index, &disk);
+
     // Phase 6 required an HTTP P2P endpoint for every multi-node role
     // (the producer served blocks + snapshots over /internal/p2p/*,
     // followers polled it). Phase 8 M1 replaces that with libp2p gossip
@@ -1687,9 +1832,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v5")]
+    #[cfg(feature = "test-rules-v7")]
     tracing::warn!(
-        "built with test-rules-v5: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v7: this binary applies a test-only rules version and is not a release build"
     );
     match upgrade_schedule.upgrades() {
         [] => tracing::info!("upgrade schedule: rules version 1 at every height"),
@@ -1850,6 +1995,7 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         ),
         chain_size_samples: VecDeque::new(),
         evidence_index,
+        list_index,
         anchor_index: crate::anchors::AnchorIndex::new(&config.data_dir),
         anchor_status: anchor_status.clone(),
     }));
@@ -2075,8 +2221,8 @@ use consensus_loops::{consensus_loop, producer_loop};
 
 mod bft_driver;
 use bft_driver::{
-    bft_loop, bft_owns_next_height, bft_rules_at, proposer_had_a_turn, round_is_plausible,
-    wall_clock_ns, BftEvent, BftSeen, InboundProposal, Seen,
+    bft_loop, bft_owns_next_height, bft_rules_at, consensus_message_key, proposer_had_a_turn,
+    round_is_plausible, wall_clock_ns, BftEvent, BftSeen, InboundProposal, Seen,
 };
 
 mod p2p_internal;
@@ -2148,6 +2294,14 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
     let mut r = Router::new()
         // ── Always-on read endpoints (tokenless-safe) ────────────────────────
         .route("/v1/txs/{hash}", get(handle_tx_lookup))
+        // Lists (ADR-085), from the list index; 503 while it is not built.
+        // `/v1/txs` is registered below, with or without its POST.
+        .route("/v1/attestations", get(handle_attestations_list))
+        .route("/v1/anchors/{anchor_id}", get(handle_get_proof_anchor))
+        .route(
+            "/v1/governance/parameters",
+            get(handle_governance_parameters),
+        )
         .route("/v1/metrics", get(handle_metrics))
         .route("/v1/status", get(handle_status))
         .route("/v1/validators", get(handle_validators))
@@ -2184,9 +2338,11 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
     // ── Public tx submission ─────────────────────────────────────────────────
     // Tokenless deployments disable this — validators produce blocks without
     // external tx submission.
-    if api.public_tx_submission {
-        r = r.route("/v1/txs", post(handle_tx_submit));
-    }
+    r = if api.public_tx_submission {
+        r.route("/v1/txs", get(handle_txs_list).post(handle_tx_submit))
+    } else {
+        r.route("/v1/txs", get(handle_txs_list))
+    };
 
     // ── Token-state endpoints ────────────────────────────────────────────────
     // Account balance lookup, fee market state, and per-account attestation
@@ -2245,6 +2401,9 @@ use read_api::{
     handle_proposal_get, handle_proposal_votes, handle_proposals_list, handle_status,
     handle_tx_lookup, handle_validator_get, handle_validators,
 };
+
+mod list_api;
+use list_api::{handle_attestations_list, handle_governance_parameters, handle_txs_list};
 
 mod tx_submit;
 use tx_submit::*;

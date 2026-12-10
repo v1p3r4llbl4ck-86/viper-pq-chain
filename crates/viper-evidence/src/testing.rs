@@ -614,6 +614,7 @@ pub fn build(scenario: &Scenario) -> Evidence {
         validators: ValidatorSetProof {
             records: handoff_records,
             witness: handoff_state.category_witness(hashing::CATEGORY_VALIDATOR),
+            classical_keys: None,
         },
     };
 
@@ -661,6 +662,7 @@ pub fn build(scenario: &Scenario) -> Evidence {
         validators: ValidatorSetProof {
             records: tip_records,
             witness: tip_state.category_witness(hashing::CATEGORY_VALIDATOR),
+            classical_keys: None,
         },
     };
 

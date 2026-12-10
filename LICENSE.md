@@ -7,7 +7,7 @@ have no header. `scripts/check-licenses.sh` verifies all of it.
 
 | What | Licence | Where the text is |
 |---|---|---|
-| **The verification path** — everything an external party needs to verify the chain without running a node: `crates/pqc-crypto`, `pqc-types`, `pqc-tx`, `pqc-tsa`, `pqc-light-client`, `pqc-keystore`, `viper-evidence`, `viper-export`; `sdk/typescript`, `sdk/python`; `tests/acvp` | [Apache-2.0](LICENSES/Apache-2.0.txt) | `LICENSES/Apache-2.0.txt` |
+| **The verification path** — everything an external party needs to verify the chain without running a node: `crates/pqc-crypto`, `pqc-types`, `pqc-tx`, `pqc-tsa`, `pqc-light-client`, `pqc-keystore`, `viper-evidence`, `viper-export`, `viper-trustlist`; `sdk/typescript`, `sdk/python`; `tests/acvp` | [Apache-2.0](LICENSES/Apache-2.0.txt) | `LICENSES/Apache-2.0.txt` |
 | **The node** — `crates/pqc-consensus`, `pqc-state`, `pqc-mempool`, `pqc-p2p`, `pqc-hsm`, `pqcd`, `viper-archival-sidecar`; `fuzz/`; `charts/`, `deploy/`, `docker/`, `scripts/` | [BUSL-1.1](LICENSES/BUSL-1.1.txt) — see parameters below | `LICENSES/BUSL-1.1.txt` |
 | **Specifications and prose** — `specs/`, `docs/`, `WHITEPAPER.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `API.md`, `DECISIONS.md` and the other root documents | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) | `LICENSES/CC-BY-4.0.txt` |
 | **Vendored third-party code** — `vendor/` | upstream licences, unchanged (MIT; Apache-2.0 OR MIT) | `vendor/*/LICENSE*`, [NOTICE](NOTICE) |

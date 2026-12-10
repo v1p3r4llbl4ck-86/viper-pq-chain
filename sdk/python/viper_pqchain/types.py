@@ -10,7 +10,9 @@ are parsed to ``int``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Generic, Optional, TypeVar
+
+T = TypeVar("T")
 
 #: Chain id of the public test network.
 DEFAULT_CHAIN_ID: str = "viper-testnet-7"
@@ -84,6 +86,77 @@ class Transaction:
     signature: str
     op_payload: str
     status: str
+
+
+@dataclass
+class TransactionSummary:
+    """Item of ``GET /v1/txs``: names a transaction; the rest is
+    :meth:`ViperClient.get_transaction`."""
+
+    tx_hash: Hash
+    block_height: int
+    #: Position of the transaction in its block.
+    tx_index: int
+    sender: Address
+    #: Message type number, e.g. ``0x0103``.
+    msg_type: int
+    #: Operation name, e.g. ``"AttestationCreateLt"``; ``None`` for a type
+    #: this node does not know.
+    op_type: Optional[str]
+    status: str
+
+
+@dataclass
+class Page(Generic[T]):
+    """One page of a list (``GET /v1/txs``, ``GET /v1/attestations``).
+
+    A page of a filtered list can hold fewer items than asked, or none, and
+    still have a next page: the list ends where ``next_cursor`` is ``None``.
+    """
+
+    items: list[T]
+    #: Pass it as ``cursor`` to get the next page; ``None`` at the end.
+    next_cursor: Optional[str]
+    #: Page size the node applied (at most 100).
+    limit: int
+    #: First height the node's list index covers (above 1 on a node that
+    #: does not hold the first blocks).
+    first_height: int
+    #: Height the list was drawn at.
+    index_height: int
+
+
+@dataclass
+class ProofAnchor:
+    """``GET /v1/anchors/{anchor_id}``."""
+
+    anchor_id: Hash
+    claimer: Address
+    claim_type: int
+    claim_type_name: Optional[str]
+    asset_id_hash: Hash
+    proof_hash: Hash
+    schema_id: Optional[Hash]
+    anchor_height: int
+
+
+@dataclass
+class GovernanceParameters:
+    """``GET /v1/governance/parameters``: what governance can change, at the
+    tip."""
+
+    height: int
+    rules_version: int
+    algorithms: list[AlgorithmEntry]
+    #: Hash registry entries, as the node gives them.
+    hashes: list[dict[str, Any]]
+    slashing_verifiers: list[dict[str, Any]]
+    pending_upgrades: list[dict[str, Any]]
+    #: ``"algorithm:<alg_id>"`` → id of the proposal that last changed it.
+    last_changed_by: dict[str, str]
+    #: ``None`` on a node that hides token state.
+    block_gas_limit: Optional[int] = None
+    burn_rate_bps: Optional[int] = None
 
 
 @dataclass

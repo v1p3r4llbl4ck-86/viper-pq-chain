@@ -237,6 +237,51 @@ pub(super) fn bft_rules_at(config: &NodeConfig, height: u64) -> bool {
         .is_ok_and(|s| s.rules_version_at(height) >= pqc_types::RULES_VERSION_V3)
 }
 
+/// `true` when the consensus messages of `height` are composite
+/// (ML-DSA-65 + ECDSA P-384): rules version 6, ADR-088.
+pub(super) fn hybrid_rules_at(config: &NodeConfig, height: u64) -> bool {
+    config
+        .upgrade_schedule()
+        .is_ok_and(|s| pqc_types::hybrid_consensus(s.rules_version_at(height)))
+}
+
+/// The key a consensus message of `operator` at `height` is verified
+/// against, or `None` when under the rules of that height the validator
+/// has none (rules version 6 and no classical key: nothing it signs is
+/// valid).
+pub(super) fn consensus_message_key(
+    config: &NodeConfig,
+    state: &pqc_state::StateStore,
+    operator: &[u8; 32],
+    height: u64,
+) -> Option<pqc_crypto::PublicKey> {
+    state
+        .consensus_verification_key(
+            &pqc_types::Address(*operator),
+            hybrid_rules_at(config, height),
+        )
+        .ok()
+}
+
+/// When rules version 6 is scheduled at a height still ahead of `height`:
+/// that height, and whether `operator` already has what it needs to sign
+/// from then on (a classical key on chain, an ML-DSA-65 consensus key).
+pub(super) fn upcoming_hybrid_readiness(
+    config: &NodeConfig,
+    state: &pqc_state::StateStore,
+    operator: &[u8; 32],
+    height: u64,
+) -> Option<(u64, bool)> {
+    let schedule = config.upgrade_schedule().ok()?;
+    let at = schedule.activation_height_of(pqc_types::RULES_VERSION_V6)?;
+    (at > height).then(|| {
+        (
+            at,
+            state.validator_ready_for_hybrid(&pqc_types::Address(*operator)),
+        )
+    })
+}
+
 /// `true` when the next block belongs to the two-phase engine: the loops
 /// of the earlier rules skip their tick.
 pub(super) async fn bft_owns_next_height(state: &SharedLiveNodeState) -> bool {
@@ -344,6 +389,8 @@ struct HeightContext {
     signer: LocalCommitSigner,
     validators: Vec<ValidatorId>,
     alg_ids: HashMap<ValidatorId, AlgId>,
+    /// Consensus messages of this height are composite (rules version 6).
+    hybrid: bool,
     fork_digest: pqc_types::ForkDigest,
     chain_id: String,
     handle: Option<pqc_p2p::SwarmHandle>,
@@ -551,10 +598,51 @@ impl Running {
                      version 3 a node votes as one validator, the others stay silent"
                 );
             }
-            let signer = signers.swap_remove(0);
+            let mut signer = signers.swap_remove(0);
             let Ok(me) = <[u8; 32]>::try_from(signer.validator_address.as_slice()) else {
                 return Ok(None);
             };
+            // Rules version 6 (ADR-088): without a classical key on chain
+            // and its seed in the keystore this validator cannot sign, and
+            // says so instead of sending ML-DSA signatures nobody accepts.
+            let hybrid = hybrid_rules_at(&guard.config, height);
+            if hybrid {
+                let made = {
+                    let keystore = guard.keystore.read().expect("keystore RwLock poisoned");
+                    signer.into_hybrid(&guard.state, &keystore)
+                };
+                match made {
+                    Ok(hybrid_signer) => signer = hybrid_signer,
+                    Err(reason) => {
+                        tracing::error!(
+                            height,
+                            validator = %hex::encode(me),
+                            %reason,
+                            "HYBRID CONSENSUS: this validator CANNOT SIGN and takes no part \
+                             in consensus. From rules version 6 every proposal and vote is \
+                             a composite ML-DSA-65 + ECDSA P-384 signature. Register the \
+                             classical key (`pqcd wallet register-classical-key`); the node \
+                             resumes by itself at the height after the registration"
+                        );
+                        return Ok(None);
+                    }
+                }
+            } else if let Some((at, ready)) =
+                upcoming_hybrid_readiness(&guard.config, &guard.state, &me, height)
+            {
+                if !ready && height.is_multiple_of(60) {
+                    tracing::warn!(
+                        height,
+                        activation_height = at,
+                        blocks_left = at.saturating_sub(height),
+                        validator = %hex::encode(me),
+                        "HYBRID CONSENSUS: rules version 6 is scheduled and this validator \
+                         has NO classical key registered. Without it the validator stops \
+                         signing at the activation height. Run `pqcd wallet \
+                         register-classical-key`"
+                    );
+                }
+            }
             HeightContext {
                 height,
                 me,
@@ -564,6 +652,7 @@ impl Running {
                     .iter()
                     .map(|v| (v.operator.0, v.consensus_alg_id))
                     .collect(),
+                hybrid,
                 fork_digest: guard.state.fork_digest(),
                 chain_id: guard.config.chain_id_hex.clone(),
                 handle: guard.p2p_handle.clone(),
@@ -686,6 +775,11 @@ impl Running {
         if valid {
             self.blocks.entry(proposal.block_hash).or_insert(block);
         }
+        #[cfg(feature = "attack-modes")]
+        if valid && self.misbehaves("Equivocate") {
+            self.sign_for_whatever_is_proposed(round, proposal.block_hash)
+                .await;
+        }
         let actions = self.bft.step_with(Input::Proposal {
             round,
             block: proposal.block_hash,
@@ -754,8 +848,23 @@ impl Running {
         let mut queue: VecDeque<Action> = actions.into();
         while let Some(action) = queue.pop_front() {
             match action {
+                // Test condition `SilentProposer`: its turn comes and it
+                // says nothing.
+                #[cfg(feature = "attack-modes")]
+                Action::Propose { round, .. } if self.misbehaves("SilentProposer") => {
+                    tracing::warn!(
+                        height = self.ctx.height,
+                        round,
+                        "[ATTACK MODE: SilentProposer] not proposing"
+                    );
+                    self.arm(TimeoutKind::Propose, round);
+                }
                 Action::Propose { round, block } => match self.propose(state, round, block).await {
                     Ok(Some((hash, valid_round))) => {
+                        #[cfg(feature = "attack-modes")]
+                        if valid_round.is_none() && self.misbehaves("Equivocate") {
+                            self.propose_a_second_block(state, round, hash).await;
+                        }
                         queue.extend(self.bft.step_with(Input::Proposal {
                             round,
                             block: hash,
@@ -886,6 +995,25 @@ impl Running {
             ),
             None => (self.build(state).await?, None),
         };
+        // Test condition `ReplayProposer`: instead of a new block it
+        // proposes the block of the height before, again.
+        #[cfg(feature = "attack-modes")]
+        let stored = if again.is_none() && self.misbehaves("ReplayProposer") {
+            match self.block_to_replay(state).await {
+                Some(old) => {
+                    tracing::warn!(
+                        height = self.ctx.height,
+                        round,
+                        replayed = %hex::encode(old.metadata.block_hash.0),
+                        "[ATTACK MODE: ReplayProposer] proposing the block of the height before"
+                    );
+                    old
+                }
+                None => stored,
+            }
+        } else {
+            stored
+        };
         let hash = stored.metadata.block_hash.0;
         if !self.put_on_record(round, STEP_PROPOSAL, Some(hash)).await? {
             return Ok(None);
@@ -930,13 +1058,11 @@ impl Running {
             valid_round.map_or(-1, |r| i32::try_from(r).unwrap_or(i32::MAX)),
             &hash,
         );
-        let (alg, seed) = (self.ctx.signer.sig_alg_id, self.ctx.signer.commit_seed);
-        let signature = tokio::task::spawn_blocking(move || {
-            ml_dsa_sign_with_seed_hedged(alg, &seed, &preimage)
-        })
-        .await
-        .context("proposal signing task panicked")?
-        .map_err(|e| anyhow!("signing the proposal: {e}"))?;
+        let signer = self.ctx.signer.clone();
+        let signature = tokio::task::spawn_blocking(move || signer.sign_consensus(&preimage))
+            .await
+            .context("proposal signing task panicked")?
+            .map_err(|e| anyhow!("signing the proposal: {e}"))?;
         let proposal = SignedProposal {
             height: self.ctx.height,
             round,
@@ -964,18 +1090,16 @@ impl Running {
             VoteType::Precommit => pqc_consensus::VoteStep::Precommit,
         };
         let block_hash = block.unwrap_or(pqc_consensus::NIL_HASH);
-        let (fork_digest, alg, seed, me, height) = (
+        let (fork_digest, signer, me, height) = (
             self.ctx.fork_digest,
-            self.ctx.signer.sig_alg_id,
-            self.ctx.signer.commit_seed,
+            self.ctx.signer.clone(),
             self.ctx.me,
             self.ctx.height,
         );
         let vote = tokio::task::spawn_blocking(move || {
-            crate::p2p::build_signed_vote(
+            crate::p2p::build_signed_vote_with(
+                |preimage| signer.sign_consensus(preimage),
                 &fork_digest,
-                alg,
-                &seed,
                 me,
                 height,
                 round,
@@ -1143,6 +1267,11 @@ impl Running {
             VoteType::Prevote => STEP_PREVOTE,
             VoteType::Precommit => STEP_PRECOMMIT,
         };
+        // Test condition `Abstain`: it never votes.
+        #[cfg(feature = "attack-modes")]
+        if self.misbehaves("Abstain") {
+            return Ok(());
+        }
         #[cfg(feature = "attack-modes")]
         if vote_type == VoteType::Precommit
             && self.ctx.attack_mode.as_deref() == Some("WithholdPrecommit")
@@ -1157,7 +1286,23 @@ impl Running {
         if !self.put_on_record(round, record_step, block).await? {
             return Ok(());
         }
+        // Test condition `Equivocate`: with every vote for a block, a vote
+        // of the same round and step for nothing. Which of the two goes out
+        // first, and is the one the others count, alternates with the
+        // height and the round.
+        #[cfg(feature = "attack-modes")]
+        let nil_first = block.is_some()
+            && self.misbehaves("Equivocate")
+            && (self.ctx.height + u64::from(round)) % 2 == 1;
+        #[cfg(feature = "attack-modes")]
+        if nil_first {
+            self.send_vote(round, vote_type, None).await?;
+        }
         let vote = self.send_vote(round, vote_type, block).await?;
+        #[cfg(feature = "attack-modes")]
+        if block.is_some() && self.misbehaves("Equivocate") && !nil_first {
+            self.send_vote(round, vote_type, None).await?;
+        }
         self.own_votes.insert((round, vote_type), block);
         match vote_type {
             VoteType::Precommit => {
@@ -1203,7 +1348,12 @@ impl Running {
                 }
                 Some(pqc_types::block::CommitSig {
                     validator_address: validator.to_vec(),
-                    sig_alg_id: *self.ctx.alg_ids.get(&validator)?,
+                    // Rules version 6: the precommits are composite.
+                    sig_alg_id: if self.ctx.hybrid {
+                        AlgId::MlDsa65EcdsaP384
+                    } else {
+                        *self.ctx.alg_ids.get(&validator)?
+                    },
                     round,
                     signature: signature.clone(),
                 })
@@ -1262,6 +1412,73 @@ impl Running {
 }
 
 // ── The loop ────────────────────────────────────────────────────────────────
+
+/// What a validator that breaks the rules on purpose does, for the tests
+/// of `tests/byzantine_collusion.rs`. None of it is compiled into a
+/// release binary.
+#[cfg(feature = "attack-modes")]
+impl Running {
+    /// Is this validator run with the test condition `name`?
+    fn misbehaves(&self, name: &str) -> bool {
+        self.ctx.attack_mode.as_deref() == Some(name)
+    }
+
+    /// `Equivocate`, as proposer: a second, different block for the round
+    /// it has just proposed in, and its votes for that one too.
+    async fn propose_a_second_block(
+        &mut self,
+        state: &SharedLiveNodeState,
+        round: u32,
+        first: BlockId,
+    ) {
+        let second = match self.build(state).await {
+            Ok(stored) if stored.metadata.block_hash.0 != first => stored,
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "[ATTACK MODE: Equivocate] no second block");
+                return;
+            }
+        };
+        let hash = second.metadata.block_hash.0;
+        self.blocks.entry(hash).or_insert(second);
+        tracing::warn!(
+            height = self.ctx.height,
+            round,
+            first = %hex::encode(first),
+            second = %hex::encode(hash),
+            "[ATTACK MODE: Equivocate] proposing a second block for the same round"
+        );
+        if let Err(e) = self.send_proposal(round, hash, None).await {
+            tracing::warn!(error = %format!("{e:#}"), "[ATTACK MODE: Equivocate] second proposal not sent");
+        }
+        self.sign_for_whatever_is_proposed(round, hash).await;
+    }
+
+    /// `Equivocate`, as voter: a prevote and a precommit for a block as
+    /// soon as it is proposed, whatever this validator has signed before
+    /// and whether or not anybody else prevoted the block. Nothing of it
+    /// goes on the signing record.
+    async fn sign_for_whatever_is_proposed(&mut self, round: u32, block: BlockId) {
+        for vote_type in [VoteType::Prevote, VoteType::Precommit] {
+            if let Err(e) = self.send_vote(round, vote_type, Some(block)).await {
+                tracing::warn!(error = %format!("{e:#}"), "[ATTACK MODE: Equivocate] vote not sent");
+            }
+        }
+    }
+
+    /// `ReplayProposer`: the block at the tip, as it was proposed (without
+    /// the signatures that committed it).
+    async fn block_to_replay(&self, state: &SharedLiveNodeState) -> Option<StoredBlock> {
+        let guard = state.lock().await;
+        let mut old = guard
+            .disk
+            .chain()
+            .get_stored_block_by_height(self.ctx.height.checked_sub(1)?)?
+            .clone();
+        old.block.commit_signatures.clear();
+        Some(old)
+    }
+}
 
 /// Messages that arrived for a height the loop has not started.
 #[derive(Default)]

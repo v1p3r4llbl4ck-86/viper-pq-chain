@@ -7,6 +7,7 @@
 
 pub mod archival;
 pub mod attestation;
+pub mod classical_key;
 pub mod consensus_rotate;
 pub mod governance;
 pub mod key_mgmt;
@@ -170,6 +171,7 @@ fn apply_payload(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyEr
         MsgType::ValidatorRegisterArchivalKey => {
             archival::apply_validator_register_archival_key(store, tx)
         }
+        MsgType::ValidatorRegisterClassicalKey => dispatch_register_classical_key(store, tx),
         MsgType::ArchivalRecordSubmit => dispatch_archival_record_submit(store, tx),
         MsgType::ArchivalRecordAddAnchor => {
             let h = store.block_height();
@@ -307,6 +309,23 @@ fn credit_account(store: &mut StateStore, addr: &Address, amount: u128) {
             verifier_template_id: pqc_types::account::VERIFIER_TEMPLATE_ID_EOA,
             auth_data: Vec::new(),
         });
+    }
+}
+
+/// Dispatch `ValidatorRegisterClassicalKey` — selects the verifier of the
+/// registration proof based on the build feature, like the two below.
+fn dispatch_register_classical_key(
+    store: &mut StateStore,
+    tx: &Transaction,
+) -> Result<(), ApplyError> {
+    #[cfg(feature = "pq-verifier")]
+    {
+        classical_key::apply_validator_register_classical_key(store, tx, &pqc_crypto::PqVerifier)
+    }
+
+    #[cfg(not(feature = "pq-verifier"))]
+    {
+        classical_key::apply_validator_register_classical_key(store, tx, &DevnetPassthroughVerifier)
     }
 }
 

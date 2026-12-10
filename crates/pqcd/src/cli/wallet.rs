@@ -25,9 +25,13 @@ use pqc_crypto::alg::AlgId;
 use crate::resolve_chain_id_flag;
 
 pub(crate) mod batch;
+pub(crate) mod hybrid;
 pub(crate) mod long_term;
 pub use batch::cmd_batch;
-pub use long_term::{cmd_wallet_attest_lt, cmd_wallet_lt_key_add};
+pub use hybrid::{cmd_wallet_hybrid_status, cmd_wallet_register_classical_key};
+pub use long_term::{
+    cmd_wallet_attest, cmd_wallet_attest_lt, cmd_wallet_hybrid_key_add, cmd_wallet_lt_key_add,
+};
 
 /// The signing-domain prefix of the chain behind `node` (ADR-053 §T1.2), read
 /// from its `/v1/status`. Everything a wallet signs for that chain starts from
@@ -65,7 +69,7 @@ pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
                 alg_name = args
                     .get(i + 1)
                     .map(String::as_str)
-                    .context("--alg requires a value (ml-dsa-44, ml-dsa-65, ml-dsa-87)")?;
+                    .context("--alg requires a value (ml-dsa-44, ml-dsa-65, ml-dsa-87, ml-dsa-65-ecdsa-p384)")?;
                 i += 2;
             }
             "--output" => {
@@ -361,28 +365,18 @@ pub async fn cmd_wallet_balance(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `pqcd wallet faucet <keystore-path> --url <faucet-url>`
-///
-/// Ask a test network's faucet (`pqcd faucet-serve`) to open this wallet's
-/// account and fund it. Only the public key leaves the machine.
-pub async fn cmd_wallet_faucet(args: &[String]) -> Result<()> {
-    use pqcd::wallet::Keystore;
-
-    const USAGE: &str = "Usage: pqcd wallet faucet <keystore-path> --url <faucet-url>";
-    let ks_path = args.get(3).context(USAGE)?;
-    let url = match (args.get(4).map(String::as_str), args.get(5)) {
-        (Some("--url"), Some(url)) => url.trim_end_matches('/').to_string(),
-        _ => bail!(USAGE),
-    };
-    let ks = Keystore::load(std::path::Path::new(ks_path))?;
+/// Ask a faucet to open the account of `ks` and fund it. Only the public key
+/// leaves the machine. Returns the faucet's answer.
+pub(crate) async fn faucet_request(
+    ks: &pqcd::wallet::Keystore,
+    url: &str,
+) -> Result<serde_json::Value> {
     let alg_id = ks.parsed_alg_id()?;
-
-    println!("Asking the faucet (it answers when the transactions are in a block)…");
     let resp = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(180))
         .build()
         .context("failed to build the HTTP client")?
-        .post(&url)
+        .post(url)
         .json(&serde_json::json!({
             "public_key_hex": ks.public_key,
             "alg_id": alg_id.as_u16(),
@@ -397,6 +391,26 @@ pub async fn cmd_wallet_faucet(args: &[String]) -> Result<()> {
         let message = body["error"]["message"].as_str().unwrap_or("no details");
         bail!("the faucet refused (HTTP {status}): {message}");
     }
+    Ok(body)
+}
+
+/// `pqcd wallet faucet <keystore-path> --url <faucet-url>`
+///
+/// Ask a test network's faucet (`pqcd faucet-serve`) to open this wallet's
+/// account and fund it. Only the public key leaves the machine.
+pub async fn cmd_wallet_faucet(args: &[String]) -> Result<()> {
+    use pqcd::wallet::Keystore;
+
+    const USAGE: &str = "Usage: pqcd wallet faucet <keystore-path> --url <faucet-url>";
+    let ks_path = args.get(3).context(USAGE)?;
+    let url = match (args.get(4).map(String::as_str), args.get(5)) {
+        (Some("--url"), Some(url)) => url.trim_end_matches('/').to_string(),
+        _ => bail!(USAGE),
+    };
+    let ks = Keystore::load(std::path::Path::new(ks_path))?;
+
+    println!("Asking the faucet (it answers when the transactions are in a block)…");
+    let body = faucet_request(&ks, &url).await?;
     println!("Address (hex):   {}", ks.address);
     println!(
         "Received (venom): {}",
@@ -461,15 +475,26 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
     use pqcd::wallet::Keystore;
 
     let ks_path = args.get(3).context(
-        "Usage: pqcd wallet send <keystore-path> --to <address> --amount <venom> --node <url>",
+        "Usage: pqcd wallet send <keystore-path> --to <address> --amount <venom> --node <url> \
+         [--fee <venom>]",
     )?;
 
     let mut to_address: Option<String> = None;
     let mut amount: Option<u128> = None;
     let mut node_url: Option<String> = None;
+    let mut fee_override: Option<u64> = None;
     let mut i = 4;
     while i < args.len() {
         match args[i].as_str() {
+            "--fee" => {
+                fee_override = Some(
+                    args.get(i + 1)
+                        .context("--fee requires a value")?
+                        .parse::<u64>()
+                        .context("--fee must be an integer (venom)")?,
+                );
+                i += 2;
+            }
             "--to" => {
                 to_address = Some(args.get(i + 1).context("--to requires an address")?.clone());
                 i += 2;
@@ -590,7 +615,17 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
         .as_bytes()
         .to_vec();
 
-    let unsigned_tx = Transaction {
+    // The composite key when the wallet has added one to its account and
+    // it is active (ADR-088); else the keystore's own key.
+    let lt_node = long_term::Node::new(&node);
+    let (alg_id, sig_key_version) = match lt_node.account(&sender_addr).await? {
+        Some(account) => {
+            let (_, height, _) = lt_node.status().await?;
+            long_term::signing_key_now(&ks, &account, height)?
+        }
+        None => (alg_id, 1),
+    };
+    let mut unsigned_tx = Transaction {
         tx_version: 1,
         chain_id,
         msg_type: MsgType::TokenTransfer,
@@ -601,9 +636,23 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
         gas_limit: 200,
         payload,
         sig_alg_id: alg_id,
-        sig_key_version: 1,
+        sig_key_version,
         signature: vec![],
     };
+    // A composite signature is in the dearest verification class and is
+    // longer: the fixed fee of an ML-DSA transfer does not always cover it.
+    if let Some(fee) = fee_override {
+        unsigned_tx.fee = fee;
+    } else if alg_id == pqc_crypto::AlgId::MlDsa65EcdsaP384 {
+        let sized = pqc_tx::codec::encode_tx(&unsigned_tx)
+            .map_err(|e| anyhow::anyhow!("failed to encode tx: {e}"))?;
+        unsigned_tx.fee = long_term::fee_with_margin(
+            &unsigned_tx,
+            sized.len() + long_term::ml_dsa_signature_len(alg_id),
+            &lt_node.fee_params().await?,
+        )
+        .max(30_000);
+    }
 
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
         .map_err(|e| anyhow::anyhow!("failed to encode unsigned tx: {e}"))?;

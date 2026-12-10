@@ -152,6 +152,43 @@ pub struct Keystore {
     pub alg_id: String,     // e.g. "0x0002"
     pub public_key: String, // hex-encoded public key
     pub crypto: KeystoreCrypto,
+    /// The composite ML-DSA-65 + ECDSA P-384 key this wallet added to its
+    /// account next to the ML-DSA one (ADR-088), once `hybrid-key-add` has
+    /// done so. Absent in a keystore that never did, and in one whose own
+    /// algorithm is the composite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hybrid: Option<HybridKey>,
+}
+
+/// The composite key of a wallet whose account key is ML-DSA (ADR-088).
+/// Both halves come from the keystore's one seed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HybridKey {
+    /// `key_version` of the composite key in the account's key set.
+    pub key_version: u32,
+    /// Hex of the composite public key (2 049 bytes).
+    pub public_key: String,
+}
+
+/// Public key of `alg_id` for `seed`: ML-DSA, or the composite of
+/// ML-DSA-65 and ECDSA P-384.
+fn public_key_from_seed(alg_id: AlgId, seed: &[u8; 32]) -> Result<Vec<u8>> {
+    let derived = if alg_id == AlgId::MlDsa65EcdsaP384 {
+        pqc_crypto::composite_public_key_from_seed(seed)
+    } else {
+        pqc_crypto::ml_dsa_public_key_from_seed(alg_id, seed)
+    };
+    derived.map_err(|e| anyhow::anyhow!("key derivation failed: {e}"))
+}
+
+/// Hedged signature of `alg_id` with the key of `seed`.
+fn sign_with_seed(alg_id: AlgId, seed: &[u8; 32], preimage: &[u8]) -> Result<Vec<u8>> {
+    let signed = if alg_id == AlgId::MlDsa65EcdsaP384 {
+        pqc_crypto::composite_sign_hedged(seed, preimage)
+    } else {
+        pqc_crypto::sign::ml_dsa_sign_with_seed_hedged(alg_id, seed, preimage)
+    };
+    signed.map_err(|e| anyhow::anyhow!("signing failed: {e}"))
 }
 
 impl Keystore {
@@ -191,8 +228,7 @@ impl Keystore {
         passphrase: &str,
     ) -> Result<Self> {
         // Derive public key and address from seed.
-        let pk_bytes = pqc_crypto::ml_dsa_public_key_from_seed(alg_id, seed)
-            .map_err(|e| anyhow::anyhow!("key derivation failed: {e}"))?;
+        let pk_bytes = public_key_from_seed(alg_id, seed)?;
         let address = pqc_crypto::derive_address(chain_id, alg_id, &pk_bytes);
 
         // Encrypt the seed.
@@ -205,6 +241,7 @@ impl Keystore {
             alg_id: format!("0x{:04x}", alg_id.as_u16()),
             public_key: hex::encode(&pk_bytes),
             crypto,
+            hybrid: None,
         })
     }
 
@@ -304,6 +341,39 @@ impl Keystore {
         AlgId::from_u16(raw).with_context(|| format!("unknown algorithm id: 0x{raw:04x}"))
     }
 
+    /// The key an ordinary transaction of this wallet is signed with:
+    /// algorithm and `key_version`. The composite key when the wallet has
+    /// added one to its account (ADR-088), else the keystore's own key,
+    /// version 1. A transaction built for [`Self::sign_transaction`] carries
+    /// these two in `sig_alg_id` and `sig_key_version`.
+    pub fn signing_key(&self) -> Result<(AlgId, u32)> {
+        match &self.hybrid {
+            Some(hybrid) => Ok((AlgId::MlDsa65EcdsaP384, hybrid.key_version)),
+            None => Ok((self.parsed_alg_id()?, 1)),
+        }
+    }
+
+    /// The composite ML-DSA-65 + ECDSA P-384 public key of this wallet's
+    /// seed: what `hybrid-key-add` adds to an ML-DSA-65 account.
+    pub fn hybrid_public_key(&self, passphrase: &str) -> Result<Vec<u8>> {
+        if self.parsed_alg_id()? != AlgId::MlDsa65 {
+            bail!("the composite key is defined for an ML-DSA-65 wallet");
+        }
+        let mut xi = self.decrypt_seed(passphrase)?;
+        let pk = public_key_from_seed(AlgId::MlDsa65EcdsaP384, &xi);
+        xi.zeroize();
+        pk
+    }
+
+    /// Record that the account now holds the composite key under
+    /// `key_version`: from here on [`Self::signing_key`] names it.
+    pub fn set_hybrid_key(&mut self, key_version: u32, public_key: &[u8]) {
+        self.hybrid = Some(HybridKey {
+            key_version,
+            public_key: hex::encode(public_key),
+        });
+    }
+
     /// Sign an unsigned transaction (CBOR bytes).
     ///
     /// Decrypts the seed, derives the keypair, builds the preimage,
@@ -313,33 +383,50 @@ impl Keystore {
     /// `fork_digest` is the signing-domain prefix of the chain the transaction
     /// is for (ADR-053 §T1.2): a node publishes it in `/v1/status`. A signature
     /// made with another chain's digest does not verify.
+    ///
+    /// The transaction is signed with the key it names: the composite one
+    /// when `sig_alg_id` is the composite and this wallet holds it (its own
+    /// algorithm, or the key added with `hybrid-key-add`), else the
+    /// keystore's own key.
     pub fn sign_transaction(
         &self,
         passphrase: &str,
         fork_digest: &pqc_types::ForkDigest,
         unsigned_tx_cbor: &[u8],
     ) -> Result<Vec<u8>> {
-        let alg_id = self.parsed_alg_id()?;
-        let mut xi = self.decrypt_seed(passphrase)?;
-
         // Decode the unsigned transaction.
         let mut tx = pqc_tx::codec::decode_tx(unsigned_tx_cbor)
             .map_err(|e| anyhow::anyhow!("failed to decode unsigned tx: {e}"))?;
+
+        // The key the transaction names. The signing preimage covers
+        // `sig_alg_id` and `sig_key_version`, so both are final here.
+        let own_alg = self.parsed_alg_id()?;
+        let alg_id = match &self.hybrid {
+            Some(hybrid)
+                if tx.sig_alg_id == AlgId::MlDsa65EcdsaP384
+                    && tx.sig_key_version == hybrid.key_version =>
+            {
+                AlgId::MlDsa65EcdsaP384
+            }
+            _ => {
+                tx.sig_alg_id = own_alg;
+                own_alg
+            }
+        };
+        let mut xi = self.decrypt_seed(passphrase)?;
 
         // Build the signing preimage (SPEC-TX-001 §9 + ADR-053 §T1.2).
         let preimage = pqc_tx::preimage::build_preimage(fork_digest, &tx)
             .map_err(|e| anyhow::anyhow!("failed to build preimage: {e}"))?;
 
-        // Sign — hedged ML-DSA (FIPS 204 with fresh randomness, ADR-074): two
-        // signatures over the same transaction differ, both verify.
-        let signature = pqc_crypto::sign::ml_dsa_sign_with_seed_hedged(alg_id, &xi, &preimage)
-            .map_err(|e| anyhow::anyhow!("signing failed: {e}"));
+        // Sign — hedged (fresh randomness, ADR-074): two signatures over
+        // the same transaction differ, both verify.
+        let signature = sign_with_seed(alg_id, &xi, &preimage);
         xi.zeroize();
         let signature = signature?;
 
         // Set signature fields on the transaction.
         tx.signature = signature;
-        tx.sig_alg_id = alg_id;
 
         // Re-encode as signed CBOR.
         let signed_cbor = pqc_tx::codec::encode_tx(&tx)
@@ -545,7 +632,13 @@ pub fn parse_alg_flag(name: &str) -> Result<AlgId> {
         "ml-dsa-44" => Ok(AlgId::MlDsa44),
         "ml-dsa-65" => Ok(AlgId::MlDsa65),
         "ml-dsa-87" => Ok(AlgId::MlDsa87),
-        _ => bail!("unsupported algorithm: {name}. Supported: ml-dsa-44, ml-dsa-65, ml-dsa-87"),
+        // Composite of ML-DSA-65 and ECDSA P-384 (ADR-088): an account key
+        // on a network under rules version 5 or later.
+        "ml-dsa-65-ecdsa-p384" | "hybrid" => Ok(AlgId::MlDsa65EcdsaP384),
+        _ => bail!(
+            "unsupported algorithm: {name}. Supported: ml-dsa-44, ml-dsa-65, ml-dsa-87, \
+             ml-dsa-65-ecdsa-p384"
+        ),
     }
 }
 

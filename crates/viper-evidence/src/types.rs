@@ -208,6 +208,61 @@ pub struct ValidatorSetProof {
     /// Range witness over the validator category (`0x07`) with one neighbour
     /// leaf on each side.
     pub witness: StateWitness,
+    /// The classical keys of the validators, when the state has any: from
+    /// rules version 6 a commit signature is a composite and its second
+    /// half is verified with these. Absent for a state without classical
+    /// keys (every state before rules version 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classical_keys: Option<ClassicalKeysProof>,
+}
+
+/// Every classical key record of a state, with the witness that the list
+/// is complete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassicalKeysProof {
+    /// All classical key records, ascending by operator address.
+    pub records: Vec<ClassicalKeyEntry>,
+    /// Range witness over the classical-key category (`0x12`) with one
+    /// neighbour leaf on each side.
+    pub witness: StateWitness,
+}
+
+/// The classical (ECDSA P-384) key a validator registered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassicalKeyEntry {
+    pub operator: HexBytes,
+    pub composite_alg_id: u16,
+    /// 97 bytes: the uncompressed point.
+    pub classical_pk: HexBytes,
+    pub registered_at_height: u64,
+    /// Keys this one replaced, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired: Vec<RetiredClassicalKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetiredClassicalKey {
+    pub classical_pk: HexBytes,
+    pub retired_at_height: u64,
+}
+
+impl From<&pqc_types::ValidatorClassicalKey> for ClassicalKeyEntry {
+    fn from(key: &pqc_types::ValidatorClassicalKey) -> Self {
+        Self {
+            operator: key.operator.as_slice().into(),
+            composite_alg_id: key.composite_alg_id.as_u16(),
+            classical_pk: key.classical_pk.as_slice().into(),
+            registered_at_height: key.registered_at_height,
+            retired: key
+                .retired
+                .iter()
+                .map(|(pk, at)| RetiredClassicalKey {
+                    classical_pk: pk.as_slice().into(),
+                    retired_at_height: *at,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

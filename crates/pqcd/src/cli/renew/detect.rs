@@ -85,6 +85,17 @@ pub(crate) struct Detection {
     pub(crate) protections: Vec<Protection>,
     /// Paths of the files this one protects from outside.
     pub(crate) protects: Vec<String>,
+    /// Every certificate carried by the CMS structures of the file (DER):
+    /// what a path from a signer to a trust service is built from.
+    pub(crate) certificates: Vec<Vec<u8>>,
+}
+
+fn remember_certificates(info: &SignedDataInfo, out: &mut Detection) {
+    for cert in &info.certificates {
+        if !out.certificates.contains(&cert.der) {
+            out.certificates.push(cert.der.clone());
+        }
+    }
 }
 
 fn digest_named(name: &str, data: &[u8]) -> Option<Vec<u8>> {
@@ -140,6 +151,7 @@ fn signature_entry(signer: &SignerDetails) -> SignatureEntry {
                 )
             })
             .collect(),
+        trust: None,
     }
 }
 
@@ -308,6 +320,7 @@ fn detect_cms(
     let Ok(alone) = cms::inspect(token, None) else {
         return false;
     };
+    remember_certificates(&alone, out);
     let encoding = match (alone.indefinite_length, armoured) {
         (true, _) => "BER",
         (false, true) => "DER in base64",
@@ -945,6 +958,7 @@ fn detect_xml(text: &str, out: &mut Detection) {
                     "XML signatures need canonicalisation, which is not implemented".to_string(),
                 ),
                 signature_timestamps,
+                trust: None,
             }],
             notes,
             ..Protection::default()

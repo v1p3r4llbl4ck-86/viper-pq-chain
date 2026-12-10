@@ -1206,6 +1206,24 @@ pub(crate) struct StateSnapshotRecord {
     /// an empty upgrade-leaf section).
     #[serde(default)]
     pending_upgrades: Vec<PendingUpgradeRecord>,
+    /// Classical keys of validators (ADR-088). A checkpoint written before
+    /// the field existed has none, which is what the state had then.
+    #[serde(default)]
+    classical_keys: Vec<ClassicalKeySnapshotRecord>,
+    /// First height of hybrid consensus (ADR-088), once reached.
+    #[serde(default)]
+    hybrid_consensus_since: Option<u64>,
+}
+
+/// A validator's classical key in a checkpoint (ADR-088).
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ClassicalKeySnapshotRecord {
+    operator: [u8; 32],
+    composite_alg_id: u16,
+    classical_pk: Vec<u8>,
+    registered_at_height: u64,
+    #[serde(default)]
+    retired: Vec<(Vec<u8>, u64)>,
 }
 
 /// Flat serialization record for a pending governance proposal (TASK-100).
@@ -1791,6 +1809,18 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                 expected_version: u.expected_version,
             })
             .collect(),
+        classical_keys: state
+            .classical_keys_in_order()
+            .into_iter()
+            .map(|key| ClassicalKeySnapshotRecord {
+                operator: key.operator,
+                composite_alg_id: key.composite_alg_id.as_u16(),
+                classical_pk: key.classical_pk.clone(),
+                registered_at_height: key.registered_at_height,
+                retired: key.retired.clone(),
+            })
+            .collect(),
+        hybrid_consensus_since: state.hybrid_consensus_since(),
     }
 }
 
@@ -2054,6 +2084,23 @@ pub(crate) fn record_into_state(
         });
     }
 
+    // Classical keys and the first hybrid height — ADR-088.
+    for rec in record.classical_keys {
+        let composite_alg_id = pqc_crypto::AlgId::from_u16(rec.composite_alg_id).ok_or(
+            StorageError::CheckpointRegistryMismatch(
+                "classical key names an algorithm this binary does not know",
+            ),
+        )?;
+        state.insert_classical_key(pqc_types::ValidatorClassicalKey {
+            operator: rec.operator,
+            composite_alg_id,
+            classical_pk: rec.classical_pk,
+            registered_at_height: rec.registered_at_height,
+            retired: rec.retired,
+        });
+    }
+    state.restore_hybrid_consensus_since(record.hybrid_consensus_since);
+
     // Identity, not state: a checkpoint does not carry it (see
     // `StateStore::set_fork_digest`).
     state.set_fork_digest(fork_digest);
@@ -2064,7 +2111,16 @@ pub(crate) fn record_into_state(
 pub(crate) fn validate_registry_snapshot(
     records: &[AlgRegistryRecord],
 ) -> Result<Vec<pqc_crypto::registry::AlgEntry>, StorageError> {
-    let expected = phase1_registry();
+    // The baseline, and from the first block of rules version 5 the
+    // composite entry as well (ADR-088): a checkpoint holds either.
+    let mut expected = phase1_registry();
+    let composite = pqc_crypto::registry::composite_mldsa65_ecdsa_p384_entry();
+    let with_composite = records
+        .iter()
+        .any(|r| r.alg_id == composite.alg_id.as_u16());
+    if with_composite {
+        expected.push(composite);
+    }
     if records.len() != expected.len() {
         return Err(StorageError::CheckpointRegistryMismatch(
             "registry length does not match the local phase-1 baseline",

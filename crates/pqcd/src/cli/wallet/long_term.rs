@@ -6,7 +6,11 @@
 //!   account;
 //! - `pqcd wallet attest-lt <keystore> --node <url> --file <path>` anchors a
 //!   384-bit (or 512-bit) fingerprint signed twice: ML-DSA on the envelope,
-//!   SLH-DSA as co-signature.
+//!   SLH-DSA as co-signature;
+//! - `pqcd wallet attest` is the same command under the name a user looks
+//!   for first, so that the long-lived profile is what one gets by default;
+//!   only with `--short-hash` it writes the short `attestation_create`
+//!   (a 256-bit hash, one signature).
 //!
 //! Unlike the older commands in `wallet.rs`, these ask the node for its fee
 //! parameters and compute the fee from the encoded transaction: a 16 KB
@@ -24,6 +28,9 @@ use pqc_types::{
     transaction::{MsgType, Transaction},
 };
 
+const HYBRID_KEY_ADD_USAGE: &str =
+    "Usage: pqcd wallet hybrid-key-add <keystore-path> --node <url> \
+[--activate-in-blocks <n>] [--fee <venom>] [--wait-secs <n>]";
 const LT_KEY_ADD_USAGE: &str = "Usage: pqcd wallet lt-key-add <keystore-path> --node <url> \
 [--activate-in-blocks <n>] [--fee <venom>] [--wait-secs <n>]";
 
@@ -33,10 +40,34 @@ const ATTEST_LT_USAGE: &str = "Usage: pqcd wallet attest-lt <keystore-path> --no
 [--type <name|0xNNNN>] [--subject <hex32>] [--schema <hex32>] [--metadata-hash <hex32>] \
 [--expires-at <height>] [--fee <venom>] [--wait-secs <n>]";
 
+const SHORT_HASH_FLAG: &str = "--short-hash";
+
+const ATTEST_USAGE: &str = "Usage: pqcd wallet attest <keystore-path> --node <url> \
+(--file <path> | --fingerprint <hex> | --batch <batch.json>) \
+[--hash sha3-384|sha-384|sha3-512|sha-512] \
+[--type <name|0xNNNN>] [--subject <hex32>] [--schema <hex32>] [--metadata-hash <hex32>] \
+[--expires-at <height>] [--fee <venom>] [--wait-secs <n>] [--short-hash]
+
+Anchors an attestation in the long-lived profile (the same as `attest-lt`): a
+384-bit or 512-bit fingerprint, signed with the wallet's ML-DSA key and
+co-signed with its SLH-DSA key (`pqcd wallet lt-key-add` once, before).
+
+  --short-hash  write the short attestation instead (attestation_create,
+                0x0100): the SHA3-256 of the file, or a 32-byte --fingerprint,
+                and the ML-DSA signature alone. Smaller and cheaper. NOT for
+                evidence that must hold for decades: ETSI TS 119 312 asks for
+                384 bits or more there, and a single signature rests on one
+                algorithm. Not with --batch or --hash.";
+
+const SHORT_HASH_WARNING: &str = "warning: --short-hash anchors a 256-bit hash with one signature \
+(attestation_create, 0x0100). That is not the long-lived profile: for evidence that must hold for \
+more than 20 years leave --short-hash out (384 bits or more, ML-DSA and SLH-DSA).";
+
 /// Gas limits: the scheduled gas of each operation (`pqc_state::gas_schedule`)
 /// with headroom. Unused gas is refunded.
 const GAS_LIMIT_KEY_ADD: u64 = 50;
 const GAS_LIMIT_ATTEST_LT: u64 = 50;
+const GAS_LIMIT_ATTEST_SHORT: u64 = 20;
 
 /// Headroom added to the computed fee, in percent: the base fee can move
 /// between the moment it is read and the block the transaction lands in.
@@ -44,12 +75,15 @@ const FEE_MARGIN_PERCENT: u64 = 15;
 
 // ── Node access ─────────────────────────────────────────────────────────────
 
+#[derive(Clone)]
 pub(crate) struct Node {
     base: String,
     http: reqwest::Client,
 }
 
-struct AccountKey {
+pub(crate) struct AccountKey {
+    /// Hex of the public key; empty from a node older than v0.16.0.
+    public_key: String,
     alg_id: u16,
     key_version: u32,
     status: String,
@@ -57,8 +91,9 @@ struct AccountKey {
     valid_from_height: u64,
 }
 
-struct AccountInfo {
-    nonce: u64,
+pub(crate) struct AccountInfo {
+    pub(crate) nonce: u64,
+    balance: String,
     keys: Vec<AccountKey>,
 }
 
@@ -110,7 +145,7 @@ impl Node {
         Ok((chain_id, height, fork_digest))
     }
 
-    async fn account(&self, address: &[u8; 32]) -> Result<Option<AccountInfo>> {
+    pub(crate) async fn account(&self, address: &[u8; 32]) -> Result<Option<AccountInfo>> {
         let Some(body) = self
             .get_json(&format!("/v1/accounts/{}", hex::encode(address)))
             .await?
@@ -128,6 +163,7 @@ impl Node {
             .map(|keys| {
                 keys.iter()
                     .map(|k| AccountKey {
+                        public_key: k["public_key"].as_str().unwrap_or("").to_string(),
                         alg_id: k["alg_id"].as_u64().unwrap_or(0) as u16,
                         key_version: k["key_version"].as_u64().unwrap_or(0) as u32,
                         status: k["status"].as_str().unwrap_or("").to_string(),
@@ -139,13 +175,24 @@ impl Node {
             .unwrap_or_default();
         Ok(Some(AccountInfo {
             nonce: body["nonce"].as_u64().unwrap_or(0),
+            balance: body["balance"].as_str().unwrap_or("0").to_string(),
             keys,
         }))
     }
 
+    /// Does the network accept the composite algorithm and classical keys
+    /// (rules version 5, ADR-088)? `false` from a node that does not say.
+    pub(crate) async fn classical_keys_accepted(&self) -> Result<bool> {
+        Ok(self
+            .get_json("/v1/status")
+            .await?
+            .and_then(|body| body["hybrid"]["classical_keys_accepted"].as_bool())
+            .unwrap_or(false))
+    }
+
     /// The node's fee parameters (`fee_params` of `/v1/fee-market`), with the
     /// current adaptive base fee filled in.
-    async fn fee_params(&self) -> Result<FeeParams> {
+    pub(crate) async fn fee_params(&self) -> Result<FeeParams> {
         let body = self
             .get_json("/v1/fee-market")
             .await?
@@ -159,7 +206,7 @@ impl Node {
         Ok(params)
     }
 
-    async fn submit(&self, signed_cbor: &[u8]) -> Result<[u8; 32]> {
+    pub(crate) async fn submit(&self, signed_cbor: &[u8]) -> Result<[u8; 32]> {
         let url = format!("{}/v1/txs", self.base);
         let tx_b64 =
             base64::Engine::encode(&base64::engine::general_purpose::STANDARD, signed_cbor);
@@ -218,6 +265,58 @@ impl Node {
             }
             tokio::time::sleep(std::time::Duration::from_millis(1_000)).await;
         }
+    }
+}
+
+/// The co-signing key (SLH-DSA-SHAKE-192s) of an account, as a wallet sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CosignKey {
+    /// The account has none: `lt-key-add` gives it one.
+    Missing,
+    /// Registered, usable from this height on.
+    Pending {
+        valid_from_height: u64,
+    },
+    Active,
+}
+
+/// What the chain holds for the account of a wallet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AccountSummary {
+    /// In venom, as the node writes it.
+    pub(crate) balance: String,
+    pub(crate) cosign: CosignKey,
+}
+
+impl Node {
+    /// Balance and co-signing key of `address` at `height`. `None`: the
+    /// account is not on chain yet.
+    pub(crate) async fn account_summary(
+        &self,
+        address: &[u8; 32],
+        height: u64,
+    ) -> Result<Option<AccountSummary>> {
+        let Some(account) = self.account(address).await? else {
+            return Ok(None);
+        };
+        let cosign = account
+            .keys
+            .iter()
+            .filter(|k| k.alg_id == AlgId::SlhDsaShake192s.as_u16() && k.status != "revoked")
+            .max_by_key(|k| k.key_version)
+            .map_or(CosignKey::Missing, |key| {
+                if key.status != "active" && key.valid_from_height > height {
+                    CosignKey::Pending {
+                        valid_from_height: key.valid_from_height,
+                    }
+                } else {
+                    CosignKey::Active
+                }
+            });
+        Ok(Some(AccountSummary {
+            balance: account.balance,
+            cosign,
+        }))
     }
 }
 
@@ -280,17 +379,43 @@ fn check_same_chain(keystore_chain_id: &[u8], node_chain_id: &[u8]) -> Result<()
 }
 
 /// The fee a transaction of `signed_len` bytes needs, with headroom.
-fn fee_with_margin(tx: &Transaction, signed_len: usize, params: &FeeParams) -> u64 {
+pub(crate) fn fee_with_margin(tx: &Transaction, signed_len: usize, params: &FeeParams) -> u64 {
     let required = required_fee_breakdown(tx, signed_len, params, 0).total();
     required.saturating_add(required.saturating_mul(FEE_MARGIN_PERCENT) / 100)
 }
 
-/// Length in bytes of an ML-DSA signature, to size a transaction before it is
+/// The key a wallet signs an ordinary transaction with at `height`: its
+/// composite key (ADR-088) once the account holds it and it is active,
+/// else the keystore's own key, version 1.
+pub(crate) fn signing_key_now(
+    ks: &pqcd::wallet::Keystore,
+    account: &AccountInfo,
+    height: u64,
+) -> Result<(AlgId, u32)> {
+    let (alg_id, key_version) = ks.signing_key()?;
+    if ks.hybrid.is_none() {
+        return Ok((alg_id, key_version));
+    }
+    let usable = account.keys.iter().any(|k| {
+        k.key_version == key_version
+            && k.alg_id == alg_id.as_u16()
+            && k.status != "revoked"
+            && k.valid_from_height <= height.saturating_add(1)
+    });
+    if usable {
+        Ok((alg_id, key_version))
+    } else {
+        Ok((ks.parsed_alg_id()?, 1))
+    }
+}
+
+/// Length in bytes of a signature, to size a transaction before it is
 /// signed.
-fn ml_dsa_signature_len(alg_id: AlgId) -> usize {
+pub(crate) fn ml_dsa_signature_len(alg_id: AlgId) -> usize {
     match alg_id {
         AlgId::MlDsa44 => 2_420,
         AlgId::MlDsa87 => 4_627,
+        AlgId::MlDsa65EcdsaP384 => 3_405,
         _ => 3_309,
     }
 }
@@ -310,45 +435,71 @@ async fn report_inclusion(node: &Node, tx_hash: &[u8; 32], wait_secs: u64) -> Re
 
 // ── lt-key-add ──────────────────────────────────────────────────────────────
 
-/// `pqcd wallet lt-key-add` — add the wallet's SLH-DSA-SHAKE-192s co-signing
-/// key to its account with a `key_add` transaction.
-pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
+/// What `lt-key-add` is asked to do, after the command line is read.
+pub(crate) struct KeyAddRequest {
+    pub(crate) keystore: String,
+    pub(crate) node_url: String,
+    pub(crate) activate_in_blocks: Option<u64>,
+    pub(crate) fee_override: Option<u64>,
+    /// The passphrase of the keystore, when the caller already holds it (the
+    /// graphical interface). `None`: `VIPER_PASSPHRASE`, or the terminal.
+    pub(crate) passphrase: Option<zeroize::Zeroizing<String>>,
+    /// `false`: the SLH-DSA-SHAKE-192s co-signing key of `lt-key-add`.
+    /// `true`: the composite ML-DSA-65 + ECDSA P-384 key of
+    /// `hybrid-key-add` (ADR-088), which may sign every transaction type
+    /// and which the keystore then records as its signing key.
+    pub(crate) hybrid: bool,
+}
+
+/// What became of a `lt-key-add` request.
+pub(crate) enum KeyAddOutcome {
+    /// The account already holds a co-signing key: nothing was sent.
+    Existing {
+        key_version: u32,
+        status: String,
+        valid_from_height: u64,
+    },
+    /// The `key_add` transaction was accepted by the node.
+    Submitted {
+        node: Node,
+        slh_pk: Vec<u8>,
+        key_version: u32,
+        valid_from_height: u64,
+        height: u64,
+        fee: u64,
+        tx_hash: [u8; 32],
+    },
+}
+
+/// The passphrase of a request: the one it carries, else the environment or
+/// the terminal.
+fn passphrase_of(given: Option<zeroize::Zeroizing<String>>) -> Result<zeroize::Zeroizing<String>> {
+    match given {
+        Some(passphrase) => Ok(passphrase),
+        None => read_passphrase().map(zeroize::Zeroizing::new),
+    }
+}
+
+/// Build, sign and submit the `key_add` that gives the account of a wallet
+/// its SLH-DSA-SHAKE-192s co-signing key. Returns as soon as the node has
+/// accepted the transaction; prints nothing.
+pub(crate) async fn lt_key_add_submit(req: KeyAddRequest) -> Result<KeyAddOutcome> {
     use pqcd::wallet::Keystore;
 
-    let ks_path = args.get(3).context(LT_KEY_ADD_USAGE)?;
-    let mut node_url: Option<String> = None;
-    let mut activate_in_blocks: Option<u64> = None;
-    let mut fee_override: Option<u64> = None;
-    let mut wait_secs: u64 = 60;
-    let mut i = 4;
-    while i < args.len() {
-        let flag = args[i].as_str();
-        match flag {
-            "--node" => node_url = Some(flag_value(args, i, flag)?.to_string()),
-            "--activate-in-blocks" => {
-                activate_in_blocks = Some(
-                    flag_value(args, i, flag)?
-                        .parse()
-                        .context("--activate-in-blocks must be a number of blocks")?,
-                );
-            }
-            "--fee" => {
-                fee_override = Some(
-                    flag_value(args, i, flag)?
-                        .parse()
-                        .context("--fee must be an integer (venom)")?,
-                );
-            }
-            "--wait-secs" => {
-                wait_secs = flag_value(args, i, flag)?
-                    .parse()
-                    .context("--wait-secs must be a number of seconds")?;
-            }
-            _ => bail!("unknown flag: {flag}\n{LT_KEY_ADD_USAGE}"),
-        }
-        i += 2;
-    }
-    let node = Node::new(&node_url.context("--node <url> is required")?);
+    let KeyAddRequest {
+        keystore: ks_path,
+        node_url,
+        activate_in_blocks,
+        fee_override,
+        passphrase,
+        hybrid,
+    } = req;
+    let (new_alg, new_permissions) = if hybrid {
+        (AlgId::MlDsa65EcdsaP384, allowed_tx::ALL)
+    } else {
+        (AlgId::SlhDsaShake192s, allowed_tx::ATTESTATION)
+    };
+    let node = Node::new(&node_url);
     // On a network with an idle heartbeat this transaction is built into the
     // next block, and every block after it may be a heartbeat away: a short
     // margin is enough and a long one is minutes of waiting.
@@ -362,13 +513,20 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
         bail!("--activate-in-blocks must be at least 1: a key cannot activate in the past");
     }
 
-    let ks = Keystore::load(std::path::Path::new(ks_path))?;
+    let mut ks = Keystore::load(std::path::Path::new(&ks_path))?;
     let sender = ks.address()?;
     let alg_id = ks.parsed_alg_id()?;
-    let passphrase = read_passphrase()?;
+    let passphrase = passphrase_of(passphrase)?;
 
     let (chain_id, height, fork_digest) = node.status().await?;
     check_same_chain(&ks.chain_id_bytes()?, &chain_id)?;
+    if hybrid && !node.classical_keys_accepted().await? {
+        bail!(
+            "this network does not accept the composite ML-DSA-65 + ECDSA P-384 algorithm \
+             yet: it comes with rules version 5 (see `rules_version` and `next_upgrade` in \
+             /v1/status)"
+        );
+    }
     // The key activates `activate_in_blocks` after the height read here: a
     // node that is behind would put that height in the chain's past.
     if let Some(age) = node.block_age_secs(height).await? {
@@ -384,16 +542,30 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
     if let Some(existing) = account
         .keys
         .iter()
-        .find(|k| k.alg_id == AlgId::SlhDsaShake192s.as_u16() && k.status != "revoked")
+        .find(|k| k.alg_id == new_alg.as_u16() && k.status != "revoked")
     {
-        println!(
-            "the account already has an SLH-DSA-SHAKE-192s key: version {}, {}, valid from height {}",
-            existing.key_version, existing.status, existing.valid_from_height
-        );
-        return Ok(());
+        // The account has the composite key and the keystore may not know
+        // (a copy of the keystore, a run that was interrupted): record it,
+        // if it is this wallet's key.
+        if hybrid && ks.hybrid.is_none() {
+            let pk = ks.hybrid_public_key(&passphrase)?;
+            if existing.public_key.eq_ignore_ascii_case(&hex::encode(&pk)) {
+                ks.set_hybrid_key(existing.key_version, &pk);
+                ks.save(std::path::Path::new(&ks_path))?;
+            }
+        }
+        return Ok(KeyAddOutcome::Existing {
+            key_version: existing.key_version,
+            status: existing.status.clone(),
+            valid_from_height: existing.valid_from_height,
+        });
     }
 
-    let slh_pk = ks.long_term_cosigning_public_key(&passphrase)?;
+    let slh_pk = if hybrid {
+        ks.hybrid_public_key(&passphrase)?
+    } else {
+        ks.long_term_cosigning_public_key(&passphrase)?
+    };
     let key_version = account
         .keys
         .iter()
@@ -408,7 +580,7 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
         &Value::Map(vec![
             (
                 Value::Integer(1u64.into()),
-                Value::Integer(u64::from(AlgId::SlhDsaShake192s.as_u16()).into()),
+                Value::Integer(u64::from(new_alg.as_u16()).into()),
             ),
             (Value::Integer(2u64.into()), Value::Bytes(slh_pk.clone())),
             (
@@ -421,7 +593,7 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
             ),
             (
                 Value::Integer(5u64.into()),
-                Value::Integer(u64::from(allowed_tx::ATTESTATION).into()),
+                Value::Integer(u64::from(new_permissions).into()),
             ),
         ]),
         &mut payload,
@@ -459,14 +631,125 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("failed to encode unsigned tx: {e}"))?;
     let signed = ks.sign_transaction(&passphrase, &fork_digest, &unsigned)?;
     let tx_hash = node.submit(&signed).await?;
+    if hybrid {
+        // From here on the wallet signs with the composite key; until the
+        // activation height `signing_key_now` keeps to the first key.
+        ks.set_hybrid_key(key_version, &slh_pk);
+        ks.save(std::path::Path::new(&ks_path))?;
+    }
+    Ok(KeyAddOutcome::Submitted {
+        node,
+        slh_pk,
+        key_version,
+        valid_from_height,
+        height,
+        fee: tx.fee,
+        tx_hash,
+    })
+}
 
-    println!(
-        "co-signing key: SLH-DSA-SHAKE-192s, {}",
-        hex::encode(&slh_pk)
-    );
+/// `pqcd wallet lt-key-add` — add the wallet's SLH-DSA-SHAKE-192s co-signing
+/// key to its account with a `key_add` transaction.
+pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
+    key_add_command(args, false).await
+}
+
+/// `pqcd wallet hybrid-key-add` — add the wallet's composite ML-DSA-65 +
+/// ECDSA P-384 key to its account (ADR-088) and make it the key the wallet
+/// signs transfers and attestations with. Both halves come from the seed
+/// the keystore already holds.
+pub async fn cmd_wallet_hybrid_key_add(args: &[String]) -> Result<()> {
+    key_add_command(args, true).await
+}
+
+async fn key_add_command(args: &[String], hybrid: bool) -> Result<()> {
+    let (what, name) = if hybrid {
+        ("composite key: ML-DSA-65 + ECDSA P-384", "hybrid-key-add")
+    } else {
+        ("co-signing key: SLH-DSA-SHAKE-192s", "lt-key-add")
+    };
+    let usage = if hybrid {
+        HYBRID_KEY_ADD_USAGE
+    } else {
+        LT_KEY_ADD_USAGE
+    };
+    let ks_path = args.get(3).context(usage)?;
+    let mut node_url: Option<String> = None;
+    let mut activate_in_blocks: Option<u64> = None;
+    let mut fee_override: Option<u64> = None;
+    let mut wait_secs: u64 = 60;
+    let mut i = 4;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "--node" => node_url = Some(flag_value(args, i, flag)?.to_string()),
+            "--activate-in-blocks" => {
+                activate_in_blocks = Some(
+                    flag_value(args, i, flag)?
+                        .parse()
+                        .context("--activate-in-blocks must be a number of blocks")?,
+                );
+            }
+            "--fee" => {
+                fee_override = Some(
+                    flag_value(args, i, flag)?
+                        .parse()
+                        .context("--fee must be an integer (venom)")?,
+                );
+            }
+            "--wait-secs" => {
+                wait_secs = flag_value(args, i, flag)?
+                    .parse()
+                    .context("--wait-secs must be a number of seconds")?;
+            }
+            _ => bail!("unknown flag: {flag}\n{usage}"),
+        }
+        i += 2;
+    }
+    let outcome = lt_key_add_submit(KeyAddRequest {
+        keystore: ks_path.clone(),
+        node_url: node_url.context("--node <url> is required")?,
+        activate_in_blocks,
+        fee_override,
+        passphrase: None,
+        hybrid,
+    })
+    .await?;
+    let (node, slh_pk, key_version, valid_from_height, height, fee, tx_hash) = match outcome {
+        KeyAddOutcome::Existing {
+            key_version,
+            status,
+            valid_from_height,
+        } => {
+            println!(
+                "the account already has this key ({what}): version {key_version}, \
+                 {status}, valid from height {valid_from_height}"
+            );
+            return Ok(());
+        }
+        KeyAddOutcome::Submitted {
+            node,
+            slh_pk,
+            key_version,
+            valid_from_height,
+            height,
+            fee,
+            tx_hash,
+        } => (
+            node,
+            slh_pk,
+            key_version,
+            valid_from_height,
+            height,
+            fee,
+            tx_hash,
+        ),
+    };
+
+    println!("{what}, {}", hex::encode(&slh_pk));
     println!("key_version: {key_version}");
     println!("active from height: {valid_from_height} (now {height})");
-    println!("fee: {}", tx.fee);
+    println!("fee: {fee}");
     println!("tx_hash: {}", hex::encode(tx_hash));
     if wait_secs == 0 {
         return Ok(());
@@ -482,7 +765,7 @@ pub async fn cmd_wallet_lt_key_add(args: &[String]) -> Result<()> {
         bail!(
             "not in a block, and the chain is now at height {now_height}, past the activation \
              height {valid_from_height}: the transaction can no longer be applied. Run \
-             `pqcd wallet lt-key-add` again (a larger --activate-in-blocks leaves more margin)"
+             `pqcd wallet {name}` again (a larger --activate-in-blocks leaves more margin)"
         );
     }
     println!("not in a block after {wait_secs}s: it may still land, check /v1/txs/<hash>");
@@ -553,10 +836,78 @@ pub(crate) fn fingerprint_file(path: &std::path::Path, alg: FingerprintAlg) -> R
     })
 }
 
-/// Build, sign and submit the `attestation_create_lt` of a request. Returns
-/// as soon as the node has accepted the transaction: the caller waits for
-/// the block. Prints what was signed.
-pub(crate) async fn attest_lt_submit(req: AttestLtRequest) -> Result<SubmittedAttestation> {
+/// A long-lived attestation ready to be signed: the transaction is built and
+/// its fee is fixed, nothing was signed and nothing was sent. Holds no secret.
+pub(crate) struct PreparedAttestation {
+    node: Node,
+    ks: pqcd::wallet::Keystore,
+    tx: Transaction,
+    payload: AttestationCreateLtPayload,
+    fork_digest: pqc_types::ForkDigest,
+    fingerprint_alg: FingerprintAlg,
+    cosig_key_version: u32,
+    batch: Option<super::batch::LoadedBatch>,
+    /// Balance of the account when the transaction was built, in venom.
+    balance: String,
+}
+
+impl PreparedAttestation {
+    /// The fee the transaction offers, in venom.
+    pub(crate) fn fee(&self) -> u64 {
+        self.tx.fee
+    }
+
+    /// Balance of the account when the transaction was built, in venom.
+    pub(crate) fn balance(&self) -> &str {
+        &self.balance
+    }
+
+    /// What will be anchored: the fingerprint of the file, or the root of
+    /// the batch.
+    pub(crate) fn fingerprint(&self) -> &[u8] {
+        &self.payload.fingerprint
+    }
+
+    pub(crate) fn fingerprint_alg(&self) -> FingerprintAlg {
+        self.fingerprint_alg
+    }
+
+    pub(crate) fn chain_name(&self) -> String {
+        String::from_utf8_lossy(&self.tx.chain_id).into_owned()
+    }
+
+    /// Sign twice (ML-DSA on the envelope, SLH-DSA as co-signature) and
+    /// submit. Returns as soon as the node has accepted the transaction.
+    ///
+    /// By reference: a wrong passphrase leaves the prepared transaction as
+    /// it was, to be signed again with the right one.
+    pub(crate) async fn sign_and_submit(&self, passphrase: &str) -> Result<SubmittedAttestation> {
+        let unsigned = pqc_tx::codec::encode_tx(&self.tx)
+            .map_err(|e| anyhow::anyhow!("failed to encode unsigned tx: {e}"))?;
+        let signed = self.ks.sign_long_term_attestation(
+            passphrase,
+            &self.fork_digest,
+            &unsigned,
+            self.payload.clone(),
+        )?;
+        let tx_hash = self.node.submit(&signed).await?;
+        Ok(SubmittedAttestation {
+            node: self.node.clone(),
+            tx_hash,
+            chain_name: self.chain_name(),
+            batch: self.batch.clone(),
+            fee: self.tx.fee,
+            fingerprint: self.payload.fingerprint.clone(),
+            fingerprint_alg: self.fingerprint_alg,
+            envelope_alg_id: self.tx.sig_alg_id,
+            cosig_key_version: self.cosig_key_version,
+        })
+    }
+}
+
+/// Build the `attestation_create_lt` of a request and compute its fee: every
+/// step of `attest` that needs no secret. Prints nothing.
+pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAttestation> {
     use pqcd::wallet::Keystore;
 
     let AttestLtRequest {
@@ -574,6 +925,7 @@ pub(crate) async fn attest_lt_submit(req: AttestLtRequest) -> Result<SubmittedAt
         metadata_hash,
         expires_at_height,
         fee_override,
+        passphrase: _,
     } = req;
     let ks_path = &ks_path;
     let node = Node::new(&node_url.context("--node <url> is required")?);
@@ -620,7 +972,6 @@ pub(crate) async fn attest_lt_submit(req: AttestLtRequest) -> Result<SubmittedAt
     if !pqc_types::attestation_lt::is_lt_envelope_alg(alg_id) {
         bail!("a long-lived attestation needs an ML-DSA-65 or ML-DSA-87 wallet");
     }
-    let passphrase = read_passphrase()?;
 
     let (chain_id, height, fork_digest) = node.status().await?;
     check_same_chain(&ks.chain_id_bytes()?, &chain_id)?;
@@ -651,7 +1002,7 @@ pub(crate) async fn attest_lt_submit(req: AttestLtRequest) -> Result<SubmittedAt
         subject: subject.unwrap_or(sender),
         attestation_type,
         fingerprint_alg,
-        fingerprint: fingerprint.clone(),
+        fingerprint,
         schema_id,
         metadata_hash,
         expires_at_height,
@@ -687,30 +1038,40 @@ pub(crate) async fn attest_lt_submit(req: AttestLtRequest) -> Result<SubmittedAt
             )
         }
     };
+    Ok(PreparedAttestation {
+        node,
+        ks,
+        tx,
+        payload,
+        fork_digest,
+        fingerprint_alg,
+        cosig_key_version: cosig_key.key_version,
+        batch,
+        balance: account.balance,
+    })
+}
 
-    let unsigned = pqc_tx::codec::encode_tx(&tx)
-        .map_err(|e| anyhow::anyhow!("failed to encode unsigned tx: {e}"))?;
-    let signed = ks.sign_long_term_attestation(&passphrase, &fork_digest, &unsigned, payload)?;
-    let tx_hash = node.submit(&signed).await?;
-
+/// Build, sign and submit the `attestation_create_lt` of a request. Returns
+/// as soon as the node has accepted the transaction: the caller waits for
+/// the block. Prints what was signed.
+pub(crate) async fn attest_lt_submit(mut req: AttestLtRequest) -> Result<SubmittedAttestation> {
+    let given = req.passphrase.take();
+    let prepared = attest_lt_prepare(req).await?;
+    let passphrase = passphrase_of(given)?;
+    let submitted = prepared.sign_and_submit(&passphrase).await?;
     println!(
         "fingerprint ({}): {}",
-        fingerprint_alg.name(),
-        hex::encode(&fingerprint)
+        submitted.fingerprint_alg.name(),
+        hex::encode(&submitted.fingerprint)
     );
     println!(
         "signatures: 0x{:04x} (envelope, key version 1) + SLH-DSA-SHAKE-192s (co-signature, key version {})",
-        alg_id.as_u16(),
-        cosig_key.key_version
+        submitted.envelope_alg_id.as_u16(),
+        submitted.cosig_key_version
     );
-    println!("fee: {}", tx.fee);
-    println!("attestation_id: {}", hex::encode(tx_hash));
-    Ok(SubmittedAttestation {
-        node,
-        tx_hash,
-        chain_name: String::from_utf8_lossy(&tx.chain_id).into_owned(),
-        batch,
-    })
+    println!("fee: {}", submitted.fee);
+    println!("attestation_id: {}", hex::encode(submitted.tx_hash));
+    Ok(submitted)
 }
 
 /// `pqcd wallet attest-lt` — anchor a long-lived attestation: a 384-bit or
@@ -732,6 +1093,9 @@ pub(crate) struct AttestLtRequest {
     pub(crate) metadata_hash: Option<[u8; 32]>,
     pub(crate) expires_at_height: Option<u64>,
     pub(crate) fee_override: Option<u64>,
+    /// The passphrase of the keystore, when the caller already holds it (the
+    /// graphical interface). `None`: `VIPER_PASSPHRASE`, or the terminal.
+    pub(crate) passphrase: Option<zeroize::Zeroizing<String>>,
 }
 
 impl AttestLtRequest {
@@ -751,6 +1115,7 @@ impl AttestLtRequest {
             metadata_hash: None,
             expires_at_height: None,
             fee_override: None,
+            passphrase: None,
         }
     }
 }
@@ -763,10 +1128,127 @@ pub(crate) struct SubmittedAttestation {
     pub(crate) chain_name: String,
     /// The batch that was anchored, when the request named one.
     pub(crate) batch: Option<super::batch::LoadedBatch>,
+    /// The fee the transaction offered, in venom.
+    pub(crate) fee: u64,
+    pub(crate) fingerprint: Vec<u8>,
+    pub(crate) fingerprint_alg: FingerprintAlg,
+    pub(crate) envelope_alg_id: AlgId,
+    pub(crate) cosig_key_version: u32,
 }
 
 pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
-    let mut req = AttestLtRequest::new(args.get(3).context(ATTEST_LT_USAGE)?);
+    let (req, wait_secs) = parse_attest_args(args, ATTEST_LT_USAGE)?;
+    attest_lt_and_report(req, wait_secs).await
+}
+
+/// `pqcd wallet attest` — anchor an attestation. Without `--short-hash` this
+/// is `attest-lt`: the long-lived profile is what a wallet writes unless it
+/// is told otherwise (`KNOWN-ISSUES.md` R-20). With `--short-hash` it writes
+/// the short `attestation_create` (`0x0100`): a 256-bit hash, one signature.
+pub async fn cmd_wallet_attest(args: &[String]) -> Result<()> {
+    let short = args.iter().skip(4).any(|a| a == SHORT_HASH_FLAG);
+    let rest: Vec<String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| *i < 4 || a.as_str() != SHORT_HASH_FLAG)
+        .map(|(_, a)| a.clone())
+        .collect();
+    let (req, wait_secs) = parse_attest_args(&rest, ATTEST_USAGE)?;
+    if !short {
+        return attest_lt_and_report(req, wait_secs).await;
+    }
+    eprintln!("{SHORT_HASH_WARNING}");
+    let (node, tx_hash) = attest_short_submit(req).await?;
+    report_inclusion(&node, &tx_hash, wait_secs).await
+}
+
+/// Build, sign and submit the short `attestation_create` (`0x0100`) of a
+/// request made with `--short-hash`.
+async fn attest_short_submit(req: AttestLtRequest) -> Result<(Node, [u8; 32])> {
+    use pqcd::wallet::Keystore;
+    use sha3::Digest as _;
+
+    if req.batch_path.is_some() || req.hash_set {
+        bail!(
+            "{SHORT_HASH_FLAG} writes one SHA3-256 hash: it does not go with --batch or --hash. \
+             Drop {SHORT_HASH_FLAG} for the long-lived profile\n{ATTEST_USAGE}"
+        );
+    }
+    let node = Node::new(&req.node_url.context("--node <url> is required")?);
+    let attestation_type = parse_attestation_type(&req.type_name)?;
+    let content_hash: [u8; 32] = match (&req.file, &req.fingerprint_hex) {
+        (Some(path), None) => {
+            let bytes = std::fs::read(path).with_context(|| format!("failed to read {path}"))?;
+            sha3::Sha3_256::digest(&bytes).into()
+        }
+        (None, Some(hexval)) => parse_hex32(hexval, "--fingerprint")?,
+        _ => bail!("give exactly one of --file and --fingerprint\n{ATTEST_USAGE}"),
+    };
+
+    let ks = Keystore::load(std::path::Path::new(&req.keystore))?;
+    let sender = ks.address()?;
+    let passphrase = read_passphrase()?;
+    let (chain_id, height, fork_digest) = node.status().await?;
+    check_same_chain(&ks.chain_id_bytes()?, &chain_id)?;
+    let account = node
+        .account(&sender)
+        .await?
+        .context("this account does not exist on the node yet: fund it first (faucet)")?;
+    // The composite key when the wallet has one that is active (ADR-088).
+    let (alg_id, sig_key_version) = signing_key_now(&ks, &account, height)?;
+
+    let mut tx = Transaction {
+        tx_version: 1,
+        chain_id,
+        msg_type: MsgType::AttestationCreate,
+        sender: Address(sender),
+        nonce: account.nonce,
+        fee: u64::MAX,
+        fee_tip: 0,
+        gas_limit: GAS_LIMIT_ATTEST_SHORT,
+        payload: pqc_types::attestation_lt::encode_short_attestation_payload(
+            &req.subject.unwrap_or(sender),
+            attestation_type,
+            &content_hash,
+            &req.schema_id,
+            req.metadata_hash.as_ref(),
+            req.expires_at_height,
+        ),
+        sig_alg_id: alg_id,
+        sig_key_version,
+        signature: vec![],
+    };
+    tx.fee = match req.fee_override {
+        Some(fee) => fee,
+        None => {
+            let sized = pqc_tx::codec::encode_tx(&tx)
+                .map_err(|e| anyhow::anyhow!("failed to encode tx: {e}"))?;
+            fee_with_margin(
+                &tx,
+                sized.len() + ml_dsa_signature_len(alg_id),
+                &node.fee_params().await?,
+            )
+        }
+    };
+    let unsigned = pqc_tx::codec::encode_tx(&tx)
+        .map_err(|e| anyhow::anyhow!("failed to encode unsigned tx: {e}"))?;
+    let signed = ks.sign_transaction(&passphrase, &fork_digest, &unsigned)?;
+    let tx_hash = node.submit(&signed).await?;
+
+    println!("content hash (SHA3-256): {}", hex::encode(content_hash));
+    println!(
+        "signatures: 0x{:04x} (envelope, key version 1); no co-signature",
+        alg_id.as_u16()
+    );
+    println!("profile: short (attestation_create, 0x0100), not the long-lived profile");
+    println!("fee: {}", tx.fee);
+    println!("attestation_id: {}", hex::encode(tx_hash));
+    Ok((node, tx_hash))
+}
+
+/// The flags `attest-lt` and `attest` share.
+fn parse_attest_args(args: &[String], usage: &str) -> Result<(AttestLtRequest, u64)> {
+    let mut req = AttestLtRequest::new(args.get(3).context(usage.to_string())?);
     let mut wait_secs: u64 = 60;
     let mut i = 4;
     while i < args.len() {
@@ -801,16 +1283,21 @@ pub async fn cmd_wallet_attest_lt(args: &[String]) -> Result<()> {
                     .parse()
                     .context("--wait-secs must be a number of seconds")?;
             }
-            _ => bail!("unknown flag: {flag}\n{ATTEST_LT_USAGE}"),
+            _ => bail!("unknown flag: {flag}\n{usage}"),
         }
         i += 2;
     }
+    Ok((req, wait_secs))
+}
+
+async fn attest_lt_and_report(req: AttestLtRequest, wait_secs: u64) -> Result<()> {
     let batch_path = req.batch_path.clone();
     let SubmittedAttestation {
         node,
         tx_hash,
         chain_name,
         batch,
+        ..
     } = attest_lt_submit(req).await?;
     let (Some(batch), Some(batch_path)) = (batch, batch_path) else {
         return report_inclusion(&node, &tx_hash, wait_secs).await;

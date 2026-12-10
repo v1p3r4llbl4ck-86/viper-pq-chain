@@ -1,10 +1,10 @@
 openapi: "3.0.3"
 info:
   title: Viper Chain API
-  version: "0.10.0"
+  version: "0.15.0"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
-    L1. The current public network is `viper-testnet-7` (release v0.10.0,
+    L1. The current public network is `viper-testnet-7` (release v0.15.0,
     replacing the retired `viper-testnet-5`; a test network that may be
     reset, with test coins that have no monetary value). `chain_id_hex` is
     the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d36`. Not every documented route is served on
@@ -484,6 +484,110 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /v1/attestations:
+    get:
+      tags: [Attestations]
+      summary: List attestations
+      description: >
+        Attestation records ordered by `anchor_height` descending, from the
+        node's list index (ADR-085). `status` is the status at the tip.
+        Paged as `GET /v1/txs`.
+      operationId: listAttestations
+      parameters:
+        - { name: attester, in: query, schema: { type: string, pattern: "^[0-9a-fA-F]{64}$" } }
+        - { name: subject, in: query, schema: { type: string, pattern: "^[0-9a-fA-F]{64}$" } }
+        - { name: attestation_type, in: query, schema: { type: integer, minimum: 0, maximum: 65535 } }
+        - { name: status, in: query, schema: { type: string, enum: [active, revoked] } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      description: The summary of `GET /v1/accounts/{address}/attestations`
+                  meta:
+                    $ref: "#/components/schemas/ListMeta"
+        "400":
+          $ref: "#/components/responses/ListBadQuery"
+        "429":
+          $ref: "#/components/responses/ListRateLimited"
+        "503":
+          $ref: "#/components/responses/ListIndexUnavailable"
+
+  /v1/anchors/{anchor_id}:
+    get:
+      tags: [Proofs]
+      summary: Get proof anchor (alias of /v1/proofs/{anchor_id})
+      operationId: getAnchor
+      parameters:
+        - name: anchor_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: The proof anchor, as `GET /v1/proofs/{anchor_id}` answers
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid anchor id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No such proof anchor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/governance/parameters:
+    get:
+      tags: [Governance]
+      summary: What governance can change, at the tip
+      description: >
+        Rules version, block gas limit and burn rate (absent on a node that
+        hides token state), the algorithm, hash and slashing registries, the
+        pending upgrades, and the proposal that last changed each registry
+        entry.
+      operationId: getGovernanceParameters
+      responses:
+        "200":
+          description: Governed parameters
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [height, rules_version, algorithms, hashes, slashing_verifiers, pending_upgrades, last_changed_by]
+                    properties:
+                      height: { type: integer }
+                      rules_version: { type: integer }
+                      block_gas_limit: { type: string }
+                      burn_rate_bps: { type: integer }
+                      algorithms: { type: array, items: { type: object } }
+                      hashes: { type: array, items: { type: object } }
+                      slashing_verifiers: { type: array, items: { type: object } }
+                      pending_upgrades: { type: array, items: { type: object } }
+                      last_changed_by: { type: object, additionalProperties: { type: string } }
+
   /v1/evidence/{attestation_id}:
     get:
       tags: [Attestations]
@@ -523,6 +627,15 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
           description: Attestation not found (`error` is `NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: >
+            The node hides token state (`api.expose_token_state` off) and an
+            evidence file carries the attester's account leaf (`error` is
+            `TOKEN_STATE_HIDDEN`)
           content:
             application/json:
               schema:
@@ -1023,6 +1136,42 @@ paths:
 
   # ── Transactions ─────────────────────────────────────────────────────────────
   /v1/txs:
+    get:
+      tags: [Chain]
+      summary: List finalized transactions
+      description: >
+        Finalized transactions, latest first, from the node's list index
+        (ADR-085). Paged with a cursor: a page can be short or empty and
+        still carry `next_cursor`; the list ends where it is null.
+      operationId: listTransactions
+      parameters:
+        - { name: sender, in: query, schema: { type: string, pattern: "^[0-9a-fA-F]{64}$" } }
+        - { name: height, in: query, schema: { type: integer, minimum: 0 }, description: Only the transactions of this block }
+        - { name: msg_type, in: query, schema: { type: integer, minimum: 0, maximum: 65535 } }
+        - { name: status, in: query, schema: { type: string, enum: [finalized] } }
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/PageCursor"
+      responses:
+        "200":
+          description: One page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TransactionSummary"
+                  meta:
+                    $ref: "#/components/schemas/ListMeta"
+        "400":
+          $ref: "#/components/responses/ListBadQuery"
+        "429":
+          $ref: "#/components/responses/ListRateLimited"
+        "503":
+          $ref: "#/components/responses/ListIndexUnavailable"
     post:
       tags: [Transactions]
       summary: Submit a transaction
@@ -1216,7 +1365,68 @@ paths:
           description: Route not registered (`api.expose_peer_addresses` is false)
 
 components:
+  parameters:
+    PageLimit:
+      name: limit
+      in: query
+      description: Items in a page; a value above 100 is lowered to 100
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    PageCursor:
+      name: cursor
+      in: query
+      description: The `next_cursor` of the previous page (opaque)
+      schema: { type: string }
+  responses:
+    ListBadQuery:
+      description: Bad limit, cursor or filter; `offset`; unknown parameter (`INVALID_QUERY`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ListRateLimited:
+      description: Per-IP limit, the counter of `POST /v1/txs` (`RATE_LIMITED`)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ListIndexUnavailable:
+      description: >
+        The list index is not built, has a gap, or is a block behind
+        (`LIST_INDEX_UNAVAILABLE`); the message says which and what to do
+        (`pqcd lists reindex`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
   schemas:
+    TransactionSummary:
+      type: object
+      required: [tx_hash, block_height, tx_index, sender, msg_type, status]
+      properties:
+        tx_hash: { type: string }
+        block_height: { type: integer }
+        tx_index: { type: integer }
+        sender: { type: string }
+        msg_type: { type: integer }
+        op_type: { type: string, nullable: true }
+        status: { type: string, enum: [finalized] }
+    ListMeta:
+      type: object
+      required: [pagination, index]
+      properties:
+        pagination:
+          type: object
+          required: [limit, next_cursor, has_more]
+          properties:
+            limit: { type: integer }
+            next_cursor: { type: string, nullable: true }
+            has_more: { type: boolean }
+        index:
+          type: object
+          required: [first_height, height]
+          properties:
+            first_height: { type: integer }
+            height: { type: integer }
     # ── Error ──────────────────────────────────────────────────────────────────
     ErrorResponse:
       type: object
@@ -1285,6 +1495,78 @@ components:
               type: integer
               format: int64
               description: First block built under `rules_version`.
+        hybrid:
+          type: object
+          description: >
+            Readiness for composite consensus signatures (ML-DSA-65 with ECDSA
+            P-384, rules version 6, ADR-088). Since v0.16.0. See API.md.
+          properties:
+            active:
+              type: boolean
+              description: The next block is built under rules version 6 or later.
+            since_height:
+              type: integer
+              format: int64
+              nullable: true
+              description: First height of rules version 6 on this chain.
+            activation_height:
+              type: integer
+              format: int64
+              nullable: true
+              description: Height rules version 6 is scheduled at, or null.
+            classical_keys_accepted:
+              type: boolean
+              description: Rules version 5 is in force.
+            validators:
+              type: array
+              items:
+                type: object
+                properties:
+                  operator:
+                    type: string
+                  node_id:
+                    type: string
+                  classical_key_registered:
+                    type: boolean
+                  classical_pk:
+                    type: string
+                    nullable: true
+                  registered_at_height:
+                    type: integer
+                    format: int64
+                    nullable: true
+                  ready:
+                    type: boolean
+            active_validators:
+              type: integer
+            ready_validators:
+              type: integer
+            quorum:
+              type: integer
+            quorum_ready:
+              type: boolean
+            local:
+              type: array
+              description: The validators this node signs for.
+              items:
+                type: object
+                properties:
+                  operator:
+                    type: string
+                  classical_key_registered:
+                    type: boolean
+                  keystore_holds_classical_key:
+                    type: boolean
+                  can_sign:
+                    type: boolean
+                  reason:
+                    type: string
+                    nullable: true
+            refusing_to_sign:
+              type: boolean
+              description: >
+                Rules version 6 is in force and a validator of this node cannot
+                sign (no classical key on chain, or not in the keystore).
         block_time_ms:
           type: integer
           description: Interval between blocks while transactions are waiting.
@@ -1490,6 +1772,26 @@ components:
         bytes_used:
           type: integer
           format: int64
+        rules_version:
+          type: integer
+          description: The block's `header_version` (UPGRADES.md). Since v0.16.0.
+        commit_signatures:
+          type: array
+          description: >
+            Who signed the commit of the block, and with which algorithm
+            (2 = ML-DSA-65; 48 = composite ML-DSA-65 + ECDSA P-384, every
+            signature from rules version 6, ADR-088). Since v0.16.0.
+          items:
+            type: object
+            properties:
+              validator:
+                type: string
+              sig_alg_id:
+                type: integer
+              round:
+                type: integer
+              signature_bytes:
+                type: integer
 
     TransactionResponse:
       type: object

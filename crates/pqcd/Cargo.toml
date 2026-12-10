@@ -38,6 +38,8 @@ viper-evidence = { path = "../viper-evidence" }
 # `pqcd export`: evidence records, verifiable credentials and SCITT statements
 # made from an evidence file, and their offline verification.
 viper-export = { path = "../viper-export" }
+# EU trusted lists for `pqcd renew scan --eu-trust` (ADR-086).
+viper-trustlist = { path = "../viper-trustlist" }
 # `pqcd print`: the QR of a printed document and the stamp on the pages of a
 # PDF (specs/print-qr.md, ADR-084). `qrcodegen` has no dependency; `lopdf`
 # without its default features drops the clock and the thread pool.
@@ -54,6 +56,9 @@ serde.workspace = true
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 axum = "0.8"
+# `pqcd gui` writes an uploaded file to disk frame by frame (already in the
+# tree through axum and reqwest).
+http-body-util = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # Optional, only pulled in when the `hybrid-kem-tls` feature is enabled.
@@ -107,7 +112,7 @@ default = ["token_economics"]
 ## Test only: the build also applies rules version 2 (a no-op upgrade that
 ## exists to exercise an upgrade boundary, `tests/upgrade_boundary.rs`).
 ## A node built with it says so at startup. Never part of a release build.
-test-rules-v5 = ["pqc-types/test-rules-v5"]
+test-rules-v7 = ["pqc-types/test-rules-v7"]
 
 ## Cross-workspace `token_economics` propagation. Disabling at this
 ## level (via --no-default-features) cascades through every transitive
@@ -175,5 +180,9 @@ rqrr = { version = "0.11", default-features = false }
 # without it every assertion is vacuously true. Never run them vacuously.
 [[test]]
 name = "malicious_node"
+required-features = ["attack-modes"]
+
+[[test]]
+name = "byzantine_collusion"
 required-features = ["attack-modes"]
 

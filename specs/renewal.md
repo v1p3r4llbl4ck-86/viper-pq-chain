@@ -49,6 +49,9 @@ A directory:
   evidence/<n>-<name>.evidence.json     viper-evidence-v1 with that proof inside (after anchoring)
   anchor-state.json                     only while a submission waits for its block
   objects/<path>                        copies of the documents (only with --copy)
+  trust/eu-lotl.xml                     the EU list of the lists (only with --eu-trust)
+  trust/tsl-<CC>.xml                    the trusted lists a signer was found in
+  trust/revocation/<sha256>.ocsp|.crl   one revocation answer per signer certificate
   previous/gen-<g>/...                  the files of the packages this one renews
 ```
 
@@ -331,9 +334,211 @@ For an RFC 3161 token the same check applies to the signature of the authority o
 ("Time-stamp (RFC 3161)": a time-stamping certificate valid at `genTime`, a `signingCertificate`
 attribute) gets a note saying why.
 
+## EU trusted lists
+
+From v0.16.0, ADR-086. Optional: `pqcd renew scan --eu-trust`. Without the flag nothing in this
+section happens and the manifest has no `trust` member.
+
+`check` says a signature matches the certificate beside it. This step asks the next question
+about every signature whose `check` is `verified`: **who is that certificate, according to the
+trusted lists the EU member states publish under Regulation (EU) 910/2014** (ETSI TS 119 612)?
+
+### What is fetched
+
+1. The **list of the lists** (LOTL) from `https://ec.europa.eu/tools/lotl/eu-lotl.xml`
+   (`--lotl-url` for another place).
+2. The **trusted list of a member state**, from the address the LOTL gives for it: first the
+   lists of the countries named in the issuer and in the subject of the signer certificate
+   (`C=`; `GR` is the territory `EL`, `GB` is `UK`); if no path ends there, every other list.
+3. For a certificate whose path ends at a listed service that was approved: **an OCSP answer**
+   from each responder the certificate names (`authorityInfoAccess`), by `POST`; if none is
+   accepted, **the CRL** from each address in `cRLDistributionPoints`. Only `http` and `https`
+   addresses, and only for certificates a listed service issued: an arbitrary file cannot make
+   the scan call an arbitrary address.
+
+Lists are cached (`--trust-cache`, default `$XDG_CACHE_HOME/viper/eu-trust` or
+`~/.cache/viper/eu-trust`) and a cached copy younger than six hours is used without asking
+again. `--trust-mirror <url prefix>=<replacement>` asks a mirror; what comes back is checked the
+same way. Limits: 64 MiB a list, 1 MiB an OCSP answer, 16 MiB a CRL (a larger CRL is not
+fetched: the certificate is then `revocation-unchecked`), 30 seconds a request.
+
+With `--offline` there is no network: the lists come from the cache of an earlier run and no
+responder is asked.
+
+### What is checked
+
+**The signature of every list** (XAdES enveloped signature, ETSI TS 119 612 section 5.7), with
+this crate's own canonicaliser (`crates/viper-trustlist`):
+
+- one `ds:Signature`, a child of the document element; `CanonicalizationMethod` exclusive C14N
+  without comments (`http://www.w3.org/2001/10/xml-exc-c14n#`); RSA PKCS#1 v1.5 or RSASSA-PSS
+  (MGF1 over the same hash, salt as long as the hash; keys of 2048 bits or more) or ECDSA
+  P-256/P-384, with SHA-256, SHA-384 or SHA-512;
+- every `ds:Reference` recomputed: `URI=""` (the whole document less the signature) or
+  `URI="#id"`; transforms enveloped-signature and exclusive C14N only; at least one reference
+  covers the whole document;
+- the signer certificate, carried in `ds:KeyInfo`, is **byte for byte** one of the expected
+  ones: for the LOTL, the certificates built into the program or given with `--lotl-cert`; for
+  a member state list, the certificates the LOTL names for that territory. The list must also
+  state the territory it was asked as.
+
+A list signed any other way (another canonicalisation, SHA-1, a DTD in the document) is not
+used and is named in `lists_not_loaded` with the reason. It is never used unverified.
+
+**The signer of the LOTL.** The program carries the certificates the LOTL announced for its own
+signature when it was fetched over HTTPS on 2026-12-09 (sequence number 399; the certificate
+that signed it is one of them): `crates/viper-trustlist/pins/eu-lotl-signers.pem`. That is
+trust on first use. The authoritative anchor is the notice in the Official Journal of the
+European Union (C 276 of 16.8.2019) and the lists that followed it; an operator who wants that
+anchor gives the certificates with `--lotl-cert`, and then only those are accepted. When a new
+LOTL is signed with a certificate that is not expected, it is accepted only if the last LOTL in
+the cache (itself verified against the expected certificates) announced that certificate; the
+record says so (`lotl_signer`).
+
+**The path** from the signer certificate to a service of a list, at the *reference time*:
+
+- the issuer of each certificate is looked for among the certificates of the listed services
+  (same subject name, and the signature verifies with the listed key), then among the
+  certificates carried by the same CMS structure (same subject name, a CA, the signature
+  verifies). The first listed service reached ends the path. At most 8 certificates;
+- every certificate of the path was within its validity at the reference time;
+- the status of the service at the reference time, read from `ServiceStatus`,
+  `StatusStartingTime` and the `ServiceHistory` of the list. Approved: `granted`, and before
+  eIDAS `undersupervision`, `supervisionincessation`, `accredited`.
+
+**The reference time** is, in this order: the `genTime` of a time-stamp whose imprint is the
+digest of the signature value (`signature-timestamp`); the signing time the signer wrote
+(`claimed-signing-time`); the time of the scan (`validation-time`). The first is the word of a
+time-stamping authority whose own certificate is **not** looked up in the lists; the second is
+the word of the signer. The manifest says which was used.
+
+**Revocation.** An OCSP answer counts when it is a basic response, signed by the issuer of the
+certificate or by a certificate the issuer issued for OCSP signing (`id-kp-OCSPSigning`) that is
+carried in the answer and was valid when it was produced, and it speaks of this certificate
+(`CertID` with SHA-1 or SHA-256). A CRL counts when the issuer signed it. At the scan the answer
+must not be dated in the future nor past its `nextUpdate` (five minutes of tolerance).
+
+### The class
+
+Each signature of a protection (not the signatures of time-stamping authorities) gets a `trust`
+member:
+
+| `class` | Meaning |
+|---|---|
+| `eu-trusted-qualified` | The path ends at a service of type `CA/QC` that was approved at the reference time, the certificate states it is qualified (`QcCompliance`), every certificate was within validity, and a verified answer says the certificate is not revoked. |
+| `eu-trusted` | The same, without one of: a `CA/QC` service (the service is of another type, or `recognisedatnationallevel`), or the qualified statement in the certificate. |
+| `revocation-unchecked` | Would be one of the two above, but there is no verified answer about revocation: offline, no address in the certificate, the responder did not answer or its answer was not accepted, or it does not know the certificate. `detail` says which and which of the two it would be. |
+| `revoked` | A verified answer says the certificate was revoked, at any time. `detail` gives the revocation time and the reference time: whether the signature came before is for the reader to judge, because the reference time is rarely proven. |
+| `service-not-approved` | The path ends at a listed service that at the reference time was withdrawn, ceased, or not listed yet. |
+| `certificate-not-valid-at-time` | The path is right and the service was approved, but a certificate of the path was outside its validity at the reference time. |
+| `chain-not-trusted` | No path to a service of any list that could be read. A self-made certificate ends here. |
+| `signature-invalid` | `check` is `failed`: the certificate was not looked up. |
+| `not-checked` | `check` is `not-checked`, the signer certificate is not in the file, or a certificate of the path is signed with an algorithm that is not implemented. |
+
+A program MUST NOT give `eu-trusted-qualified` or `eu-trusted` without a verified revocation
+answer, and MUST NOT take a class from a list whose signature it did not verify.
+
+```json
+"trust": {
+  "class": "eu-trusted-qualified",
+  "detail": "qualified certificate issued under the service \"...\" (IT, granted)",
+  "reference_time": "2025-03-14T09:12:44Z",
+  "reference_time_source": "claimed-signing-time",
+  "qualified_certificate_claimed": true,
+  "service": {
+    "territory": "IT", "list_sequence_number": 226,
+    "provider": "...", "name": "...",
+    "service_type": "http://uri.etsi.org/TrstSvc/Svctype/CA/QC",
+    "status_at_time": "granted", "status_since": "2016-06-30T22:00:00Z",
+    "certificate_sha256": "<hex>"
+  },
+  "path": ["<sha256 of the signer certificate>", "<sha256 of each issuer found in the file>"],
+  "revocation": {
+    "source": "ocsp", "status": "good",
+    "produced_at": "2026-12-09T10:00:03Z", "this_update": "2026-12-09T10:00:03Z",
+    "next_update": "2026-12-10T10:00:03Z",
+    "signed_by": "<subject of the certificate that signed the answer>",
+    "path": "trust/revocation/<sha256>.ocsp"
+  }
+}
+```
+
+### The record
+
+The manifest gets a `trust` member that says what the scan relied on:
+
+```json
+"trust": {
+  "checked_at": "2026-12-09T10:00:05Z",
+  "mode": "online",
+  "lotl_url": "https://ec.europa.eu/tools/lotl/eu-lotl.xml",
+  "lotl_signer": "expected: built into this version (as of 2026-12-09)",
+  "lotl": {
+    "territory": "EU", "sequence_number": 399, "issued": "2026-12-01T15:50:51Z",
+    "next_update": "2027-05-26T12:10:51Z", "sha256": "<hex>", "signer_sha256": "<hex>",
+    "signature_algorithm": "RSA PKCS#1 v1.5 with SHA-512", "path": "trust/eu-lotl.xml"
+  },
+  "lists": [ { "territory": "IT", "sequence_number": 226, "...": "...", "path": "trust/tsl-IT.xml" } ],
+  "lists_not_loaded": [ { "territory": "XX", "reason": "..." } ],
+  "revocation_files": [ { "certificate_sha256": "<hex>", "path": "trust/revocation/<hex>.ocsp" } ],
+  "revocation_not_checked": [ { "certificate_sha256": "<hex>", "reason": "..." } ]
+}
+```
+
+`lists` names every member state list that was read and verified, with its sequence number,
+issue date and SHA-256. Only the lists a path ended in have a `path`: they, the LOTL and the
+revocation answers are copied into `<package>/trust/` and are **objects of the package**
+(`location` `package`, role `trust-list` or `revocation-answer`), so they are leaves of the batch
+and are anchored with the documents. An OCSP answer anchored this way is evidence that the
+certificate was good at a time the chain bounds, for as long as the package is renewed.
+
+### At verification
+
+`pqcd renew verify` uses no network. When the manifest has a `trust` member it reads the lists
+and answers **from the package**, verifies the signature of each list again (the LOTL against
+the built-in certificates or `--lotl-cert`, the others against the LOTL in the package), builds
+every path again and judges the stored answers again. The classes it prints are computed in that
+run; from the record it takes only where the files are and `checked_at`. If the lists in the
+package do not verify, it says `NOT REPRODUCED` with the reason and every signature is
+`not-checked`. The files under `trust/` are checked against the batch and their evidence like
+any other object.
+
+A renewal of the package (`scan <package>`) does not ask again: the record is in the earlier
+manifest and the files are objects it carries forward. `--eu-trust` is refused there.
+
+### What this is not
+
+- **Not a validation under eIDAS**, and not the algorithm of ETSI EN 319 102-1. It is a lookup:
+  is this certificate under a listed service, what was the status of the service, is the
+  certificate revoked.
+- **The qualifiers of the list are not read.** `Sie` extensions (`QCWithSSCD`, `QCForESig`,
+  `QCForESeal`, `NotQualified`, ...) can make a certificate under a `CA/QC` service more or less
+  than the class says. Whether the key was in a qualified signature creation device, and whether
+  the certificate is for a signature or a seal, is **not** decided.
+- **No name constraints, policy constraints, key usage or path length.**
+- **The reference time is usually not proven.** A signer can write any signing time. The
+  time-stamp of a CAdES-T signature is used when it covers the signature value, and its
+  authority is not looked up in the lists (services of type `TSA/QTST` are not consulted).
+- **Revocation is asked at the scan, not at the reference time.** A certificate revoked after
+  it signed is `revoked` all the same; one that expired long ago is often `revocation-unchecked`
+  because responders forget expired certificates.
+- **Only CMS signatures.** XML signatures inside documents are `not-checked` as before (the
+  canonicaliser is used for the lists only), and so are document signatures made with SHA-1,
+  RSASSA-PSS or EdDSA. On the path from the signer certificate to the list, and on OCSP
+  answers and CRLs, RSASSA-PSS (with SHA-256, SHA-384 or SHA-512) is verified; SHA-1 and EdDSA
+  are not, and a path that needs one of them is `chain-not-trusted` with that reason.
+- **Only the EU lists.** Lists of third countries that the LOTL does not point to are not read.
+- **The LOTL anchor is trust on first use** unless `--lotl-cert` is given (above). A package
+  whose LOTL was signed with a certificate a later version of the program no longer carries
+  needs `--lotl-cert` at verification; the record names its SHA-256.
+- **Network metadata.** The scan tells the Commission, a member state and a CA which lists and
+  which certificate serial numbers it asks about, from its address.
+
 ## Scan
 
-`pqcd renew scan <dir|file>... --out <package> [--copy]`. No network.
+`pqcd renew scan <dir|file>... --out <package> [--copy]`. No network, unless `--eu-trust` is
+given (above): then the signer certificates are looked up between steps 4 and 5, the files
+relied on are added as objects after the documents, and each signature gets its `trust` member.
 
 1. The inputs are made absolute and symbolic links in them resolved. With a single directory the
    root is that directory; otherwise the root is the deepest directory that contains the parent
@@ -391,7 +596,8 @@ after all, two attestations hold the same root: both are true, and the package n
 ## Verify
 
 `pqcd renew verify <package> [--root <dir>] [--file <path>]... [--genesis <genesis.json>]
-[--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--json]`. No node, no network.
+[--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--lotl-cert <file>]... [--json]`. No
+node, no network.
 
 For every object (with `--file`, for those objects only; all files are fingerprinted either
 way, to tell what a detached signature is about):
@@ -410,7 +616,10 @@ way, to tell what a detached signature is about):
    Success adds an earlier anchoring; failure adds a note and is not an error, because the
    bytes of that evidence file are covered by the current generation.
 5. Detection is run again on the bytes (objects of location `package` are not inspected).
-6. The statement is built (below).
+6. When the manifest has a `trust` member, every signature is judged again from the lists and
+   answers in the package ("EU trusted lists", "At verification"). A class that is not
+   `eu-trusted-qualified` is not a failure of the object: the renewal is about the bytes.
+7. The statement is built (below).
 
 The command exits non-zero if any object failed, after printing all of them, and names the
 objects that failed.
@@ -443,12 +652,14 @@ them. They are not folded into the sentence: the block time is the chain's own s
 external anchor is someone else's.
 
 `--json` prints `{"format": "viper-renewal-report-v1", "verified", "generation", "batch_root",
-"network_anchor_verified", "files": [{"path", "role", "verified", "failure", "anchored",
+"network_anchor_verified", "eu_trust", "files": [{"path", "role", "verified", "failure", "anchored",
 "earlier_renewals", "notes", "protections", "protected_by", "statement"}]}`, where `anchored`
 and each of `earlier_renewals` is `{"generation", "chain_id", "attestation_id", "block",
 "block_time", "block_time_unix", "proven_with", "attestation_status",
 "external_existed_before", "external_source", "external_timestamps",
-"external_opentimestamps"}`.
+"external_opentimestamps"}`. `eu_trust` is `null`, or `{"reproduced", "failure", "record"}`:
+whether the lists in the package verified again in this run, why not, and the `trust` member of
+the manifest; the classes computed in this run are in `protections[].signatures[].trust`.
 
 ## Renewing a package (the chain of renewals)
 
@@ -500,9 +711,12 @@ when the algorithm catalogue changes). The chain does not remind anyone.
    To show it was *valid* at that time one needs the certificate chain, the revocation data
    (CRLs, OCSP answers) and the trust lists of that time. Put them in the archive before
    scanning (a PAdES-LT or CAdES-LT file already embeds them): they are then renewed with
-   everything else.
-2. **A check of the certificate.** `check` is against the certificate inside the file. A
-   self-made certificate passes it.
+   everything else. `--eu-trust` adds the trusted lists and one revocation answer per signer
+   as they are on the day of the scan, and says where the certificate stands in them; it is a
+   lookup, not a validation ("EU trusted lists", "What this is not").
+2. **A check of the certificate, without `--eu-trust`.** `check` is against the certificate
+   inside the file. A self-made certificate passes it (and is `chain-not-trusted` with
+   `--eu-trust`).
 3. **A time earlier than the anchoring.** A document signed in 2019 and renewed in 2026 is
    proven to exist in 2026. If it carries a qualified time-stamp of 2019 that is still
    verifiable in 2026, the renewal preserves that time-stamp, and with it the 2019 date, for as
@@ -523,6 +737,8 @@ when the algorithm catalogue changes). The chain does not remind anyone.
 | Manifest types | `crates/pqcd/src/cli/renew/manifest.rs` |
 | Detection (CMS, PDF, RFC 3161, OpenTimestamps, XML) | `crates/pqcd/src/cli/renew/detect.rs` |
 | CMS `SignedData` read and checked | `crates/pqc-tsa/src/cms.rs` |
+| EU trusted lists: fetching, cache, record, classes | `crates/pqcd/src/cli/renew/trust.rs` |
+| Canonicalisation, XML signature of a list, list reader, path, OCSP and CRL | `crates/viper-trustlist` |
 | Batch, proofs | `crates/pqcd/src/cli/wallet/batch.rs`, `crates/pqc-types/src/batch.rs` |
 | Attestation | `crates/pqcd/src/cli/wallet/long_term.rs` |
 | Evidence verification | `crates/viper-evidence` |
@@ -534,5 +750,16 @@ when the algorithm catalogue changes). The chain does not remind anyone.
 - `crates/pqcd/src/cli/renew/tests.rs`: an archive with one of everything (signed PDF, RSA
   envelope, detached signature, time-stamp, OpenTimestamps proof, XAdES, duplicates), manifest
   round trip, paths that point outside, a changed and a missing file, the statement.
+- `crates/viper-trustlist`: the canonicaliser against the examples of the recommendation and
+  against `xmllint --exc-c14n` (the fixtures are signed over its output, not over this crate's);
+  a toy LOTL and a toy list with RSA and ECDSA signatures, changed, re-signed by a stranger,
+  signed for another territory; paths through an intermediate certificate, by name only, to a
+  withdrawn service, at times before and after a status change; OCSP answers from the issuer,
+  from an authorised responder, forged, truncated; a CRL and a forged one. One ignored test
+  verifies a local copy of the real LOTL and of a real member state list.
+- `crates/pqcd/src/cli/renew/trust_tests.rs`: a scan against a local server (every class, the
+  files in the package, the same classes again from the package alone, a changed list, a
+  swapped answer), offline from the cache, an expired OCSP answer, a new LOTL signer announced
+  and not announced.
 - `crates/pqcd/tests/renew_e2e.rs`: the three commands against a node, then one byte changed in
   the signed PDF, an evidence file swapped, the package renewed twice.

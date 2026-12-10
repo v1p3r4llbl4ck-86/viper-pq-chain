@@ -742,12 +742,34 @@ pub fn build_signed_vote(
     step: VoteStep,
     block_hash: [u8; 32],
 ) -> Result<SignedVote, CryptoError> {
+    build_signed_vote_with(
+        |preimage| ml_dsa_sign_with_seed_hedged(sig_alg_id, commit_seed, preimage),
+        fork_digest,
+        validator_address,
+        height,
+        round,
+        step,
+        block_hash,
+    )
+}
+
+/// [`build_signed_vote`] with the signature left to `sign`: ML-DSA, or
+/// the composite of rules version 6 (ADR-088).
+pub fn build_signed_vote_with(
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, CryptoError>,
+    fork_digest: &pqc_types::ForkDigest,
+    validator_address: [u8; 32],
+    height: u64,
+    round: u32,
+    step: VoteStep,
+    block_hash: [u8; 32],
+) -> Result<SignedVote, CryptoError> {
     let msg_type = match step {
         VoteStep::Prevote => MSG_TYPE_PREVOTE,
         VoteStep::Precommit => MSG_TYPE_PRECOMMIT,
     };
     let preimage = vote_preimage(fork_digest, height, round, step, &block_hash);
-    let signature = ml_dsa_sign_with_seed_hedged(sig_alg_id, commit_seed, &preimage)?;
+    let signature = sign(&preimage)?;
     Ok(SignedVote {
         msg_type,
         height,

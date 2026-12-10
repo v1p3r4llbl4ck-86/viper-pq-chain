@@ -133,7 +133,7 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
 
     // ── Rule 9 (VALIDATOR_EXISTS) ─────────────────────────────────────────────
     let validator_addr = Address(evidence.validator_address);
-    let (consensus_alg_id, consensus_pk_bytes, was_active) = {
+    let was_active = {
         let record = store
             .get_validator(&validator_addr)
             .ok_or(ApplyError::NotAValidator)?;
@@ -143,12 +143,7 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
             return Err(ApplyError::AlreadyTombstoned);
         }
 
-        let was_active = record.status == ValidatorStatus::Active;
-        (
-            record.consensus_alg_id,
-            record.consensus_pk.clone(),
-            was_active,
-        )
+        record.status == ValidatorStatus::Active
     };
 
     // ── Rules 11–12 (SIG_A, SIG_B): signature verification ────────────────────
@@ -156,17 +151,36 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
     // Placed last (per §8 note) so all cheap checks are done before two expensive
     // ML-DSA-65 verifications. The preimage is computed per SPEC-SLASH-001 §6.1
     // (identical to SPEC-CONSENSUS-001 §7.4).
-    let pk = PublicKey {
-        alg_id: consensus_alg_id,
-        bytes: consensus_pk_bytes,
+    //
+    // A vote is judged by the rules of its own height (ADR-088): votes of a
+    // height from which consensus messages are composite must be composite
+    // signatures, earlier ones carry ML-DSA alone. Two ML-DSA signatures
+    // over conflicting votes of a hybrid height prove nothing: they are not
+    // votes, and a forger of ML-DSA alone must not be able to have a
+    // validator slashed.
+    //
+    // At a hybrid height each vote may be under the validator's current
+    // classical key or under one it has replaced since (the two votes need
+    // not be under the same one): a replacement does not put a double vote
+    // out of reach.
+    let keys: Vec<PublicKey> = if store.hybrid_consensus_at(evidence.height) {
+        store.hybrid_evidence_keys(&validator_addr)
+    } else {
+        store
+            .consensus_verification_key(&validator_addr, false)
+            .into_iter()
+            .collect()
     };
 
     let fork_digest = store.fork_digest();
-    verify_vote_signature(verifier, &fork_digest, &pk, &evidence.vote_a)
-        .map_err(|_| ApplyError::InvalidSignature)?;
-
-    verify_vote_signature(verifier, &fork_digest, &pk, &evidence.vote_b)
-        .map_err(|_| ApplyError::InvalidSignature)?;
+    for vote in [&evidence.vote_a, &evidence.vote_b] {
+        if !keys
+            .iter()
+            .any(|pk| verify_vote_signature(verifier, &fork_digest, pk, vote).is_ok())
+        {
+            return Err(ApplyError::InvalidSignature);
+        }
+    }
 
     // ── Execution: all validation passed — apply state mutations (§9) ──────────
 

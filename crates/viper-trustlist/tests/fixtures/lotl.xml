@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#" xmlns:ns2="http://www.w3.org/2000/09/xmldsig#" xmlns:unused="urn:unused" Id="list-1" TSLTag="http://uri.etsi.org/19612/TSLTag">
+<SchemeInformation>
+<TSLVersionIdentifier>5</TSLVersionIdentifier>
+<TSLSequenceNumber>1</TSLSequenceNumber>
+<TSLType>http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUlistofthelists</TSLType>
+<SchemeOperatorName><Name xml:lang="it">Gestore di prova &amp; figli</Name><Name xml:lang="en">Test scheme operator &amp; sons</Name></SchemeOperatorName>
+<SchemeTerritory>EU</SchemeTerritory>
+<PointersToOtherTSL>
+<OtherTSLPointer>
+<ServiceDigitalIdentities>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIDKjCCAhKgAwIBAgIUG2s3rVhjrEgSKJHa7RgcseBV3SgwDQYJKoZIhvcNAQELBQAwRjELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGTAXBgNVBAMMEFRlc3QgTE9UTCBzaWduZXIwHhcNMjQwMTAxMDAwMDAwWhcNNDQwMTAxMDAwMDAwWjBGMQswCQYDVQQGEwJYWDEcMBoGA1UECgwTVmlwZXIgdGVzdCBmaXh0dXJlczEZMBcGA1UEAwwQVGVzdCBMT1RMIHNpZ25lcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAMl6Qwuj74V+Jp2hadqO1xMo5gfrFBTbncWFkm75DzyiseyVPqkte19rYvg6RD5yVEzt1UrGRjEHT1qvi+LvQtwvsD0JYUMGDegg4X5wk/kigTm3lk35wbi9ng5WOTq4novVDsYnCr2Ny5Cwt3pqqFaEco4vO9zyznizqUIQ4/VBalbb8LNVcWwmzVG8rr8FNB9RzUhGOQukXKzAZDBGcWNSYcJvZCriG6JSjgz5beBSZ4KcKNyxf6KtBa92rU10GMr+7rCc8fLFJlPgB3kDCjRSxMb9z9wFHphpJqqMgbkD4E8fxIIn8Wipo1ByEiE9wSRQncVH6Emvm+nma3/TZwUCAwEAAaMQMA4wDAYDVR0TAQH/BAIwADANBgkqhkiG9w0BAQsFAAOCAQEAqzzX07hVoLa6Gf2NdjV/62NHft78ZZo8kqiVRuGyWf2dDFNHChR7d+5NGEUlvtgcmEn0Mai0uPtaBlFVAM/ZDHtUy96FFv2mo1jZ3lqUOUmVPhXGxVgFrY5ze2FGlXOhBPEGhDdIXwPOHPvBBReCwVl0cAHvCQrYi4LDwUGelSK1+pExRIb0kFSYYlLinSBVEYGi/Tvm/HUFcr4bI1FB7NCaEniH2/85kOofad/dLXh/nEwOuqqFTeGzfTBo79aqq1zDn+NegxlZsVLuEfubZacX5j2cB+yb+oEgxlPjv1H25a8PCAj+dBgAQytXEA03EyIv4DghK8yt5/Cuz7O/2g==</X509Certificate></DigitalId></ServiceDigitalIdentity>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIDODCCAiCgAwIBAgIUfWqKEvxDlMY+VG+glMf2TcOX/TswDQYJKoZIhvcNAQELBQAwTTELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxIDAeBgNVBAMMF1Rlc3QgTE9UTCBzaWduZXIgKG5leHQpMB4XDTI0MDEwMTAwMDAwMFoXDTQ0MDEwMTAwMDAwMFowTTELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxIDAeBgNVBAMMF1Rlc3QgTE9UTCBzaWduZXIgKG5leHQpMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA+b6uwQbCGWe6eSW9SKtjUuaOsCS490L762wPACZ+3Co0Ev6SCYiZ/RvAETaGsQc/GdbEFk0h0/Y2HV+QFsYTtzAGxF3U4b4pVntS+fyAVqp13GnsbVvdoNJ56gb/GFodpsOnus8A0s1Mx3nJZHjGSFQjTjqKfKTmR3fsbDv8VFatAI/fgExeArAt8Wz+Ey3g9I+lLB88V4ssh5H5BALPear2b34IIOlMFBGlRqfrycaM7niNCgc9NoSP7zXq+PbdRdEDTMQzecBlxB2pphJl7fXMXTFWNJ8p+wQQHNjPKatb2iToPE/iO6PkqBm7+ahvMvGQiBeMeRkDuy5Hfl/6QwIDAQABoxAwDjAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBCwUAA4IBAQCYR4LUmSpbMaRL/olYksY6+2Tl3YK6z9COI7bHbyLHTYwprvIdrJ/wN54ygQhV96ElWpItf9xhiUa3L+9gB7qoMVdBBF4TLeYgGZiSTk1CgWo/RXHwZci2/BLJ65PIImMVreM2FxqRw+I0lMp12e8eAvDEDPlZ2bWjHmcct0IP7fR8xnSHKXzb+Awi17hx7PxqwhretZWVT/p9rXf5hPoqy1SoHBJkKNFt12qub4ZbXoKCBBaroffO4FnZ2xA36dp0fD8MuyIbjSWouVbAiPszUa26EdOQPpACZyBfCXPw+1CE6T9XkAJJ/6cYn80Zj+j61bkykxweuZB+9L+2/u5P</X509Certificate></DigitalId></ServiceDigitalIdentity>
+</ServiceDigitalIdentities>
+<TSLLocation>https://lists.fixtures.invalid/lotl.xml</TSLLocation>
+<AdditionalInformation>
+<OtherInformation><TSLType>http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUlistofthelists</TSLType></OtherInformation>
+<OtherInformation><SchemeTerritory>EU</SchemeTerritory></OtherInformation>
+<OtherInformation><ns3:MimeType xmlns:ns3="http://uri.etsi.org/02231/v2/additionaltypes#">application/vnd.etsi.tsl+xml</ns3:MimeType></OtherInformation>
+</AdditionalInformation>
+</OtherTSLPointer>
+<OtherTSLPointer>
+<ServiceDigitalIdentities>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIBozCCAUigAwIBAgIUX/XAhKIwwja7h3tTu/KUMDKc7aAwCgYIKoZIzj0EAwIwSDELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGzAZBgNVBAMMElRlc3QgVFNMIHNpZ25lciBYWDAeFw0yNDAxMDEwMDAwMDBaFw00NDAxMDEwMDAwMDBaMEgxCzAJBgNVBAYTAlhYMRwwGgYDVQQKDBNWaXBlciB0ZXN0IGZpeHR1cmVzMRswGQYDVQQDDBJUZXN0IFRTTCBzaWduZXIgWFgwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQhEHm6nXAO9wFFLemqcD5JilLG2mRbhO8AVERqLo/qsF1kUuecTbZ/FtLR+sBIwSYu4rkrm1nFNylurZCauah0oxAwDjAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0kAMEYCIQCCgjODcRwGaZRg6VHio/25c4YKl+WKOxdgtTHaQjPaVQIhAOYJhF3E6pvsR4AYhZ8QX4jr3pFCAPM+7+5pfPPOAuDJ</X509Certificate></DigitalId></ServiceDigitalIdentity>
+</ServiceDigitalIdentities>
+<TSLLocation>https://lists.fixtures.invalid/tsl-xx.xml</TSLLocation>
+<AdditionalInformation>
+<OtherInformation><TSLType>http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUgeneric</TSLType></OtherInformation>
+<OtherInformation><SchemeTerritory>XX</SchemeTerritory></OtherInformation>
+<OtherInformation><ns3:MimeType xmlns:ns3="http://uri.etsi.org/02231/v2/additionaltypes#">application/vnd.etsi.tsl+xml</ns3:MimeType></OtherInformation>
+</AdditionalInformation>
+</OtherTSLPointer>
+<OtherTSLPointer>
+<ServiceDigitalIdentities>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIB0DCCAVWgAwIBAgIUGElxxO8n9FIi8TFndrce43e3iZswCgYIKoZIzj0EAwIwQDELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxEzARBgNVBAMMCkEgc3RyYW5nZXIwHhcNMjQwMTAxMDAwMDAwWhcNNDQwMTAxMDAwMDAwWjBAMQswCQYDVQQGEwJYWDEcMBoGA1UECgwTVmlwZXIgdGVzdCBmaXh0dXJlczETMBEGA1UEAwwKQSBzdHJhbmdlcjB2MBAGByqGSM49AgEGBSuBBAAiA2IABD73ca5/+lRcOBHujPxgWzpT/BhuVptaSI5jgyKM1ifQAu66H2VFym6LsWILn1q19tctbOnt6T9ESvqxqxhWhCO4DbNYn528Q/Hs66FQlkxn1JOTwJuwzPNc5E068r4Ge6MQMA4wDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNpADBmAjEAgchZkhWyUttYYr5HgTqCUdUJazF3nRELvj09oA2M35iNPDRypbwGJlZAlokimuPlAjEAg/gSlDHwF3hhdzzI2Vxsm3tEiXvcG4KF1DtXy3bMs8/VbglZYb15iuqrSr6PWPVq</X509Certificate></DigitalId></ServiceDigitalIdentity>
+</ServiceDigitalIdentities>
+<TSLLocation>https://lists.fixtures.invalid/tsl-yy.xml</TSLLocation>
+<AdditionalInformation>
+<OtherInformation><TSLType>http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUgeneric</TSLType></OtherInformation>
+<OtherInformation><SchemeTerritory>YY</SchemeTerritory></OtherInformation>
+<OtherInformation><ns3:MimeType xmlns:ns3="http://uri.etsi.org/02231/v2/additionaltypes#">application/vnd.etsi.tsl+xml</ns3:MimeType></OtherInformation>
+</AdditionalInformation>
+</OtherTSLPointer>
+</PointersToOtherTSL>
+<ListIssueDateTime>2026-12-01T09:00:00Z</ListIssueDateTime>
+<NextUpdate><dateTime>2027-06-01T00:00:00Z</dateTime></NextUpdate>
+</SchemeInformation>
+<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#" Id="sig-1"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha512"/><ds:Reference Id="ref-doc" URI=""><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha512"/><ds:DigestValue>WYiFuQk+k45h6NTTS+rSoz+vqIEZePkeoa6vLKoHziw3oEf4p6bkJTpk5BelejytPqZdsfUiS4NCE3gVDkwsSA==</ds:DigestValue></ds:Reference><ds:Reference Type="http://uri.etsi.org/01903#SignedProperties" URI="#xades-id-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha512"/><ds:DigestValue>8UKT+S6dgiMnQrqKdzBi2mO1U2gfZhzER6gdfviMhAxAjBWQ6iVQoUNpCd8sHmReJ6rGEASbH7KHWUyVNFzu0A==</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>
+m3Xfa00Yrx9GJ8GvElCodAesaAWjpIiTgWvtG2lnRqShU+DPVLetehUGaX4By1nkhUT1mvPxEV5IeC92McYBVghU+6DCBvw0gHRlZObc2yTZNKtmNG1KJhre4ZTxoa+LAa4TVztgVTe1OwFT/1O2f0M73qT913fr4Mv60KwA4j3kX3EYsV1uIh0gsfvSuhDs8qf8EFNLvMpe3/MWy5EwxQ0LzjeG5tnoxtloi2rGh2nTkQ6X2rAfaNdnK/vGaB6Ku7Qbo/K4TJnNNq/H6Xm+KLSmXynrOGC7WpODhbrMdyu7eQInY1ViOo/ehaglBfrpuusCcXEc5CHKtKu2zvOM8Q==
+</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIDKjCCAhKgAwIBAgIUG2s3rVhjrEgSKJHa7RgcseBV3SgwDQYJKoZIhvcNAQELBQAwRjELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGTAXBgNVBAMMEFRlc3QgTE9UTCBzaWduZXIwHhcNMjQwMTAxMDAwMDAwWhcNNDQwMTAxMDAwMDAwWjBGMQswCQYDVQQGEwJYWDEcMBoGA1UECgwTVmlwZXIgdGVzdCBmaXh0dXJlczEZMBcGA1UEAwwQVGVzdCBMT1RMIHNpZ25lcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAMl6Qwuj74V+Jp2hadqO1xMo5gfrFBTbncWFkm75DzyiseyVPqkte19rYvg6RD5yVEzt1UrGRjEHT1qvi+LvQtwvsD0JYUMGDegg4X5wk/kigTm3lk35wbi9ng5WOTq4novVDsYnCr2Ny5Cwt3pqqFaEco4vO9zyznizqUIQ4/VBalbb8LNVcWwmzVG8rr8FNB9RzUhGOQukXKzAZDBGcWNSYcJvZCriG6JSjgz5beBSZ4KcKNyxf6KtBa92rU10GMr+7rCc8fLFJlPgB3kDCjRSxMb9z9wFHphpJqqMgbkD4E8fxIIn8Wipo1ByEiE9wSRQncVH6Emvm+nma3/TZwUCAwEAAaMQMA4wDAYDVR0TAQH/BAIwADANBgkqhkiG9w0BAQsFAAOCAQEAqzzX07hVoLa6Gf2NdjV/62NHft78ZZo8kqiVRuGyWf2dDFNHChR7d+5NGEUlvtgcmEn0Mai0uPtaBlFVAM/ZDHtUy96FFv2mo1jZ3lqUOUmVPhXGxVgFrY5ze2FGlXOhBPEGhDdIXwPOHPvBBReCwVl0cAHvCQrYi4LDwUGelSK1+pExRIb0kFSYYlLinSBVEYGi/Tvm/HUFcr4bI1FB7NCaEniH2/85kOofad/dLXh/nEwOuqqFTeGzfTBo79aqq1zDn+NegxlZsVLuEfubZacX5j2cB+yb+oEgxlPjv1H25a8PCAj+dBgAQytXEA03EyIv4DghK8yt5/Cuz7O/2g==</ds:X509Certificate></ds:X509Data></ds:KeyInfo><ds:Object><xades:QualifyingProperties xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" Target="#sig-1"><xades:SignedProperties Id="xades-id-1"><xades:SignedSignatureProperties><xades:SigningTime>2026-12-01T10:00:00Z</xades:SigningTime><xades:SigningCertificate><xades:Cert><xades:CertDigest><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha512"></ds:DigestMethod><ds:DigestValue>RoSKM5nFPukH3QPNmtmbAWDbAXa73nd4TT2P9LI1eHGUP0f68Grx3J8LwSGFp+ShUZVsSFX0nA1BUutMdwXZ4Q==</ds:DigestValue></xades:CertDigest></xades:Cert></xades:SigningCertificate></xades:SignedSignatureProperties></xades:SignedProperties></xades:QualifyingProperties></ds:Object></ds:Signature></TrustServiceStatusList>

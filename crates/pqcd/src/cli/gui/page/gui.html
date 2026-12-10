@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Viper PQ Chain</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<main>
+<header>
+<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+<h1><span lang="it">Sigilla e verifica documenti</span><span lang="en">Seal and verify documents</span></h1>
+<button type="button" id="lang-toggle">English</button>
+</header>
+
+<section id="status" class="card status" aria-live="polite">
+<p class="muted"><span lang="it">Controllo la rete…</span><span lang="en">Checking the network…</span></p>
+</section>
+
+<nav class="tabs" role="tablist">
+<button type="button" role="tab" id="tabbtn-seal" data-tab="seal" aria-selected="true">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="M8.5 14l-1.5 7 5-3 5 3-1.5-7"/></svg>
+<span lang="it">Sigilla</span><span lang="en">Seal</span></button>
+<button type="button" role="tab" id="tabbtn-verify" data-tab="verify" aria-selected="false">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/><path d="M8.5 11l2 2 3.5-3.5"/></svg>
+<span lang="it">Verifica</span><span lang="en">Verify</span></button>
+<button type="button" role="tab" id="tabbtn-renew" data-tab="renew" aria-selected="false">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg>
+<span lang="it">Rinnova</span><span lang="en">Renew</span></button>
+</nav>
+
+<!-- ── Seal ─────────────────────────────────────────────────────────── -->
+<section id="tab-seal" role="tabpanel" aria-labelledby="tabbtn-seal">
+<div class="card">
+<h2><span lang="it">1. Scegli i file da sigillare</span><span lang="en">1. Choose the files to seal</span></h2>
+<p class="muted"><span lang="it">Un PDF o qualsiasi altro file. Il file resta su questo computer: alla rete va solo la sua impronta, una sequenza di numeri da cui il contenuto non si ricava. Più file insieme fanno un solo sigillo.</span><span lang="en">A PDF or any other file. The file stays on this computer: only its fingerprint goes to the network, a string of numbers the content cannot be worked out from. Several files together make one seal.</span></p>
+<label class="drop" id="seal-drop">
+<input type="file" id="seal-files" multiple>
+<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+<span lang="it">Scegli i file, o trascinali qui</span><span lang="en">Choose the files, or drop them here</span>
+</label>
+<ul id="seal-list" class="files"></ul>
+<div class="row">
+<button type="button" class="primary" id="seal-price" disabled><span lang="it">Calcola il costo</span><span lang="en">Work out the cost</span></button>
+<button type="button" id="seal-reset" hidden><span lang="it">Ricomincia</span><span lang="en">Start again</span></button>
+</div>
+<div id="seal-message"></div>
+</div>
+
+<div class="card" id="seal-help" hidden></div>
+
+<div class="card" id="seal-cost" hidden>
+<h2><span lang="it">2. Conferma</span><span lang="en">2. Confirm</span></h2>
+<div id="seal-cost-text"></div>
+<label class="field"><span lang="it">Frase segreta del portafoglio</span><span lang="en">Passphrase of the wallet</span>
+<input type="password" id="seal-pass" autocomplete="off" spellcheck="false"></label>
+<p class="muted small"><span lang="it">La frase resta su questo computer: serve a firmare e viene subito dimenticata.</span><span lang="en">The passphrase stays on this computer: it is used to sign and forgotten at once.</span></p>
+<div class="row">
+<button type="button" class="primary" id="seal-confirm"><span lang="it">Sigilla</span><span lang="en">Seal</span></button>
+</div>
+<div id="seal-cost-message"></div>
+</div>
+
+<div class="card" id="seal-progress" hidden aria-live="polite"></div>
+<div id="seal-result" hidden></div>
+</section>
+
+<!-- ── Verify ───────────────────────────────────────────────────────── -->
+<section id="tab-verify" role="tabpanel" aria-labelledby="tabbtn-verify" hidden>
+<div class="card">
+<h2><span lang="it">Il file da controllare</span><span lang="en">The file to check</span></h2>
+<label class="drop" id="verify-drop">
+<input type="file" id="verify-file">
+<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4"/></svg>
+<span id="verify-file-label"><span lang="it">Scegli il file, o trascinalo qui</span><span lang="en">Choose the file, or drop it here</span></span>
+</label>
+<h2><span lang="it">La sua prova (se ce l'hai)</span><span lang="en">Its evidence (if you have it)</span></h2>
+<p class="muted"><span lang="it">Il file «.evidence.json» ricevuto insieme al documento. Con la prova il controllo non ha bisogno della rete. Senza, puoi incollare l'identificativo del sigillo o l'indirizzo del QR; se non hai nulla, si cerca tra le prove conservate su questo computer.</span><span lang="en">The ".evidence.json" file that came with the document. With the evidence the check needs no network. Without it, you can paste the identifier of the seal or the address of the QR; with nothing, the evidence kept on this computer is searched.</span></p>
+<label class="drop small" id="verify-evidence-drop">
+<input type="file" id="verify-evidence" accept=".json,application/json">
+<span id="verify-evidence-label"><span lang="it">Scegli il file della prova</span><span lang="en">Choose the evidence file</span></span>
+</label>
+<label class="field"><span lang="it">oppure identificativo del sigillo / indirizzo del QR</span><span lang="en">or identifier of the seal / address of the QR</span>
+<input type="text" id="verify-ref" autocomplete="off" spellcheck="false"></label>
+<div class="row">
+<button type="button" class="primary" id="verify-go" disabled><span lang="it">Verifica</span><span lang="en">Verify</span></button>
+</div>
+<div id="verify-message"></div>
+</div>
+<div id="verify-result" hidden></div>
+</section>
+
+<!-- ── Renew ────────────────────────────────────────────────────────── -->
+<section id="tab-renew" role="tabpanel" aria-labelledby="tabbtn-renew" hidden>
+<div class="card">
+<h2><span lang="it">Rinnova un archivio di documenti firmati</span><span lang="en">Renew an archive of signed documents</span></h2>
+<p class="muted"><span lang="it">Le firme digitali di oggi (RSA, ECDSA) potranno essere falsificate da un computer quantistico. Il rinnovo non le rifà: prova, con firme che reggono, che questi file esistevano così com'erano prima di quel giorno.</span><span lang="en">Today's digital signatures (RSA, ECDSA) may one day be forged by a quantum computer. A renewal does not redo them: it proves, with signatures that hold, that these files existed as they are before that day.</span></p>
+<label class="field"><span lang="it">Cartella dei documenti su questo computer (percorso completo)</span><span lang="en">Folder of the documents on this computer (full path)</span>
+<input type="text" id="renew-folder" autocomplete="off" spellcheck="false" placeholder="/home/…/atti-2024"></label>
+<label class="check"><input type="checkbox" id="renew-eu">
+<span><span lang="it">Cerca i firmatari negli elenchi di fiducia dell'Unione europea (usa la rete: ec.europa.eu, gli elenchi degli Stati membri e i servizi di revoca dei certificati)</span><span lang="en">Look the signers up in the trusted lists of the European Union (uses the network: ec.europa.eu, the lists of the member states and the revocation services of the certificates)</span></span></label>
+<div class="row">
+<button type="button" class="primary" id="renew-scan"><span lang="it">Esamina la cartella</span><span lang="en">Examine the folder</span></button>
+</div>
+<div id="renew-message"></div>
+</div>
+<div id="renew-result" hidden></div>
+</section>
+
+<footer>Viper PQ Chain · <span id="version"></span> · <span lang="it">questa pagina è servita dal programma «pqcd» su questo computer e non carica nulla da Internet</span><span lang="en">this page is served by the "pqcd" program on this computer and loads nothing from the Internet</span></footer>
+</main>
+<script>{{SCRIPT}}</script>
+</body>
+</html>

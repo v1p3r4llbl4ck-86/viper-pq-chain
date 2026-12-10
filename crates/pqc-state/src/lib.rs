@@ -30,6 +30,7 @@ pub use storage_fund::{
     StorageFundState, DEFAULT_PERPETUAL_COST_PER_BYTE, DEFAULT_REBATE_FRACTION_BPS,
     REBATE_BPS_DENOM,
 };
+pub use store::ConsensusKeyError;
 pub use store::{
     fake_exponential, FeeMarketDimension, FeeMarketState, StateStore, VerifierRegistryEntry,
     BASE_FEE_MAX, BASE_FEE_MIN, COMPUTE_FEE_UPDATE_FRACTION, COMPUTE_RESERVE_FLOOR,

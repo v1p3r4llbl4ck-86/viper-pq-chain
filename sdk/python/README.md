@@ -56,6 +56,10 @@ CBOR bytes) to `POST /v1/txs`.
 | `submit_tx(tx_bytes)` | `POST /v1/txs` |
 | `get_account(address)` | `GET /v1/accounts/{address}` |
 | `get_account_attestations(address)` | `GET /v1/accounts/{address}/attestations` |
+| `list_transactions(sender=, height=, msg_type=, limit=, cursor=)` / `iter_transactions(...)` | `GET /v1/txs` (pqcd ≥ 0.16.0; one page / every item, following the cursor) |
+| `list_attestations(attester=, subject=, attestation_type=, status=, limit=, cursor=)` / `iter_attestations(...)` | `GET /v1/attestations` (pqcd ≥ 0.16.0) |
+| `get_proof_anchor(anchor_id)` | `GET /v1/anchors/{anchor_id}` (pqcd ≥ 0.16.0) |
+| `get_governance_parameters()` | `GET /v1/governance/parameters` (pqcd ≥ 0.16.0) |
 | `get_attestation(attestation_id)` | `GET /v1/attestations/{id}` |
 | `get_validators()`, `get_validator(address)` | `GET /v1/validators`, `GET /v1/validators/{address}` |
 | `get_algorithms()`, `get_algorithm(alg_id)` | `GET /v1/algorithms`, `GET /v1/algorithms/{alg_id}` |
@@ -77,6 +81,32 @@ if att.long_term:
     print(att.long_term.fingerprint_alg, att.long_term.fingerprint)
     print(att.long_term.sig_alg_id, att.long_term.cosig_alg_id)
 ```
+
+## Building an attestation
+
+The SDK does not sign (it has no post-quantum signer): it computes the fingerprint and encodes
+the payload and the bytes the co-signature covers, byte for byte as the node does (the test
+vectors are shared with `crates/pqc-types`). **The default is the long-lived profile**: a
+fingerprint of 384 bits or more (`sha3-384`, `sha-384`, `sha3-512`, `sha-512`) and a payload
+that carries an SLH-DSA co-signature.
+
+```python
+from viper_pqchain.attest import (
+    attestation_cosig_preimage, encode_attestation_payload, fingerprint_file,
+)
+
+with open("contract.pdf", "rb") as f:
+    fp = fingerprint_file(f)                      # SHA3-384 unless told otherwise
+fields = dict(subject=subject, attestation_type=1, fingerprint_alg="sha3-384",
+              fingerprint=fp, schema_id=bytes(32), cosig_key_version=2)
+to_cosign = attestation_cosig_preimage(fork_digest=fork, sender=sender, nonce=nonce, **fields)
+payload = encode_attestation_payload(cosignature=slh_dsa_sign(to_cosign), **fields)
+```
+
+`encode_attestation_payload` refuses a 32-byte hash. The short attestation of the chain
+(`attestation_create`, a 256-bit hash and one signature) has its own encoder,
+`encode_short_attestation_payload`, which refuses to run without `accept_256_bit_hash=True`: for evidence that must hold for
+more than twenty years ETSI TS 119 312 asks for 384 bits or more.
 
 ## Fee estimate
 

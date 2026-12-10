@@ -33,6 +33,9 @@ TARGETS=(
     fuzz_decode_block
     fuzz_p2p_envelope
     fuzz_signed_vote
+    # ADR-088 — composite ML-DSA-65 + ECDSA P-384 signature and the
+    # classical-key registration payload
+    fuzz_composite_sig
 )
 
 MODE="smoke"

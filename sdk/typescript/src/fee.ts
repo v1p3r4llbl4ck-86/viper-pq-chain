@@ -19,7 +19,10 @@
 import type { FeeEstimate, FeeParams, SigClass } from "./types.js";
 
 export interface FeeEstimateOptions {
-  /** Class of the signature algorithm. Default: `"standard"` (ML-DSA-65). */
+  /**
+   * Class of the signature algorithm. Default: `"standard"` (ML-DSA-65).
+   * The composite ML-DSA-65 + ECDSA P-384 of rules version 5 is `"premium"`.
+   */
   sigClass?: SigClass;
   /** The transaction's `gas_limit`. Default: 0. */
   gasLimit?: number;

@@ -326,6 +326,17 @@ impl Keystore {
             .find(|e| e.public_key.as_slice() == expected_pk)
     }
 
+    /// The seed, among those staged for `address`, whose ECDSA P-384 key
+    /// is `classical_pk` (ADR-088): the classical half of a composite
+    /// consensus signature comes from one of the validator's own seeds,
+    /// by default the consensus one. `None` when no staged seed gives it.
+    pub fn classical_seed_for(&self, address: &[u8; 32], classical_pk: &[u8]) -> Option<[u8; 32]> {
+        self.entries.get(address)?.iter().rev().find_map(|e| {
+            let derived = pqc_crypto::ecdsa_p384_public_key_from_seed(&e.commit_seed).ok()?;
+            (derived.as_slice() == classical_pk).then_some(e.commit_seed)
+        })
+    }
+
     /// Return the highest-`key_version` entry for `address`. Used by
     /// non-rotation call sites that simply want "this validator's
     /// current signing material" (archival key derivation, cold-storage

@@ -401,6 +401,22 @@ The `ForkDigest` prefix scopes every consensus signature to a specific `(fork_ve
 
 The per-object domain tag (`"VIPER-VOTE-V1"` vs `"VIPER-PROPOSAL-V1"`) prevents cross-message-type signature reuse — a vote signature cannot verify as a proposal signature under any height/round combination.
 
+**Which signature, by rules version (ADR-088).** The preimages above do not change with the rules version; what signs them does.
+
+| Rules version of the height | Signature on proposals, prevotes, precommits and commit signatures | Verification key |
+|---|---|---|
+| up to 5 | the validator's consensus algorithm (ML-DSA-65 on every network so far), 3 309 bytes | the consensus key |
+| from 6 | composite `0x0030` (ML-DSA-65 with ECDSA P-384, SPEC-ACCOUNT-001 §6.3.1), 3 405 bytes | consensus key `\|\|` registered classical key (SPEC-STAKING-001 §4.1), 2 049 bytes |
+
+Under rules version 6:
+
+- a vote or proposal that carries anything but a valid composite signature of its validator MUST be dropped, and MUST NOT count toward any quorum;
+- a `CommitSig` MUST have `sig_alg_id = 0x0030`; a block of version 6 with a commit signature of another algorithm, of a validator without a registered classical key, or with either half invalid, is invalid as a whole (it is not "valid with one signature less");
+- a validator without a registered classical key has no verification key: it cannot propose or vote. It stays in the active set and in the proposer rotation (its turn times out), and counts in `n` for the quorum. If fewer than a quorum of the active validators have a key, no block of version 6 can be final;
+- the attestation of a state root to light clients (SPEC-LIGHT-CLIENT-001) of a block of version 6 is signed and verified the same way.
+
+The rules version of a height is the one the upgrade schedule gives for it (ADR-075), the same value as the block's `header_version`. The state records the first height of version 6 (`hybrid_consensus_since`, state category `0x13`), so that evidence about earlier heights is still judged by the rules of its height (§13).
+
 These preimages differ from the legacy commit preimage produced by `commit_preimage` (§10.4 / `crates/pqc-consensus/src/commit.rs:221`); the two formats MUST NOT be intermixed.
 
 ---
@@ -568,6 +584,8 @@ Equivocation at `(h, r, step)` is the act of signing two messages of the same `s
 
 Two nil-votes at the same `(h, r, step)` are NOT equivocation (a validator may retry broadcasting a nil vote due to network conditions, though well-behaved implementations SHOULD broadcast exactly once).
 
+**Under hybrid signatures (ADR-088).** The two votes of an equivocation proof are verified by the rules of the height they were cast at: for a height before the first height of rules version 6, as signatures of the consensus key; from it, as composite signatures. For a composite height each vote may verify against the validator's current classical key or against one it replaced within the evidence window (SPEC-STAKING-001 §4.1): replacing the key does not put a double vote out of reach. Two ML-DSA-only signatures at a composite height prove nothing and the evidence is rejected.
+
 ### 13.2 Detection
 
 Every node MUST maintain a vote store indexed by `(validator_address, h, r, step)`. On receiving a second message at an existing key:
@@ -661,6 +679,7 @@ For 64 genesis validators broadcasting to 63 peers each, total consensus traffic
 - Consensus keys MUST use ML-DSA (any parameter set) as the primary algorithm.
 - SLH-DSA-SHAKE-192s is permitted as a **fallback** consensus key algorithm for validators that require defense-in-depth diversification. Its verification overhead (~951 verify/s vs ~4,290/s for ML-DSA-65) means that a quorum composed entirely of SLH-DSA-192s signers would require approximately 45 ms of sequential verification at 43 signers. Nodes with SLH-DSA fallback consensus keys SHOULD be a minority of the active set.
 - SLH-DSA variants other than SLH-DSA-SHAKE-192s are PROHIBITED for consensus keys.
+- From rules version 6 (ADR-088) a consensus key MUST be ML-DSA-65 (the composite is defined for it): registration and rotation refuse any other algorithm, and votes are composite signatures (§8.4).
 - A consensus key's algorithm MUST have `lifecycle_status = active` at the time of use. A validator MUST rotate its consensus key before the current algorithm is deprecated.
 
 ### 15.4 Commit Hash in Block Header

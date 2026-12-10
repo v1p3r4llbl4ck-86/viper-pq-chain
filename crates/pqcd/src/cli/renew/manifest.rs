@@ -55,6 +55,123 @@ pub(crate) struct Manifest {
     /// The packages this one renews, oldest first. Empty for generation 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) previous: Vec<PreviousRenewal>,
+    /// What the scan checked in the EU trusted lists, when it was asked to
+    /// (`--eu-trust`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) trust: Option<TrustRecord>,
+}
+
+/// The lists and revocation answers a scan relied on (specs/renewal.md,
+/// "EU trusted lists"). The files named here are objects of the package.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct TrustRecord {
+    pub(crate) checked_at: String,
+    /// `online`, or `offline` (lists from the cache, no revocation asked).
+    pub(crate) mode: String,
+    pub(crate) lotl_url: String,
+    /// Why the signer of the list of the lists was accepted.
+    pub(crate) lotl_signer: String,
+    pub(crate) lotl: ListEntry,
+    /// Every member state list that was read and verified.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lists: Vec<ListEntry>,
+    /// Lists that were wanted and could not be used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lists_not_loaded: Vec<ListFailure>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) revocation_files: Vec<RevocationFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) revocation_not_checked: Vec<RevocationGap>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ListEntry {
+    pub(crate) territory: String,
+    pub(crate) sequence_number: u64,
+    pub(crate) issued: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) next_update: Option<String>,
+    pub(crate) sha256: String,
+    /// SHA-256 of the certificate that signed the list.
+    pub(crate) signer_sha256: String,
+    pub(crate) signature_algorithm: String,
+    /// Where the list is in the package; absent for a list no path ended in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ListFailure {
+    pub(crate) territory: String,
+    pub(crate) reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct RevocationFile {
+    pub(crate) certificate_sha256: String,
+    pub(crate) path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct RevocationGap {
+    pub(crate) certificate_sha256: String,
+    pub(crate) reason: String,
+}
+
+/// What the lists say of one signer certificate.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct TrustEntry {
+    /// `eu-trusted-qualified`, `eu-trusted`, `chain-not-trusted`,
+    /// `service-not-approved`, `certificate-not-valid-at-time`, `revoked`,
+    /// `revocation-unchecked`, `signature-invalid`, `not-checked`.
+    pub(crate) class: String,
+    pub(crate) detail: String,
+    /// The time the certificate and the service were judged at.
+    pub(crate) reference_time: String,
+    /// `signature-timestamp`, `claimed-signing-time` or `validation-time`.
+    pub(crate) reference_time_source: String,
+    /// The certificate states it is a qualified certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) qualified_certificate_claimed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) service: Option<ServiceEntry>,
+    /// SHA-256 of the certificates of the path, signer first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) path: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) revocation: Option<RevocationEntry>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ServiceEntry {
+    pub(crate) territory: String,
+    pub(crate) list_sequence_number: u64,
+    pub(crate) provider: String,
+    pub(crate) name: String,
+    pub(crate) service_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) status_at_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) status_since: Option<String>,
+    /// SHA-256 of the listed certificate the path ended at.
+    pub(crate) certificate_sha256: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct RevocationEntry {
+    /// `ocsp` or `crl`.
+    pub(crate) source: String,
+    /// `good`, `revoked` or `unknown`.
+    pub(crate) status: String,
+    pub(crate) produced_at: String,
+    pub(crate) this_update: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) next_update: Option<String>,
+    pub(crate) signed_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) revoked_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) path: Option<String>,
 }
 
 /// A package renewed by this one. Its files are objects of this package,
@@ -147,6 +264,10 @@ pub(crate) struct SignatureEntry {
     /// Time-stamps over this signature carried beside it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) signature_timestamps: Vec<TimestampEntry>,
+    /// What the EU trusted lists say of the signer certificate; absent when
+    /// they were not asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) trust: Option<TrustEntry>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

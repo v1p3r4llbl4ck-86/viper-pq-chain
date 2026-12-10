@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#" xmlns:ns2="http://www.w3.org/2000/09/xmldsig#" xmlns:unused="urn:unused" Id="list-1" TSLTag="http://uri.etsi.org/19612/TSLTag">
+<SchemeInformation>
+<TSLVersionIdentifier>5</TSLVersionIdentifier>
+<TSLSequenceNumber>42</TSLSequenceNumber>
+<TSLType>http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUgeneric</TSLType>
+<SchemeOperatorName><Name xml:lang="it">Gestore di prova &amp; figli</Name><Name xml:lang="en">Test scheme operator &amp; sons</Name></SchemeOperatorName>
+<SchemeTerritory>XX</SchemeTerritory>
+<PointersToOtherTSL>
+<OtherTSLPointer>
+<ServiceDigitalIdentities>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIDKjCCAhKgAwIBAgIUG2s3rVhjrEgSKJHa7RgcseBV3SgwDQYJKoZIhvcNAQELBQAwRjELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGTAXBgNVBAMMEFRlc3QgTE9UTCBzaWduZXIwHhcNMjQwMTAxMDAwMDAwWhcNNDQwMTAxMDAwMDAwWjBGMQswCQYDVQQGEwJYWDEcMBoGA1UECgwTVmlwZXIgdGVzdCBmaXh0dXJlczEZMBcGA1UEAwwQVGVzdCBMT1RMIHNpZ25lcjCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAMl6Qwuj74V+Jp2hadqO1xMo5gfrFBTbncWFkm75DzyiseyVPqkte19rYvg6RD5yVEzt1UrGRjEHT1qvi+LvQtwvsD0JYUMGDegg4X5wk/kigTm3lk35wbi9ng5WOTq4novVDsYnCr2Ny5Cwt3pqqFaEco4vO9zyznizqUIQ4/VBalbb8LNVcWwmzVG8rr8FNB9RzUhGOQukXKzAZDBGcWNSYcJvZCriG6JSjgz5beBSZ4KcKNyxf6KtBa92rU10GMr+7rCc8fLFJlPgB3kDCjRSxMb9z9wFHphpJqqMgbkD4E8fxIIn8Wipo1ByEiE9wSRQncVH6Emvm+nma3/TZwUCAwEAAaMQMA4wDAYDVR0TAQH/BAIwADANBgkqhkiG9w0BAQsFAAOCAQEAqzzX07hVoLa6Gf2NdjV/62NHft78ZZo8kqiVRuGyWf2dDFNHChR7d+5NGEUlvtgcmEn0Mai0uPtaBlFVAM/ZDHtUy96FFv2mo1jZ3lqUOUmVPhXGxVgFrY5ze2FGlXOhBPEGhDdIXwPOHPvBBReCwVl0cAHvCQrYi4LDwUGelSK1+pExRIb0kFSYYlLinSBVEYGi/Tvm/HUFcr4bI1FB7NCaEniH2/85kOofad/dLXh/nEwOuqqFTeGzfTBo79aqq1zDn+NegxlZsVLuEfubZacX5j2cB+yb+oEgxlPjv1H25a8PCAj+dBgAQytXEA03EyIv4DghK8yt5/Cuz7O/2g==</X509Certificate></DigitalId></ServiceDigitalIdentity>
+</ServiceDigitalIdentities>
+<TSLLocation>https://lists.fixtures.invalid/lotl.xml</TSLLocation>
+<AdditionalInformation>
+<OtherInformation><TSLType>http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUlistofthelists</TSLType></OtherInformation>
+<OtherInformation><SchemeTerritory>EU</SchemeTerritory></OtherInformation>
+<OtherInformation><ns3:MimeType xmlns:ns3="http://uri.etsi.org/02231/v2/additionaltypes#">application/vnd.etsi.tsl+xml</ns3:MimeType></OtherInformation>
+</AdditionalInformation>
+</OtherTSLPointer>
+</PointersToOtherTSL>
+<ListIssueDateTime>2026-11-20T08:00:00Z</ListIssueDateTime>
+<NextUpdate><dateTime>2027-06-01T00:00:00Z</dateTime></NextUpdate>
+</SchemeInformation>
+<TrustServiceProviderList>
+<TrustServiceProvider>
+<TSPInformation><TSPName><Name xml:lang="en">Test provider</Name></TSPName></TSPInformation>
+<TSPServices>
+<TSPService>
+<ServiceInformation>
+<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+<ServiceName><Name xml:lang="en">Test qualified certificates</Name></ServiceName>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIDLzCCAhegAwIBAgIUUo82dd2aP+wScXe8Kd0qUwhYyskwDQYJKoZIhvcNAQELBQAwRzELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGjAYBgNVBAMMEVRlc3QgUXVhbGlmaWVkIENBMB4XDTI0MDEwMTAwMDAwMFoXDTQ0MDEwMTAwMDAwMFowRzELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGjAYBgNVBAMMEVRlc3QgUXVhbGlmaWVkIENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmrL0/M1VrMwyA2+P7SgaP9TfNBV/oJmBKhF0Kp5LW9YT9tSPIrNGkrL5pd+7z08MQr9XCH/CBF5gZQFmhT9uhutP7IDTcbtn/ldGAwZkmhZVyHKbXvbD/v1CPe6K9Kvk6HE+fHpXQ0ubD8kn4UXx+mCad02d3t/wXv5RP4PuTeddkvAQ1Y0ENZnxHQOJzchOkvBWPle0c1h1oyzCw7tNxiRV9nPHtasoFTAwTknLN3Rqt/MPdqIkvDRlp5UM+EAkRsLxFJSgkeZUF+5hwvpbWG+C+8Ax0hNpW1fv1VQgBZb31AkaeT7fzRXkBfL4HUwhaRlSpRQgFccNe8v7WrpSXQIDAQABoxMwETAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQA2mEtS6gXM4yjA+O/QLRtfixwjAYsHzukrBl49sgNIDPJjxB/Q4N6SW8din+AX7CVmwXJ1PL72shOF1dODGcBhMhVDp/eLsoTDmdW3f44iXuERSsSctRG2VDXEWW8TT3tb3dDsoD57CZV8+wi0etUdQcwOJ0u78rWO0PPfIT8ip8AdJdksfiYwUMnwlj+AXDFVzZVXCXmRu5LikQlJrNXP00q/51peDBSsPdgxm6dBraSw5sK9Xf+g/UVTAdYUygRBzwVNOFzG+0arP7ssxoP1o6143hebdZL5UZ1LaHveveYdf/+3/NtElohDDKBQGyNF5r6AK8n7EoM6Syus+VAM</X509Certificate></DigitalId><DigitalId><X509SubjectName>CN=ignored</X509SubjectName></DigitalId></ServiceDigitalIdentity>
+<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted</ServiceStatus>
+<StatusStartingTime>2021-01-01T00:00:00Z</StatusStartingTime>
+</ServiceInformation>
+<ServiceHistory>
+<ServiceHistoryInstance>
+<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+<ServiceName><Name xml:lang="en">Test qualified certificates</Name></ServiceName>
+<ServiceDigitalIdentity><DigitalId><X509SubjectName>CN=history</X509SubjectName></DigitalId></ServiceDigitalIdentity>
+<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn</ServiceStatus>
+<StatusStartingTime>2019-01-01T00:00:00Z</StatusStartingTime>
+</ServiceHistoryInstance>
+<ServiceHistoryInstance>
+<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+<ServiceName><Name xml:lang="en">Test qualified certificates</Name></ServiceName>
+<ServiceDigitalIdentity><DigitalId><X509SubjectName>CN=history</X509SubjectName></DigitalId></ServiceDigitalIdentity>
+<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/undersupervision</ServiceStatus>
+<StatusStartingTime>2015-01-01T00:00:00Z</StatusStartingTime>
+</ServiceHistoryInstance>
+</ServiceHistory>
+</TSPService>
+<TSPService>
+<ServiceInformation>
+<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/PKC</ServiceTypeIdentifier>
+<ServiceName><Name xml:lang="en">Test plain certificates</Name></ServiceName>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIDJzCCAg+gAwIBAgIUPE+bGOZ9Xc6SXdn+h1V51jb5T7QwDQYJKoZIhvcNAQELBQAwQzELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxFjAUBgNVBAMMDVRlc3QgUGxhaW4gQ0EwHhcNMjQwMTAxMDAwMDAwWhcNNDQwMTAxMDAwMDAwWjBDMQswCQYDVQQGEwJYWDEcMBoGA1UECgwTVmlwZXIgdGVzdCBmaXh0dXJlczEWMBQGA1UEAwwNVGVzdCBQbGFpbiBDQTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALt0zsL5I+Njzh/ncNAGibGpe4PvRcUOrV3ivOXGM9V9As9m3NphNHQNGtQM30icsntMIiAkaD3zt5woBsjk7remyJX8D1gbERhGBJkenciTEFEOm7TkEmwmsolJiJjq4x7cnub40vR5nQK5rFHdBYSDv+sG++4Shb6C2Ul8/YboAEcG3u8z4HTZxLM0On4uxx9/zgZ9epeAb3pCFMWkqqDvSPbAyjASoNVbwL1o6pc4rfLMHCt3vCM1wBGbzSQLDYWeiWF325/GLpprnz6WBTHam6d6hMYoithNVMb/1ANzM6roe+eHSfZPAQRUe2mq5N2GPwCB0tdFVLBKhmOIZ3cCAwEAAaMTMBEwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAtO0lBWPL8oJbUE4EsLGIc8vkCyJU66YgjxbhJ881X49e/hT1ydB2osmN1o6982FcYP7tQPWRMunu/8Vss7KiCX1YuTVuEXcYYAeSgLg0TMtK5mRBBFWrkZtJ65VTNpQG0buyZNqLr0pJdyJhX9VmtFnDY1ITT0AfxAddJFa0RcBInL4MDP6tzWgbKHKCogiml7VKGc/ihMRT1k71emle0WyFh74sp6eIP0MIsNUC/XUYtCZN9YOQsm9oYtIXiOQsB9vZu22Oj5VToV9wct6S/buIhJB7MUAOe/fGiwJ1E+0s3cYqPx8sGv1klPNekzNALHkFGsWjHkY1/i9radn7RQ==</X509Certificate></DigitalId><DigitalId><X509SubjectName>CN=ignored</X509SubjectName></DigitalId></ServiceDigitalIdentity>
+<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/recognisedatnationallevel</ServiceStatus>
+<StatusStartingTime>2016-07-01T00:00:00Z</StatusStartingTime>
+</ServiceInformation>
+</TSPService>
+<TSPService>
+<ServiceInformation>
+<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+<ServiceName><Name xml:lang="en">Test withdrawn certificates</Name></ServiceName>
+<ServiceDigitalIdentity><DigitalId><X509Certificate>MIIDLzCCAhegAwIBAgIULWdtwtdJdi8PYbBWIi+yLCr4ZcEwDQYJKoZIhvcNAQELBQAwRzELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGjAYBgNVBAMMEVRlc3QgV2l0aGRyYXduIENBMB4XDTI0MDEwMTAwMDAwMFoXDTQ0MDEwMTAwMDAwMFowRzELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGjAYBgNVBAMMEVRlc3QgV2l0aGRyYXduIENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6qsG99G4S0hBAiYj3ULkXynJQSC72oBczQkorVJ+92DMDYMYz61VFjveSwm+bDJwjxtPVUNJwloeX1AUTSA5+QHXX6KBn7Vg8lffmJpj6HFU3Oe2G7hopXz2zLdTC1L9HGCP8ZVdbGnsBHcYICou2yFqT97EX9S6vYquQ1w+Hx2xhh95LnmRRHbX0dv4FlhB05tjVCF+5erN7HQZV8j0RoAui3js6ADZKTQjuhMZ3a6TfTmRkzcPcExkKScCqE0pD51VHooBVgWhrliJ1SVyx9Eq0o4tptVbopUgaa/XBN24024xy7fPEFDeJn/jjyDl1ji/cANaWbUDhasNQMmU+wIDAQABoxMwETAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQBYUPWx6zLBwkvrseRoUpxsm78w4NcjoqO0WE8IBJ+KMkQU/AhuvPWIbNW0e0eV5CLdWa8GPo3Kc9FzQQ/AFHZTI4g3tWD/GZSChOuwRMebSjqA2ks9VrmHKLLLZX/B8CMBzIkTHGzVNvLrbgiZ7ziMhCem02FwDcnLjtlLAGCI5FTNtwsL6ssMLBK98oiMby7kOFBdKwHy7HvNqLSZsVtxss9T4SlV/+fHmAfUsjq6OYRC8CL1I40ew2xNu5UPSfz2wGOZRsJU/mj3yxyoNIHQbdhXtDCve4bj2Jm8YpCxOKNFbSZNjdrjUBN2uevxvyTNiGLGNV5ZKHA22mdXMsci</X509Certificate></DigitalId><DigitalId><X509SubjectName>CN=ignored</X509SubjectName></DigitalId></ServiceDigitalIdentity>
+<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn</ServiceStatus>
+<StatusStartingTime>2025-06-01T00:00:00Z</StatusStartingTime>
+</ServiceInformation>
+<ServiceHistory>
+<ServiceHistoryInstance>
+<ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+<ServiceName><Name xml:lang="en">Test withdrawn certificates</Name></ServiceName>
+<ServiceDigitalIdentity><DigitalId><X509SubjectName>CN=history</X509SubjectName></DigitalId></ServiceDigitalIdentity>
+<ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted</ServiceStatus>
+<StatusStartingTime>2016-07-01T00:00:00Z</StatusStartingTime>
+</ServiceHistoryInstance>
+</ServiceHistory>
+</TSPService>
+</TSPServices>
+</TrustServiceProvider>
+</TrustServiceProviderList>
+<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#" Id="sig-1"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"/><ds:Reference Id="ref-doc" URI=""><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>0tFGifjLNrd5mHh+SXWsu0bzX5IBR4cRVwF7qGmwle8=</ds:DigestValue></ds:Reference><ds:Reference Type="http://uri.etsi.org/01903#SignedProperties" URI="#xades-id-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>kfWj+9MXEt0819spzFGXtNyHvwEIsOkCy9WAfDPILFU=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>
+/Mymcl+vHicteedQLYpMYIgeTqH7CdhZhDo5a2ZvBS/wzcnomK+QPSdrWvWRxsqRnqVTgZ+9geYpliJpC7QihQ==
+</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>MIIBozCCAUigAwIBAgIUX/XAhKIwwja7h3tTu/KUMDKc7aAwCgYIKoZIzj0EAwIwSDELMAkGA1UEBhMCWFgxHDAaBgNVBAoME1ZpcGVyIHRlc3QgZml4dHVyZXMxGzAZBgNVBAMMElRlc3QgVFNMIHNpZ25lciBYWDAeFw0yNDAxMDEwMDAwMDBaFw00NDAxMDEwMDAwMDBaMEgxCzAJBgNVBAYTAlhYMRwwGgYDVQQKDBNWaXBlciB0ZXN0IGZpeHR1cmVzMRswGQYDVQQDDBJUZXN0IFRTTCBzaWduZXIgWFgwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQhEHm6nXAO9wFFLemqcD5JilLG2mRbhO8AVERqLo/qsF1kUuecTbZ/FtLR+sBIwSYu4rkrm1nFNylurZCauah0oxAwDjAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0kAMEYCIQCCgjODcRwGaZRg6VHio/25c4YKl+WKOxdgtTHaQjPaVQIhAOYJhF3E6pvsR4AYhZ8QX4jr3pFCAPM+7+5pfPPOAuDJ</ds:X509Certificate></ds:X509Data></ds:KeyInfo><ds:Object><xades:QualifyingProperties xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" Target="#sig-1"><xades:SignedProperties Id="xades-id-1"><xades:SignedSignatureProperties><xades:SigningTime>2026-12-01T10:00:00Z</xades:SigningTime><xades:SigningCertificate><xades:Cert><xades:CertDigest><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>dleSVsjUeD5aTbwBBKG6elzoqeIFhzdmMPiD2eociMU=</ds:DigestValue></xades:CertDigest></xades:Cert></xades:SigningCertificate></xades:SignedSignatureProperties></xades:SignedProperties></xades:QualifyingProperties></ds:Object></ds:Signature></TrustServiceStatusList>

@@ -81,6 +81,13 @@ pub enum StateCategory {
     HashRegistry = 0x0F,
     ArchivalRecord = 0x10,
     ArchivalKey = 0x11,
+    /// Classical (ECDSA P-384) key of a validator — ADR-088. No leaf of
+    /// this category exists before the first registration, which rules
+    /// version 5 allows.
+    ClassicalKey = 0x12,
+    /// The height from which consensus messages are composite — ADR-088.
+    /// A single leaf, present from the first block of rules version 6.
+    HybridConsensus = 0x13,
 }
 
 /// Build one leaf of the state Merkle tree (ADR-053 §T3.1).
@@ -445,6 +452,21 @@ pub struct StateStore {
     /// Allowed to submit `ArchivalRecordRenew` without being Active validators.
     archival_renewers: std::collections::BTreeSet<[u8; 32]>,
 
+    // ── Hybrid signatures (ADR-088) ──────────────────────────────────────────
+    /// Classical (ECDSA P-384) key per validator, the second half of its
+    /// composite consensus signature. Registered with
+    /// `ValidatorRegisterClassicalKey` from rules version 5; registering
+    /// again replaces it.
+    classical_keys: HashMap<[u8; 32], pqc_types::ValidatorClassicalKey>,
+    /// Cached leaf hash per classical key, domain `VIPER-CLASSICAL-KEYS-V1`.
+    classical_key_leaf_hashes: HashMap<[u8; 32], [u8; 32]>,
+    /// Height of the first block executed under rules version 6, from
+    /// which consensus messages are composite. `None` before. State, and
+    /// in the state root from that block on: a vote is judged by the rules
+    /// of its own height (equivocation evidence arrives later than the
+    /// votes it shows).
+    hybrid_consensus_since: Option<u64>,
+
     // ── Governance-scheduled software upgrades (ADR-031) ─────────────────────
     /// Pending binary upgrades voted through governance.  Keyed by proposal_id.
     /// Each entry is checked against `BlockHeader.timestamp` at its
@@ -495,6 +517,21 @@ pub struct StateStore {
     hash_registry: HashMap<u8, HashEntry>,
     /// Cached leaf hash per hash-registry entry.
     hash_registry_leaf_hashes: HashMap<u8, [u8; 32]>,
+}
+
+/// Why a validator has no key to verify a consensus message against
+/// ([`StateStore::consensus_verification_key`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ConsensusKeyError {
+    #[error("not a registered validator")]
+    NotAValidator,
+    #[error(
+        "no classical key registered: from rules version 6 consensus messages are composite \
+         (ML-DSA-65 + ECDSA P-384) and this validator cannot sign"
+    )]
+    ClassicalKeyMissing,
+    #[error("consensus algorithm {0:?} has no composite: from rules version 6 the consensus key must be ML-DSA-65")]
+    NoCompositeForAlgorithm(AlgId),
 }
 
 mod state_merkle;
@@ -607,6 +644,9 @@ impl StateStore {
             archival_signer_set: std::collections::BTreeSet::new(),
             archival_threshold_m_of_n: None,
             archival_renewers: std::collections::BTreeSet::new(),
+            classical_keys: HashMap::new(),
+            classical_key_leaf_hashes: HashMap::new(),
+            hybrid_consensus_since: None,
         }
     }
 
@@ -1063,9 +1103,17 @@ impl StateStore {
         let limit = stake_weighted_activation_limit(active_stake, churn);
 
         let ordered = self.validator_candidates_ordered();
+        // Rules version 6 (ADR-088): a candidate that cannot sign a
+        // composite consensus message would count towards the quorum and
+        // never vote. It waits, without holding up the ones behind it,
+        // until its classical key is registered.
+        let hybrid = pqc_types::hybrid_consensus(self.rules_version);
         let mut candidates: Vec<Address> = Vec::new();
         let mut accumulated: u128 = 0;
         for operator in ordered {
+            if hybrid && !self.validator_ready_for_hybrid(&operator) {
+                continue;
+            }
             let Some(record) = self.validators.get(&operator.0) else {
                 continue;
             };
@@ -1468,6 +1516,134 @@ impl StateStore {
         self.archival_keys.insert(addr_bytes, key);
     }
 
+    // ── Hybrid signatures (ADR-088) ──────────────────────────────────────────
+
+    /// The classical key a validator registered, if any.
+    pub fn get_classical_key(
+        &self,
+        operator: &Address,
+    ) -> Option<&pqc_types::ValidatorClassicalKey> {
+        self.classical_keys.get(&operator.0)
+    }
+
+    /// Insert or replace a validator's classical key. Used by the
+    /// registration transaction and by checkpoint restore.
+    pub fn insert_classical_key(&mut self, key: pqc_types::ValidatorClassicalKey) {
+        let leaf = compute_classical_key_leaf_hash(&key);
+        let operator = key.operator;
+        self.classical_key_leaf_hashes.insert(operator, leaf);
+        self.classical_keys.insert(operator, key);
+    }
+
+    /// Is `classical_pk` registered by a validator other than `operator`?
+    pub fn classical_key_in_use_by_another(&self, operator: &Address, classical_pk: &[u8]) -> bool {
+        self.classical_keys.values().any(|k| {
+            k.operator != operator.0
+                && (k.classical_pk == classical_pk
+                    || k.retired.iter().any(|(pk, _)| pk == classical_pk))
+        })
+    }
+
+    /// All classical keys, by operator address.
+    pub fn classical_keys_in_order(&self) -> Vec<&pqc_types::ValidatorClassicalKey> {
+        let mut keys: Vec<&pqc_types::ValidatorClassicalKey> =
+            self.classical_keys.values().collect();
+        keys.sort_by_key(|k| k.operator);
+        keys
+    }
+
+    /// Height of the first block under rules version 6, if it was executed.
+    pub fn hybrid_consensus_since(&self) -> Option<u64> {
+        self.hybrid_consensus_since
+    }
+
+    /// Restore [`Self::hybrid_consensus_since`] from a checkpoint.
+    pub fn restore_hybrid_consensus_since(&mut self, height: Option<u64>) {
+        self.hybrid_consensus_since = height;
+    }
+
+    /// Were the consensus messages of `height` composite on this chain?
+    pub fn hybrid_consensus_at(&self, height: u64) -> bool {
+        self.hybrid_consensus_since
+            .is_some_and(|since| height >= since)
+    }
+
+    /// Can `operator` sign consensus messages under rules version 6: an
+    /// ML-DSA-65 consensus key and a registered classical key.
+    pub fn validator_ready_for_hybrid(&self, operator: &Address) -> bool {
+        self.consensus_verification_key(operator, true).is_ok()
+    }
+
+    /// The keys a vote of `operator` at a hybrid height may have been
+    /// signed with: the current composite key and the composites of the
+    /// classical keys it replaced. For equivocation evidence only.
+    pub fn hybrid_evidence_keys(&self, operator: &Address) -> Vec<pqc_crypto::PublicKey> {
+        let Ok(current) = self.consensus_verification_key(operator, true) else {
+            return Vec::new();
+        };
+        let mut keys = vec![current];
+        if let (Some(record), Some(classical)) = (
+            self.validators.get(&operator.0),
+            self.classical_keys.get(&operator.0),
+        ) {
+            for (retired_pk, _) in &classical.retired {
+                if let Ok(bytes) = pqc_crypto::composite::composite_public_key_join(
+                    &record.consensus_pk,
+                    retired_pk,
+                ) {
+                    keys.push(pqc_crypto::PublicKey {
+                        alg_id: classical.composite_alg_id,
+                        bytes,
+                    });
+                }
+            }
+        }
+        keys
+    }
+
+    /// The key a consensus message of `operator` is verified against:
+    /// its ML-DSA consensus key, or, when `hybrid`, the composite of that
+    /// key and the registered classical key. `hybrid` is
+    /// `pqc_types::hybrid_consensus(rules of the message's height)`.
+    ///
+    /// Under the hybrid rule there is no fallback: a validator without a
+    /// classical key, or with a consensus algorithm the composite is not
+    /// defined for, has no key, and nothing it signs is valid.
+    pub fn consensus_verification_key(
+        &self,
+        operator: &Address,
+        hybrid: bool,
+    ) -> Result<pqc_crypto::PublicKey, ConsensusKeyError> {
+        let record = self
+            .validators
+            .get(&operator.0)
+            .ok_or(ConsensusKeyError::NotAValidator)?;
+        if !hybrid {
+            return Ok(pqc_crypto::PublicKey {
+                alg_id: record.consensus_alg_id,
+                bytes: record.consensus_pk.clone(),
+            });
+        }
+        if record.consensus_alg_id != AlgId::MlDsa65 {
+            return Err(ConsensusKeyError::NoCompositeForAlgorithm(
+                record.consensus_alg_id,
+            ));
+        }
+        let classical = self
+            .classical_keys
+            .get(&operator.0)
+            .ok_or(ConsensusKeyError::ClassicalKeyMissing)?;
+        let bytes = pqc_crypto::composite::composite_public_key_join(
+            &record.consensus_pk,
+            &classical.classical_pk,
+        )
+        .map_err(|_| ConsensusKeyError::ClassicalKeyMissing)?;
+        Ok(pqc_crypto::PublicKey {
+            alg_id: classical.composite_alg_id,
+            bytes,
+        })
+    }
+
     /// Returns true if `addr` is an archival signer.
     ///
     /// Membership rule: if the explicit `archival_signer_set` is non-empty,
@@ -1541,6 +1717,12 @@ impl StateStore {
             self.archival_keys.values().collect();
         keys.sort_by_key(|k| k.operator);
         keys
+    }
+
+    /// Jump to a height, for tests of rules that count blocks.
+    #[cfg(test)]
+    pub(crate) fn set_block_height_for_test(&mut self, height: u64) {
+        self.block_height = height;
     }
 
     pub fn block_height(&self) -> u64 {
@@ -1633,8 +1815,27 @@ impl StateStore {
 
     /// Tell the store under which rules the next transactions are applied.
     /// Called once per block, before its first transaction.
+    ///
+    /// The two state changes that come with a rules version and not with a
+    /// transaction happen here, at the first block of that version, on
+    /// every node that executes it (ADR-088):
+    ///
+    /// - from version 5 the algorithm registry holds the composite
+    ///   ML-DSA-65 + ECDSA P-384 entry;
+    /// - from version 6 the state records the height of that first block
+    ///   ([`Self::hybrid_consensus_since`]).
+    ///
+    /// Both are in the state root from that block on and in none before.
     pub fn set_rules_version(&mut self, rules_version: u16) {
         self.rules_version = rules_version;
+        if rules_version >= pqc_types::RULES_VERSION_V5
+            && !self.alg_entry_registered(AlgId::MlDsa65EcdsaP384.as_u16())
+        {
+            self.insert_alg_entry(pqc_crypto::registry::composite_mldsa65_ecdsa_p384_entry());
+        }
+        if pqc_types::hybrid_consensus(rules_version) && self.hybrid_consensus_since.is_none() {
+            self.hybrid_consensus_since = Some(self.block_height.saturating_add(1));
+        }
     }
 
     /// Rules version 4 (ADR-078): at a height that is a multiple of
@@ -1866,6 +2067,20 @@ impl StateStore {
         archival_key_leaves.sort_by_key(|(addr, _)| *addr);
         for (addr, leaf) in &archival_key_leaves {
             visit(StateCategory::ArchivalKey, *addr, *leaf);
+        }
+
+        // category 0x12: classical keys of validators (sort by 32-byte address) — ADR-088
+        let mut classical_key_leaves: Vec<(&[u8; 32], &[u8; 32])> =
+            self.classical_key_leaf_hashes.iter().collect();
+        classical_key_leaves.sort_by_key(|(addr, _)| *addr);
+        for (addr, leaf) in &classical_key_leaves {
+            visit(StateCategory::ClassicalKey, *addr, *leaf);
+        }
+
+        // category 0x13: first height of hybrid consensus (singleton, from
+        // rules version 6) — ADR-088. The payload is the 8-byte height.
+        if let Some(since) = self.hybrid_consensus_since {
+            visit(StateCategory::HybridConsensus, b"", &since.to_be_bytes());
         }
     }
 

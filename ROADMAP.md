@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-7` (release v0.10.0, TEST network)
+## Now — `viper-testnet-7` (release v0.15.0, TEST network)
 
 `viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
 the last network born from a new genesis because of an incompatible release. v0.5.0 is not
@@ -92,7 +92,7 @@ Since v0.3.0 the release build has the chain's test coins switched on
 validator registration with a bond and slashing; the faucet hands out the coins for free. They
 have no value.
 
-Four validators on four machines (rules version 3, two-phase agreement, since block 2 500; the
+Four validators on four machines (rules version 3, two-phase agreement, since block 2 500; rules version 4, admission of validators through a candidate queue, since block 4 000; the
 fourth validator since block 2 689), all run by the author, one public seed reachable over **QUIC** (primary) and
 TCP/TLS 1.3, both with X25519MLKEM768; a full node serving the read API. Anyone can join
 as a `full` node with `scripts/join-testnet.sh`. Next: external `full`/`rpc` nodes; validator

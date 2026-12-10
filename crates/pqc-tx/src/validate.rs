@@ -380,6 +380,9 @@ fn sigverify_fee_for_alg(alg_id: AlgId, params: &FeeParams, registry_min_fee: u6
         // SHA2-128s arm was listed and the SHAKE sets fell through to
         // Standard, pricing a 16-30 KB hash-based signature like ML-DSA.
         SlhDsaSha2128s | SlhDsaShake128s | SlhDsaShake192s | SlhDsaShake256s => SigClass::Premium,
+        // Composite ML-DSA-65 + ECDSA P-384 (ADR-088): the P-384 verification
+        // costs about as much as an SLH-DSA one, many times an ML-DSA one.
+        MlDsa65EcdsaP384 => SigClass::Premium,
         // KEM identifiers never sign; the registry rejects them long before
         // a fee is computed.
         MlKem768 => SigClass::Standard,

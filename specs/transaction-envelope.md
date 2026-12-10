@@ -188,8 +188,11 @@ Identifies the signature algorithm used to produce `signature`.
 | `0x0011` | FN-DSA-padded-1024 | future FIPS 206, NIST L5 — monitored |
 | `0x0020` | SLH-DSA-SHA2-128s | FIPS 205, NIST L1 — restricted use |
 | `0x0021` | SLH-DSA-SHA2-192s | FIPS 205, NIST L3 — restricted use |
+| `0x0030` | ML-DSA-65 + ECDSA P-384 (composite) | FIPS 204 with FIPS 186-5; valid only if both verify. Known from rules version 5 (ADR-088) |
 | `0x0000`, `0x8000–0xFFFF` | reserved | MUST NOT be used |
 
+- `0x0030` is in the algorithm registry of the state from the first block of rules version 5. Before it, a transaction signed with it is rejected like any unknown algorithm. The signature is 3 405 bytes: `ML-DSA-65 signature (3309) || r (48) || s (48)`, `s` in the lower half of the group order; both halves sign the message representative of `id-MLDSA65-ECDSA-P384-SHA512` computed over the transaction preimage of §7 (SPEC-ACCOUNT-001 §6.3.1). Its signature-verification fee is the premium class.
+- A transaction signed with ML-DSA alone stays valid under every rules version: hybrid signatures are required of validators from rules version 6, and are a choice for accounts (ADR-088 point 5).
 - Nodes MUST reject transactions using a `sig_alg_id` that is not recognized or whose `lifecycle_status` is `deprecated` or `banned`
 - Nodes SHOULD warn on transactions using a `sig_alg_id` with `lifecycle_status = discouraged` and MAY require a higher minimum fee (per Algorithm Registry `min_fee`)
 

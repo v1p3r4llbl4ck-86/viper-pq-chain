@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v5"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V4;
-/// With `test-rules-v5` the build also knows a version 5 that changes
+#[cfg(not(feature = "test-rules-v7"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V6;
+/// With `test-rules-v7` the build also knows a version 7 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v5")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 5;
+#[cfg(feature = "test-rules-v7")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 7;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -52,6 +52,29 @@ pub const RULES_VERSION_V3: u16 = 3;
 /// registration order, under the churn limit. Up to version 3 any bond
 /// above zero was enough and the validator was active from the next block.
 pub const RULES_VERSION_V4: u16 = 4;
+
+/// Rules version 5 — classical keys (ADR-088). The composite signature
+/// ML-DSA-65 + ECDSA P-384 (`AlgId::MlDsa65EcdsaP384`) enters the algorithm
+/// registry, so accounts can hold and sign with composite keys, and a
+/// validator can register the P-384 key that will stand next to its ML-DSA
+/// consensus key (`ValidatorRegisterClassicalKey`). Consensus messages are
+/// signed as before. Up to version 4 the algorithm and the transaction do
+/// not exist.
+pub const RULES_VERSION_V5: u16 = 5;
+
+/// Rules version 6 — hybrid consensus signatures (ADR-088). Proposals,
+/// prevotes, precommits (and so the commit signatures of a block),
+/// light-client attestations and the votes inside equivocation evidence
+/// are composite signatures: ML-DSA-65 **and** ECDSA P-384 with the key
+/// the validator registered under version 5. A consensus message with an
+/// ML-DSA signature alone is invalid. Up to version 5 they carry ML-DSA
+/// alone.
+pub const RULES_VERSION_V6: u16 = 6;
+
+/// Are consensus messages composite under `rules_version` (ADR-088)?
+pub fn hybrid_consensus(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V6
+}
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
 /// in nanoseconds. A value below it is not a nanosecond clock reading (a
@@ -298,6 +321,14 @@ impl UpgradeSchedule {
             .map_or(RULES_VERSION_V1, |u| u.rules_version)
     }
 
+    /// The height at which `rules_version` comes into force, if scheduled.
+    pub fn activation_height_of(&self, rules_version: u16) -> Option<u64> {
+        self.upgrades
+            .iter()
+            .find(|u| u.rules_version == rules_version)
+            .map(|u| u.activation_height)
+    }
+
     /// The first upgrade that activates after `height`, if one is scheduled.
     pub fn next_after(&self, height: u64) -> Option<Upgrade> {
         self.upgrades
@@ -332,8 +363,10 @@ impl UpgradeSchedule {
 /// human-readable mirror and a test fails when they differ.
 ///
 /// A network listed here ignores any schedule in the node configuration.
-pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] =
-    &[("viper-testnet-7", &[(2, 2_400), (3, 2_500), (4, 4_000)])];
+pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
+    "viper-testnet-7",
+    &[(2, 2_400), (3, 2_500), (4, 4_000), (5, 13_600), (6, 15_100)],
+)];
 
 /// The compiled-in schedule of `chain_id`, if it is a public network.
 pub fn builtin_schedule(chain_id: &str) -> Option<UpgradeSchedule> {
@@ -440,28 +473,35 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v5"))]
+    #[cfg(not(feature = "test-rules-v7"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
-            UpgradeSchedule::new(vec![up(2, 100), up(3, 200), up(4, 300), up(5, 400)]),
+            UpgradeSchedule::new(vec![
+                up(2, 100),
+                up(3, 200),
+                up(4, 300),
+                up(5, 400),
+                up(6, 500),
+                up(7, 600)
+            ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 5,
-                supported: 4
+                rules_version: 7,
+                supported: 6
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v5"))]
+    #[cfg(not(feature = "test-rules-v7"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 5),
+            s.check_header(50, 7),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 5,
-                supported: 4
+                found: 7,
+                supported: 6
             })
         );
         assert_eq!(

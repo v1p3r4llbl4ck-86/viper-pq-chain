@@ -194,3 +194,33 @@ pub fn phase1_registry() -> Vec<AlgEntry> {
         },
     ]
 }
+
+/// Registry entry of the composite ML-DSA-65 + ECDSA P-384 signature
+/// (ADR-088). It is **not** part of [`phase1_registry`]: a network gets it
+/// when rules version 5 starts (`pqc_state::StateStore::set_rules_version`),
+/// so that every state root before that height is what it always was.
+///
+/// Premium class: a composite verification costs about five times an
+/// ML-DSA-65 one (the P-384 verification dominates); there is no class
+/// between standard and premium, and the higher one is the safe side.
+///
+/// **Consensus-critical**: like every entry, its fields are absorbed into
+/// the state root from the activation height on.
+pub fn composite_mldsa65_ecdsa_p384_entry() -> AlgEntry {
+    AlgEntry {
+        alg_id: AlgId::MlDsa65EcdsaP384,
+        spec_ref: std::borrow::Cow::Borrowed("FIPS 204 + FIPS 186-5 (composite, ADR-088)"),
+        pk_size: crate::composite::COMPOSITE_MLDSA65_ECDSA_P384_PK_LEN,
+        sig_size: crate::composite::COMPOSITE_MLDSA65_ECDSA_P384_SIG_LEN,
+        sig_class: Some(SigClass::Premium),
+        min_fee: 0,
+        lifecycle: Lifecycle::Active,
+        // On the scale of the ML-DSA-65 figure above (55 000/s): a
+        // composite verification measured 0.207 of the ML-DSA-65 rate on
+        // the build machine (2026-12-10, `composite::tests::
+        // verifications_per_second`; the P-384 verification dominates).
+        // The value is part of the registry leaf of the state: it does
+        // not change after a network has activated rules version 5.
+        benchmark_verify_per_sec: 11_400,
+    }
+}

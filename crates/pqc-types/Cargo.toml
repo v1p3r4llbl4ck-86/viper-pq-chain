@@ -19,6 +19,9 @@ ciborium.workspace = true
 # from deploy/ansible/files/genesis-viper-research-1.json at test runtime,
 # so any drift in either the JSON or the pinned const surfaces here.
 serde_json = "1"
+# SHA-256 of the test vectors the SDKs share with `attestation_lt` (the SDK
+# tests state the digest of the long ones).
+sha2 = "0.11"
 
 [features]
 ## Default feature set. Enables `token_economics` for backward compatibility
@@ -31,7 +34,7 @@ serde = ["dep:serde", "pqc-crypto/serde"]
 ## Test only: the build also applies rules version 2, which changes nothing
 ## but the header version. It exists to exercise an upgrade boundary
 ## (`upgrade.rs`). Never part of a release build.
-test-rules-v5 = []
+test-rules-v7 = []
 
 ## Token economics: scope in pqc-types is currently NARROW — only the
 ## `churn::validator_stake_weight` accessor and any future stake-bond payload

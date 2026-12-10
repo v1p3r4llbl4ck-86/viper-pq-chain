@@ -309,6 +309,154 @@ describe("FeeCalculator", () => {
   });
 });
 
+describe("lists (ADR-085)", () => {
+  const TX = {
+    tx_hash: H,
+    block_height: 11702,
+    tx_index: 0,
+    sender: A,
+    msg_type: 259,
+    op_type: "AttestationCreateLt",
+    status: "finalized",
+  };
+  const page = (items: unknown[], next: string | null = null) => ({
+    data: items,
+    meta: {
+      pagination: { limit: 2, next_cursor: next, has_more: next !== null },
+      index: { first_height: 1, height: 11710 },
+    },
+  });
+
+  test("listTransactions sends filters and reads the page", async () => {
+    const calls: Call[] = [];
+    const p = await client(page([TX], "c1-41"), 200, calls).listTransactions(
+      { sender: A.toUpperCase(), height: 11702 },
+      { limit: 2, cursor: "c1-43" }
+    );
+    expect(calls[0].url).toBe(
+      `https://node.example/v1/txs?sender=${A}&height=11702&limit=2&cursor=c1-43`
+    );
+    expect(p.nextCursor).toBe("c1-41");
+    expect([p.limit, p.firstHeight, p.indexHeight]).toEqual([2, 1, 11710]);
+    expect(p.items[0]).toEqual({
+      txHash: H,
+      blockHeight: 11702,
+      txIndex: 0,
+      sender: A,
+      msgType: 259,
+      opType: "AttestationCreateLt",
+      status: "finalized",
+    });
+  });
+
+  test("a list without arguments has no query", async () => {
+    const calls: Call[] = [];
+    const p = await client(page([]), 200, calls).listTransactions();
+    expect(calls[0].url).toBe("https://node.example/v1/txs");
+    expect(p.items).toEqual([]);
+    expect(p.nextCursor).toBeNull();
+  });
+
+  test("iterTransactions follows the cursor through an empty page", async () => {
+    const pages = [page([TX], "c1-9"), page([], "c1-4"), page([TX, TX])];
+    const urls: string[] = [];
+    const fake = (async (url: string) => {
+      urls.push(url);
+      const text = JSON.stringify(pages[urls.length - 1]);
+      return { ok: true, status: 200, text: async () => text } as Response;
+    }) as unknown as typeof fetch;
+    const c = new ViperClient({ baseUrl: "https://node.example", fetch: fake });
+    const got = [];
+    for await (const tx of c.iterTransactions({ msgType: 259 }, 2)) got.push(tx);
+    expect(got).toHaveLength(3);
+    expect(urls[0]).not.toContain("cursor");
+    expect(urls[1]).toContain("cursor=c1-9");
+    expect(urls[2]).toContain("cursor=c1-4");
+    expect(urls.every((u) => u.includes("msg_type=259") && u.includes("limit=2"))).toBe(true);
+  });
+
+  test("listAttestations", async () => {
+    const calls: Call[] = [];
+    const item = {
+      attestation_id: H,
+      attester: A,
+      subject: A,
+      attestation_type: 1,
+      content_hash: H,
+      schema_id: H,
+      metadata_hash: null,
+      anchor_height: 77,
+      status: "active",
+    };
+    const p = await client(page([item]), 200, calls).listAttestations({
+      attester: A,
+      attestationType: 1,
+      status: "active",
+    });
+    expect(calls[0].url).toBe(
+      `https://node.example/v1/attestations?attester=${A}&attestation_type=1&status=active`
+    );
+    expect(p.items[0].anchorHeight).toBe(77);
+    const got = [];
+    for await (const a of client(page([item, item])).iterAttestations()) got.push(a);
+    expect(got).toHaveLength(2);
+  });
+
+  test("list arguments are checked before the request", async () => {
+    const calls: Call[] = [];
+    const c = client(page([]), 200, calls);
+    await expect(c.listTransactions({}, { limit: 0 })).rejects.toThrow();
+    await expect(c.listTransactions({ sender: "abc" })).rejects.toThrow();
+    await expect(c.listTransactions({ height: -1 })).rejects.toThrow();
+    await expect(c.listAttestations({ status: "expired" as never })).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
+  test("an unavailable list index is a 503 with its code", async () => {
+    const body = { error: { code: "LIST_INDEX_UNAVAILABLE", message: "run pqcd lists reindex" } };
+    await expect(client(body, 503).listTransactions()).rejects.toMatchObject({
+      statusCode: 503,
+      code: "LIST_INDEX_UNAVAILABLE",
+    });
+  });
+
+  test("proof anchor", async () => {
+    const a = await client({
+      data: {
+        anchor_id: H,
+        claimer: A,
+        claim_type: 1,
+        claim_type_name: "ownership",
+        asset_id_hash: H,
+        proof_hash: H,
+        schema_id: null,
+        anchor_height: 10350,
+      },
+    }).getProofAnchor(H);
+    expect([a.claimTypeName, a.anchorHeight, a.schemaId]).toEqual(["ownership", 10350, null]);
+  });
+
+  test("governance parameters with and without token state", async () => {
+    const body = {
+      height: 11710,
+      rules_version: 4,
+      algorithms: [],
+      hashes: [{ hash_id: 1, lifecycle: "active" }],
+      slashing_verifiers: [],
+      pending_upgrades: [],
+      last_changed_by: { "algorithm:2": H },
+    };
+    const shown = await client({
+      data: { ...body, block_gas_limit: "30000000", burn_rate_bps: 5000 },
+    }).getGovernanceParameters();
+    expect([shown.rulesVersion, shown.blockGasLimit, shown.burnRateBps]).toEqual([4, 30000000n, 5000]);
+    expect(shown.lastChangedBy).toEqual({ "algorithm:2": H });
+    const hidden = await client({ data: body }).getGovernanceParameters();
+    expect(hidden.blockGasLimit).toBeNull();
+    expect(hidden.burnRateBps).toBeNull();
+  });
+});
+
 describe("utils", () => {
   test("base64", () => {
     expect(bytesToBase64(new Uint8Array([]))).toBe("");

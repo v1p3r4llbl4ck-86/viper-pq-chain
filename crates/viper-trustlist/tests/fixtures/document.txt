@@ -1,0 +1,1 @@
+A document signed for the tests of the trusted lists.

@@ -41,6 +41,7 @@ One JSON object (RFC 8259), UTF-8. Conventions:
 - a field marked `?` is omitted when absent; unknown fields are ignored;
 - algorithm ids are the numbers of the algorithm registry: `2` ML-DSA-65,
   `3` ML-DSA-87, `33` (0x0021) SLH-DSA-SHAKE-192s, `34` SLH-DSA-SHAKE-256s
+  `48` (0x0030) the composite ML-DSA-65 + ECDSA P-384 of rules version 6
   (`specs/transaction-envelope.md` §5a has the whole table).
 
 ```
@@ -62,7 +63,8 @@ One JSON object (RFC 8259), UTF-8. Conventions:
 | `NETWORK` | `chain_id`: string · `fork_version`: u32 · `genesis_validators`: array of `{ address: hex32, consensus_alg_id: u16, consensus_pk: hex, node_id?: string, bond?: any }` · `rules_schedule`: array of `{ rules_version: u16, activation_height: u64 }` |
 | `BLOCK` | `header`: `{ header_version: u16, height: u64, prev_hash: hex32, state_root: hex32, tx_root: hex32, timestamp: u64, proposer: hex, extension_root: hex32 }` · `tx_hashes`: array of hex32, in block order · `commit_signatures`: array of `{ validator_address: hex32, sig_alg_id: u16, round: u32, signature: hex }` |
 | `WITNESS` | `leaf_count`: u64 · `first_index`: u64 · `leaves`: array of `{ category: u8, sort_key: hex, leaf_hash: hex }` · `left`: array of hex32 · `right`: array of hex32 |
-| `VALIDATORS` | `records`: array of `VALIDATOR`, every validator record of the state whatever its status, ascending by `operator` · `witness`: `WITNESS` |
+| `VALIDATORS` | `records`: array of `VALIDATOR`, every validator record of the state whatever its status, ascending by `operator` · `witness`: `WITNESS` · `classical_keys`?: `{ records: array of CLASSICAL_KEY, witness: WITNESS }`, every classical key record of the state (rules version 5 and later, ADR-088), ascending by `operator` |
+| `CLASSICAL_KEY` | `operator`: hex32 · `composite_alg_id`: u16 (`48`) · `classical_pk`: hex, 97 bytes · `registered_at_height`: u64 · `retired`?: array of `{ classical_pk: hex, retired_at_height: u64 }`, the keys it replaced, oldest first |
 | `VALIDATOR` | `operator`: hex32 · `node_id`: string · `consensus_alg_id`: u16 · `consensus_pk`: hex · `self_bond`: decimal string · `status`: `candidate`, `active`, `jailed`, `unbonding` or `exited` · `unbonding_start_height?`: u64, present exactly when the status is `unbonding` · `registered_height`: u64 · `tombstoned`: bool |
 | `ACCOUNT` | `address`: hex32 · `balance`: decimal string · `nonce`: u64 · `keys`: array of `{ alg_id: u16, key_version: u32, valid_from_height: u64, status: "pending", "active" or "revoked", allowed_tx_types: u32, public_key: hex }` · `policy_version`: u32 · `policy_hash?`: hex32 · `verifier_template_id`: u16 · `auth_data`: hex |
 | `ATTESTATION` | `attestation_id`, `attester`, `subject`: hex32 · `attestation_type`: u16 · `content_hash`, `schema_id`: hex32 · `metadata_hash?`: hex32 · `anchor_height`: u64 · `expires_at_height?`: u64 · `status`: `active` or `revoked` · `revocation?`: `{ revoked_at_height: u64, revoker: hex32, revocation_reason_hash?: hex32 }` · `long_term?`: `{ fingerprint_alg: "sha3-384", "sha-384", "sha3-512" or "sha-512", fingerprint: hex, sig_alg_id: u16, sig_key_version: u32, cosig_alg_id: u16, cosig_key_version: u32 }` |
@@ -123,6 +125,16 @@ verifies.
 The message given to ML-DSA is that 32-byte value, with an empty context
 string.
 
+**From rules version 6** (`header_version ≥ 6`, ADR-088) a commit signature
+has `sig_alg_id = 48` and is 3 405 bytes, `mldsa (3309) || r (48) || s (48)`.
+With `V` the 32-byte value above and
+`M' = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA65-ECDSA-P384-SHA512" || 0x00 || SHA-512(V)`,
+it is valid when **both** hold: ML-DSA-65 verifies `mldsa` over `M'` with the
+context string `COMPSIG-MLDSA65-ECDSA-P384-SHA512` under the signer's
+consensus key, and ECDSA P-384 with SHA-384 verifies (`r`, `s`), `s` at most
+half the group order, over `M'` under the signer's classical key
+(`specs/account-keyset-registry.md` §6.3.1).
+
 ### State tree
 
 The state after a block is a list of leaves in a fixed order, folded into
@@ -144,6 +156,7 @@ witness, where they are opaque):
 | `1` | account | address (32 bytes) | account leaf hash |
 | `2` | attestation | attestation id (32 bytes) | attestation leaf hash |
 | `7` | validator | operator address (32 bytes) | validator leaf hash |
+| `18` (0x12) | classical key of a validator | operator address (32 bytes) | classical key leaf hash |
 
 **Account leaf hash** = `F("PQC-ACCOUNT-LEAF-V1"; address, u128be(balance),
 u64be(nonce), n64(number of keys), KEY..., u32be(policy_version),
@@ -171,6 +184,11 @@ tombstoned)`. `status` is one byte: `0` candidate, `1` active, `2` jailed, `3`
 unbonding, `4` exited. The bracketed chunk is there exactly when the status is
 unbonding; a record with an unbonding start height and another status, or
 unbonding without one, is invalid. `tombstoned` is one byte, `0` or `1`.
+
+**Classical key leaf hash** = `F("VIPER-CLASSICAL-KEYS-V1"; operator,
+u16be(composite_alg_id), n64(len(classical_pk)), classical_pk,
+u64be(registered_at_height), n64(number of retired keys), RETIRED...)`, each
+`RETIRED` being two chunks: `classical_pk, u64be(retired_at_height)`.
 
 Every element between `;` and `)` above is one chunk.
 
@@ -254,6 +272,18 @@ commit signature; no validator signs twice; every signer is in `S`; **every**
 signature verifies (ML-DSA, with the signer's key in `S`) over the precommit
 value — or, only when `header_version < 3`, over the precommit value or the
 legacy commit value; the number of signatures is at least `floor(2n / 3) + 1`.
+When `header_version ≥ 6` every signature must be the composite of the
+previous section, under the signer's consensus key (which must be ML-DSA-65)
+and the classical key `S` has for it; a signer without a classical key in
+`S`, or a signature of another algorithm, fails the block.
+
+*Classical keys* of a `VALIDATORS` object: when `classical_keys` is present,
+its witness folds to the same `state_root` and shows the whole of category
+`0x12` (as for category 7), and each record hashes to its leaf. The set `S`
+is then (operator → algorithm, public key, classical key or none). When it is
+absent the set has no classical keys: right for every state before rules
+version 5, and a file that leaves the keys out of a later state fails at the
+quorum of the first block of version 6, because no signer has a key.
 
 The set that signs block `X` is the set of active validators in the state
 after block `X - 1` (the genesis validators for block 1): a block is decided

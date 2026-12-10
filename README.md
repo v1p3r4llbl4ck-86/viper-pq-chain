@@ -74,6 +74,7 @@ see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 | `crates/pqc-light-client` | sync-committee light client (SPEC-LIGHT-CLIENT-001) — verify headers without a node | Apache-2.0 |
 | `crates/viper-evidence` | offline verifier of evidence files (`viper-evidence-v1`, [specs/evidence.md](specs/evidence.md)): an attestation checked against the genesis validators with no node; external anchors of the chain (OpenTimestamps proofs, RFC 3161 time-stamps) checked offline | Apache-2.0 |
 | `crates/viper-export` | an evidence file written in formats other systems read ([specs/exports.md](specs/exports.md)): RFC 4998 evidence record, W3C verifiable credential (`application/vc+cose`, ML-DSA), IETF SCITT signed statement; and their offline verification | Apache-2.0 |
+| `crates/viper-trustlist` | EU trusted lists (ETSI TS 119 612) read and verified offline: the list of the lists and the national lists (XML signature, exclusive canonicalisation), the path from a signer certificate to a listed trust service and its status at a given time, OCSP and CRL answers ([specs/renewal.md](specs/renewal.md), ADR-086). Used by `pqcd renew --eu-trust`; no network code | Apache-2.0 |
 | `crates/pqc-keystore`, `pqc-tsa` | wallet keystore (SPEC-WALLET-001); RFC 3161 requests and offline verification of time-stamp tokens; reading of CMS `SignedData` (`.p7m`, `.p7s`, PDF signatures) for [renewal packages](specs/renewal.md) | Apache-2.0 |
 | `crates/pqc-consensus`, `pqc-state`, `pqc-mempool`, `pqc-p2p` | BFT consensus, Merkle state, admission, libp2p transport with ML-KEM-768 sessions | BUSL-1.1 |
 | `crates/pqcd` | the node binary: `devnet-serve`, `ceremony`, snapshots, cold storage, wallet; `pqcd print`: the QR on a printed document that points at the attestation of its digital original, and the page behind it ([docs/print-qr.md](docs/print-qr.md), [specs/print-qr.md](specs/print-qr.md)) | BUSL-1.1 |
@@ -90,6 +91,7 @@ see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 | Use | Algorithm | Notes |
 |---|---|---|
 | transactions, consensus | ML-DSA-65 (default), ML-DSA-87 | ML-DSA-44 allowed for transactions only (ADR-046) |
+| consensus from rules version 6; accounts that choose it, from version 5 | ML-DSA-65 **and** ECDSA P-384 as one composite signature (`alg_id 0x0030`) | valid only if both verify: the combination BSI and ANSSI recommend (ADR-088). In the code since v0.16.0; not in force on a network until its two heights are scheduled (`UPGRADES.md`) |
 | consensus fallback, archival overlay | SLH-DSA-SHAKE-192s, -256s | hash-based; priced ~60× higher per verification |
 | long-lived attestations | ML-DSA-65/87 **and** SLH-DSA-SHAKE-192s/256s, 384- or 512-bit fingerprint | two post-quantum signatures of different families, valid only if both verify; no classical algorithm (ADR-074) |
 | P2P transport | QUIC (primary) and TCP/TLS 1.3 (fallback) on libp2p, both with X25519MLKEM768 hybrid key exchange (`hybrid-kem-tls`); ML-KEM-768 sessions | gossip frames carry no classical signature (v0.5.0); the libp2p peer identity is still Ed25519 (R-14) |
@@ -115,6 +117,22 @@ curl -s http://127.0.0.1:26657/v1/network      # read-only API; `devnet-serve` a
 scripts/setup_local_devnet.sh          # installs configs/{producer,follower-a,follower-b}.json
 scripts/run_local_devnet.sh            # three `pqcd devnet-serve` processes
 ```
+
+### Without a terminal: `pqcd gui`
+
+For sealing and verifying documents there is a page in the browser, served by the binary on
+this computer only (`127.0.0.1`), from v0.16.0:
+
+```sh
+pqcd wallet create --network viper-testnet-7   # once: asks a passphrase, shows 24 words to write down
+pqcd gui                                       # opens the browser
+```
+
+In the page: choose a PDF, see the cost, confirm with the passphrase, download the evidence
+file, the PDF with the QR and the QR image; verify a file against its evidence; renew a folder
+of signed documents. Keys and files stay on the computer; only fingerprints reach the network.
+What a seal proves and what it does not, in Italian and English: [docs/gui.md](docs/gui.md)
+(ADR-087).
 
 Node roles (ADR-069): `validator`, `sentry`, `full`, `rpc`, `archive`, `bootnode`, `single_node` —
 one word in `node.json`, in the Helm chart and in `pqcd ceremony`. `configs/roles/<role>.json`
@@ -153,6 +171,7 @@ test map, load-test baselines and fuzz harnesses.
 | [docs/operators/RUNBOOK.md](docs/operators/RUNBOOK.md), [docs/validator-onboarding.md](docs/validator-onboarding.md) | run and join |
 | [KNOWN-ISSUES.md](KNOWN-ISSUES.md), [ROADMAP.md](ROADMAP.md) | what is open, what is next |
 | [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md) | disclosure, contributions |
+| [docs/gui.md](docs/gui.md) | the graphical interface (`pqcd gui`), for people who do not use a terminal |
 | [docs/INDEX.md](docs/INDEX.md) | the full map of `docs/` |
 
 ## Security

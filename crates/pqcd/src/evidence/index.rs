@@ -62,7 +62,9 @@ const HANDOFF_PREFIX: &str = "handoff-";
 const HANDOFF_SUFFIX: &str = ".json";
 
 /// The part of a validator record a commit signature is checked against.
-type ActiveMember = ([u8; 32], u16, Vec<u8>);
+/// Operator, consensus algorithm, consensus key and, once registered, the
+/// classical key (ADR-088): what a commit signature is verified against.
+type ActiveMember = ([u8; 32], u16, Vec<u8>, Option<Vec<u8>>);
 
 /// Coverage metadata, as persisted in `meta.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +185,9 @@ fn active_set(state: &StateStore) -> Vec<ActiveMember> {
                 v.operator.0,
                 v.consensus_alg_id.as_u16(),
                 v.consensus_pk.clone(),
+                state
+                    .get_classical_key(&v.operator)
+                    .map(|k| k.classical_pk.clone()),
             )
         })
         .collect();
@@ -217,7 +222,32 @@ pub fn validator_set_proof(state: &StateStore, state_root: &[u8; 32]) -> Result<
             .map(ValidatorEntry::from)
             .collect(),
         witness: witness_to_evidence(&witness),
+        classical_keys: classical_keys_proof(state, state_root)?,
     })
+}
+
+/// The classical keys of the validators with their completeness witness,
+/// or `None` for a state that has none.
+fn classical_keys_proof(
+    state: &StateStore,
+    state_root: &[u8; 32],
+) -> Result<Option<viper_evidence::types::ClassicalKeysProof>> {
+    let keys = state.classical_keys_in_order();
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let witness = state.state_category_witness(StateCategory::ClassicalKey);
+    verify_state_category_witness(&witness, StateCategory::ClassicalKey as u8, state_root)
+        .map_err(|e| {
+            anyhow::anyhow!("classical-key witness does not fold to the state root: {e}")
+        })?;
+    Ok(Some(viper_evidence::types::ClassicalKeysProof {
+        records: keys
+            .into_iter()
+            .map(viper_evidence::types::ClassicalKeyEntry::from)
+            .collect(),
+        witness: witness_to_evidence(&witness),
+    }))
 }
 
 fn handoff_file_name(height: u64) -> String {

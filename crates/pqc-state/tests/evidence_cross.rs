@@ -340,9 +340,104 @@ fn validator_leaf_hashes_and_category_witness_agree() {
     );
 }
 
+/// The populated state under rules version 6 (ADR-088): the composite
+/// algorithm in the registry, the active validators with a classical key
+/// (one of them replaced once), the first hybrid height recorded.
+fn hybrid_store() -> StateStore {
+    let mut store = populated_store();
+    store.set_rules_version(pqc_types::RULES_VERSION_V5);
+    for (n, validator) in validators().iter().enumerate() {
+        let mut pk = vec![0x30 + n as u8; 97];
+        pk[0] = 0x04;
+        store.insert_classical_key(pqc_types::ValidatorClassicalKey {
+            operator: validator.operator.0,
+            composite_alg_id: AlgId::MlDsa65EcdsaP384,
+            classical_pk: pk,
+            registered_at_height: 40 + n as u64,
+            retired: if n == 0 {
+                vec![(vec![0x04; 97], 41), (vec![0x05; 97], 42)]
+            } else {
+                Vec::new()
+            },
+        });
+    }
+    store.set_rules_version(pqc_types::RULES_VERSION_V6);
+    store
+}
+
+#[test]
+fn classical_key_leaf_hashes_and_category_witness_agree() {
+    let store = hybrid_store();
+    let root = store.state_root();
+    assert_ne!(root, populated_store().state_root());
+    assert_eq!(
+        StateCategory::ClassicalKey as u8,
+        hashing::CATEGORY_CLASSICAL_KEY
+    );
+    let witness = store.state_category_witness(StateCategory::ClassicalKey);
+    let evidence_witness = to_evidence(&witness);
+    assert_eq!(
+        verify_category_witness(&evidence_witness, hashing::CATEGORY_CLASSICAL_KEY, &root),
+        Ok(())
+    );
+    let leaves: Vec<_> = witness
+        .leaves
+        .iter()
+        .filter(|l| l.category == hashing::CATEGORY_CLASSICAL_KEY)
+        .collect();
+    let keys = store.classical_keys_in_order();
+    assert_eq!(leaves.len(), keys.len());
+    assert_eq!(keys.len(), validators().len());
+    for (key, leaf) in keys.iter().zip(&leaves) {
+        let entry = viper_evidence::ClassicalKeyEntry::from(*key);
+        assert_eq!(leaf.sort_key.as_slice(), key.operator.as_slice());
+        assert_eq!(
+            hashing::classical_key_leaf_hash(&entry).as_slice(),
+            leaf.leaf_hash.as_slice(),
+            "classical key of {:02x?}",
+            key.operator
+        );
+        let json = serde_json::to_string(&entry).expect("encode");
+        let back: viper_evidence::ClassicalKeyEntry = serde_json::from_str(&json).expect("decode");
+        assert_eq!(back, entry);
+        // Any change to the record is a change of the leaf.
+        let mut other = entry.clone();
+        other.classical_pk.0[96] ^= 1;
+        assert_ne!(
+            hashing::classical_key_leaf_hash(&other),
+            hashing::classical_key_leaf_hash(&entry)
+        );
+        let mut other = entry.clone();
+        other.retired.push(viper_evidence::RetiredClassicalKey {
+            classical_pk: vec![0x04; 97].into(),
+            retired_at_height: 1,
+        });
+        assert_ne!(
+            hashing::classical_key_leaf_hash(&other),
+            hashing::classical_key_leaf_hash(&entry)
+        );
+    }
+    // A state without classical keys has an empty category, and the
+    // witness of that verifies too: "none" is a provable answer.
+    let none = populated_store();
+    let empty = none.state_category_witness(StateCategory::ClassicalKey);
+    assert!(empty
+        .leaves
+        .iter()
+        .all(|l| l.category != hashing::CATEGORY_CLASSICAL_KEY));
+    assert_eq!(
+        verify_category_witness(
+            &to_evidence(&empty),
+            hashing::CATEGORY_CLASSICAL_KEY,
+            &none.state_root()
+        ),
+        Ok(())
+    );
+}
+
 #[test]
 fn every_leaf_and_every_category_verifies_in_both_implementations() {
-    for store in [StateStore::new(), populated_store()] {
+    for store in [StateStore::new(), populated_store(), hybrid_store()] {
         let root = store.state_root();
         for category in [
             StateCategory::BlockHeight,
@@ -354,6 +449,8 @@ fn every_leaf_and_every_category_verifies_in_both_implementations() {
             StateCategory::FeeMarket,
             StateCategory::HashRegistry,
             StateCategory::ArchivalKey,
+            StateCategory::ClassicalKey,
+            StateCategory::HybridConsensus,
         ] {
             let witness = store.state_category_witness(category);
             assert_eq!(
@@ -400,6 +497,8 @@ fn category_of(id: u8) -> StateCategory {
         StateCategory::HashRegistry,
         StateCategory::ArchivalRecord,
         StateCategory::ArchivalKey,
+        StateCategory::ClassicalKey,
+        StateCategory::HybridConsensus,
     ]
     .into_iter()
     .find(|c| *c as u8 == id)

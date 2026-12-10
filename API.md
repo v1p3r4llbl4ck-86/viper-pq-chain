@@ -28,7 +28,7 @@ of the runtime surface (`crates/pqcd/src/node.rs`, `ApiConfig`):
 | Flag | Gates | Default in code | In `configs/roles/*.json` |
 |---|---|---|---|
 | `public_tx_submission` | `POST /v1/txs` | `true` | `true` for `full`, `rpc`, `sentry`, `archive`; `false` for `validator`, `bootnode` (and `single_node` by role default) |
-| `expose_token_state` | `/v1/accounts/{address}`, `/v1/accounts/{address}/attestations`, `/v1/fee-market` | `true` | `true` in the `full`, `rpc`, `sentry` and `archive` role configs; `false` for `validator` and `bootnode` |
+| `expose_token_state` | `/v1/accounts/{address}`, `/v1/accounts/{address}/attestations`, `/v1/fee-market`; also `GET /v1/evidence/{id}` (403 when off: the file carries the attester's account leaf) and the two fee parameters of `/v1/governance/parameters` | `true` | `true` in the `full`, `rpc`, `sentry` and `archive` role configs; `false` for `validator` and `bootnode` |
 | `expose_notary_routes` | `/api/credentials/*`, `/api/proofs/*` | `true` | `false` in every role config (the notary is a separate, private deployment) |
 | `expose_peer_addresses` | `GET /v1/peers` | `false` | `false` in every role config; off by default and blocked on the public host |
 
@@ -46,8 +46,12 @@ Runtime router (`pqcd devnet-serve`), always on:
 | GET | `/v1/status` | chain id, height, tip hash, state root, base fee |
 | GET | `/v1/blocks/{height}` | finalized block by height |
 | GET | `/v1/txs/{hash}` | finalized transaction lookup |
+| GET | `/v1/txs` | finalized transactions, latest first, paged (from v0.16.0; needs the list index) |
+| GET | `/v1/attestations` | attestations, latest first, paged (from v0.16.0; needs the list index) |
+| GET | `/v1/anchors/{anchor_id}` | proof anchor; the same answer as `/v1/proofs/{anchor_id}` (from v0.16.0) |
+| GET | `/v1/governance/parameters` | what governance can change, at the tip (from v0.16.0) |
 | GET | `/v1/attestations/{id}` | finalized attestation record |
-| GET | `/v1/evidence/{attestation_id}` | evidence file of an attestation, verifiable offline (node runtime only) |
+| GET | `/v1/evidence/{attestation_id}` | evidence file of an attestation, verifiable offline (node runtime only; 403 on a node with `expose_token_state` off) |
 | GET | `/v/{attestation_id}` | HTML: the verification page a printed QR opens ([specs/print-qr.md](specs/print-qr.md)) (node runtime only) |
 | GET | `/v1/proofs/{anchor_id}` | proof anchor (`anchor_id` = tx hash hex) |
 | GET | `/v1/validators` | validator set with `peer_id_hex` |
@@ -90,12 +94,11 @@ Read-only router (`pqcd api-serve`):
 | GET | `/v1/proofs/{anchor_id}` |
 | GET | `/v1/governance/receipts/{proposal_id}` |
 
-**Specified, not implemented** (documented in the specification below,
-no route in either router): `GET /v1/txs` (list), `GET /v1/attestations`
-(list), `GET /v1/anchors/{anchor_id}`, `GET /v1/governance/parameters`.
-`GET /v1/network` exists only on the read-only router (`pqcd api-serve`).
-`GET /v1/blocks/latest` is served by a running node (`pqcd devnet-serve`)
-since v0.4.1; before that it exists only on the read-only router. These are tracked in `KNOWN-ISSUES.md` D-07.
+Every route specified below has a route in the node runtime since v0.16.0
+(`KNOWN-ISSUES.md` D-07, closed). `GET /v1/network` and
+`GET /v1/governance/receipts/{proposal_id}` exist only on the read-only router
+(`pqcd api-serve`). `GET /v1/blocks/latest` is served by a running node
+(`pqcd devnet-serve`) since v0.4.1.
 
 ### GET /v1/status
 
@@ -116,6 +119,39 @@ Returns the current node status including chain identity, block position, and AI
 `base_fee` is the current AIMD adaptive base fee in venom (SPEC-FEE-002). Zero until the first block is committed.
 
 `fork_digest` is the signing-domain prefix of this chain (SPEC-TX-001 §6): four bytes derived from the genesis validator set, different on every network. A client needs it to sign anything the node will accept; `pqcd wallet` reads it from here. Published since v0.4.0, also by `GET /v1/network`.
+
+**Hybrid signatures (since v0.16.0, ADR-088).** `GET /v1/status` carries a `hybrid` object: who can sign once consensus signatures are composite (rules version 6), read from the state at the tip.
+
+```json
+"hybrid": {
+  "active": false,
+  "since_height": null,
+  "activation_height": 31000,
+  "classical_keys_accepted": true,
+  "validators": [
+    { "operator": "64-hex-chars", "node_id": "validator-1",
+      "classical_key_registered": true, "classical_pk": "194-hex-chars",
+      "registered_at_height": 30120, "ready": true }
+  ],
+  "active_validators": 4,
+  "ready_validators": 4,
+  "quorum": 3,
+  "quorum_ready": true,
+  "local": [
+    { "operator": "64-hex-chars", "classical_key_registered": true,
+      "keystore_holds_classical_key": true, "can_sign": true, "reason": null }
+  ],
+  "refusing_to_sign": false
+}
+```
+
+- `active`: the next block is built under rules version 6 or later; `since_height`: its first height on this chain, null before; `activation_height`: the height rules version 6 is scheduled at, null when it is not scheduled.
+- `classical_keys_accepted`: rules version 5 is in force, `ValidatorRegisterClassicalKey` is valid.
+- `validators`: the active validators, in address order. `ready` is true when the validator has a classical key and an ML-DSA-65 consensus key. `quorum` is the number of signatures a block needs; `quorum_ready` is `ready_validators ≥ quorum`. **A network must not reach `activation_height` with `quorum_ready` false.**
+- `local`: the validators this node signs for (empty on a node that is not a validator). `can_sign` is false when the key is not registered or the node's keystore does not hold its seed; `reason` then says which, and what to run.
+- `refusing_to_sign`: rules version 6 is in force and at least one local validator cannot sign. The node follows the chain and logs an error at every height.
+
+`pqcd wallet hybrid-status --node <url>` prints this as a table and exits 1 when `quorum_ready` is false or the node is refusing to sign. `GET /v1/validators/{address}` carries `classical_pk_hex` (null without a key); `GET /v1/accounts/{address}` carries `public_key` (hex) in each entry of `key_list`.
 
 ### GET /v1/fee-market
 
@@ -226,6 +262,7 @@ The evidence file of an attestation (`viper-evidence-v1`, [specs/evidence.md](sp
 | 200 | the evidence file | |
 | 400 | `{"error": "attestation_id must be 64 hex chars"}` | malformed id |
 | 404 | `{"error": "NOT_FOUND", "attestation_id": ...}` | no such attestation (also on a node that cannot build evidence) |
+| 403 | `{"error": "TOKEN_STATE_HIDDEN", "message": ...}` | the node has `api.expose_token_state` off (from v0.16.0). An evidence file proves the attester's keys with the whole account leaf, balance and nonce included, and a leaf cannot be cut without breaking the proof: ask a node that exposes token state |
 | 429 | `{"error": "RATE_LIMITED", "message": ...}` | per-IP limit, the counter of `POST /v1/txs` (`rate_limit` in `node.json`) |
 | 503 | `{"error": "EVIDENCE_UNAVAILABLE", "message": ...}` | the node's validator-set history does not reach back to genesis (run `pqcd evidence reindex <node.json>` with the node stopped), is a block behind (ask again), or a block it needs was pruned |
 | 500 | `{"error": "EVIDENCE_INCONSISTENT", "message": ...}` | state, chain store and index disagree; nothing is served |
@@ -534,22 +571,46 @@ The `data`/`meta` envelope below is the specified shape; the implemented routes 
 
 ### Pagination
 
-All list endpoints accept `?limit=N&offset=M` query parameters.
+The lists served from the list index (`GET /v1/txs`, `GET /v1/attestations`; ADR-085) are
+paged with a cursor, latest first.
 
-- `limit`: maximum results per response; default `50`; maximum `100`
-- `offset`: number of results to skip; default `0`
-- Responses include a `pagination` object in `meta`:
+- `limit`: items in a page; default `50`, **at most `100`** (a larger value is lowered to 100;
+  `0` or a non-number is a 400).
+- `cursor`: the `next_cursor` of the previous page. Opaque: do not build one.
+- `offset` is not supported (400): a position counted from the top moves with every block.
+- Any parameter the route does not know is a 400 (`INVALID_QUERY`), so that a mistyped filter is
+  never an unfiltered list.
 
 ```json
-"meta": {
-  "pagination": {
-    "limit": 50,
-    "offset": 0,
-    "total": 312,
-    "has_more": true
+{
+  "data": [ ... ],
+  "meta": {
+    "pagination": { "limit": 50, "next_cursor": "c1-1041", "has_more": true },
+    "index": { "first_height": 1, "height": 11710 }
   }
 }
 ```
+
+**A page can be short, or empty, and still have a `next_cursor`.** One request reads a bounded
+number of index records (20,000 for transactions, 5,000 for attestations), matching the filter
+or not; a filter that matches little is answered over several requests. The list ends where
+`next_cursor` is `null` (`has_more` false). Items are never repeated and never skipped across
+pages, also while blocks arrive: a cursor is a position in an append-only list.
+
+`meta.index.first_height` is the first block the node's index covers: `1`, or higher on a node
+whose chain store does not hold the first blocks (bootstrapped from a snapshot, or pruned); such
+a node lists from there. There is no `total`.
+
+| Status | Body | When |
+|---|---|---|
+| 400 | `{"error": {"code": "INVALID_QUERY", "message": ...}}` | bad `limit`, `cursor` or filter; `offset`; unknown parameter |
+| 429 | `{"error": {"code": "RATE_LIMITED", "message": ...}}` | per-IP limit, the counter of `POST /v1/txs` |
+| 503 | `{"error": {"code": "LIST_INDEX_UNAVAILABLE", "message": ...}}` | the list index is not built (a node that starts v0.16.0 on existing chain data more than 50,000 blocks long: stop it and run `pqcd lists reindex <node.json>`), has a gap (the message says which), or is a block behind (ask again) |
+
+`GET /v1/status` carries `lists: { available, first_height, index_height, transactions, attestations, gap_reason }`.
+
+The other list routes (`/v1/validators`, `/v1/governance/proposals`, `/v1/archival/records`,
+`/v1/accounts/{address}/attestations`) return everything they have in one answer, as before.
 
 ---
 
@@ -571,9 +632,9 @@ These status values appear in resource representations across multiple endpoints
 
 > **Status note**: this section is the **specification** of the Public
 > Read API. The subset wired to handlers in `pqcd` is listed above under
-> "Implemented endpoints". Endpoints marked *specified, not implemented*
-> have request/response shapes stable enough to write SDK code against,
-> but a node built from this tree answers 404 for them.
+> "Implemented endpoints"; since v0.16.0 every endpoint specified here
+> has a handler in the node runtime or in the read-only router. Where a
+> handler and this section differ, each endpoint says so.
 
 ### GET /v1/network
 
@@ -731,6 +792,8 @@ Returns a finalized block by height.
 
 `commit_size_bytes` and `commit_validator_count` are exposed to help monitor PQ commit overhead (see SPEC-VAL-001 §9.4 and TESTING.md benchmark reference).
 
+Since v0.16.0 the runtime router (`pqcd devnet-serve`) also returns `rules_version` (the block's `header_version`) and `commit_signatures`: `[{ "validator": "<address-hex>", "sig_alg_id": 2, "round": 0, "signature_bytes": 3309 }]`. From rules version 6 every entry has `sig_alg_id` 48 (`0x0030`, ML-DSA-65 with ECDSA P-384) and 3 405 bytes (ADR-088).
+
 **404** if height is beyond the current finalized height (pending blocks are not exposed via read API).
 
 ---
@@ -777,13 +840,31 @@ Returns transaction status and result.
 
 ### GET /v1/txs
 
-**Implemented**: no — specified, not implemented (`KNOWN-ISSUES.md` D-07).
+**Implemented**: yes, from v0.16.0 (node runtime; ADR-085). Paged: see [Pagination](#pagination).
 
-Returns a list of transactions, filterable by sender or block height.
+Finalized transactions, most recent first (block height descending, then position in the block
+descending).
 
-Optional filters: `?sender=<address>&height=<height>&status=finalized`.
+Optional filters: `?sender=<address>&height=<height>&msg_type=<number>&status=finalized`.
+`height` selects one block. `finalized` is the only status a list has: a block holds no failed
+transaction (one that cannot be applied is never included), and the mempool is not listed.
 
-Ordered by finalization height descending (most recent first).
+**Item of `data`** (the rest of a transaction is `GET /v1/txs/{hash}`):
+
+```json
+{
+  "tx_hash": "<hex>",
+  "block_height": 11702,
+  "tx_index": 0,
+  "sender": "<address-hex>",
+  "msg_type": 259,
+  "op_type": "AttestationCreateLt",
+  "status": "finalized"
+}
+```
+
+`op_type` is `null` for a message type the node does not know. No fee, nonce or balance is in
+the list.
 
 ---
 
@@ -878,19 +959,26 @@ If `status = "revoked"`:
 
 ### GET /v1/attestations
 
-**Implemented**: no — specified, not implemented (`KNOWN-ISSUES.md` D-07).
+**Implemented**: yes, from v0.16.0 (node runtime; ADR-085). Paged: see [Pagination](#pagination).
 
-Returns a list of attestation records.
+Attestation records, ordered by `anchor_height` descending.
 
-Optional filters: `?subject=<hex>&attestation_type=2&attester=<address>&status=active`.
+Optional filters: `?subject=<hex>&attestation_type=2&attester=<address>&status=active`
+(`status` is `active` or `revoked`, **as of the tip**: an attestation revoked later is listed as
+revoked).
 
-Ordered by `anchor_height` descending.
+**Item of `data`**: the summary of `GET /v1/accounts/{address}/attestations`
+(`attestation_id`, `attester`, `subject`, `attestation_type`, `content_hash`, `schema_id`,
+`metadata_hash`, `anchor_height`, `status`); the long-lived fingerprint and the revocation are in
+`GET /v1/attestations/{id}`.
 
 ---
 
 ### GET /v1/anchors/{anchor_id}
 
-**Implemented**: no — specified, not implemented (`KNOWN-ISSUES.md` D-07).
+**Implemented**: yes, from v0.16.0: the same handler and the same answer as
+`GET /v1/proofs/{anchor_id}` (404 `PROOF_ANCHOR_NOT_FOUND`, 400 `INVALID_ANCHOR_ID`). These are
+the on-chain proof anchors, not the external anchors of ADR-081.
 
 Returns a proof anchor record.
 
@@ -1015,31 +1103,34 @@ Returns `400` for malformed proposal id, `404` if not found.
 
 ### GET /v1/governance/parameters
 
-**Implemented**: no — specified, not implemented (`KNOWN-ISSUES.md` D-07).
+**Implemented**: yes, from v0.16.0 (node runtime).
 
-Returns the current values of all governed protocol parameters.
+What governance can change, as it is at the tip. The proposal types of this chain
+(`RegistryUpdate`, `BurnRateUpdate`, `FeeParamUpdate`, `SoftwareUpgrade`, `AddAlgorithm`,
+`AddSlashingVerifier`, `AddHash`, `AddAuthTemplate`) change registries, two fee parameters and
+the upgrade schedule; the fixed fee prices (`byte_fee`, per-class signature fees) are node
+configuration, not governed, and are in `GET /v1/fee-market`.
 
-**Response `data`**: flat map of parameter names to current values.
+**Response `data`**:
 
 ```json
 {
-  "base_fee": "500000",
-  "byte_fee": "100",
-  "exec_fee_per_gas": "10",
-  "benchmark_class_fee_VA": "40000",
-  "benchmark_class_fee_VB": "55000",
-  "benchmark_class_fee_VC": "3200000",
-  "max_validator_set_size": 24,
-  "epoch_length": 200,
-  "liveness_window": 100,
-  "max_missed_blocks": 10,
-  "last_changed_by": {
-    "base_fee": "<proposal_id-hex>"
-  }
+  "height": 11710,
+  "rules_version": 4,
+  "block_gas_limit": "30000000",
+  "burn_rate_bps": 5000,
+  "algorithms": [ { "alg_id": 2, "lifecycle": "active", "...": "as in GET /v1/algorithms" } ],
+  "hashes": [ { "hash_id": 1, "spec_ref": "...", "output_size_bytes": 32, "lifecycle": "active" } ],
+  "slashing_verifiers": [ { "evidence_type": 1, "spec_ref": "...", "slash_fraction_bps": 500, "jail_duration_blocks": 1000, "tombstone": true, "lifecycle": "active" } ],
+  "pending_upgrades": [ { "proposal_id": "<hex>", "activate_at_timestamp_ns": "...", "expected_version": 5 } ],
+  "last_changed_by": { "algorithm:2": "<proposal_id-hex>" }
 }
 ```
 
-`last_changed_by` maps each parameter to the `proposal_id` of the governance proposal that last changed it, for auditability.
+`block_gas_limit` and `burn_rate_bps` are **absent** on a node with `api.expose_token_state`
+off. `last_changed_by` maps `algorithm:<alg_id>` to the proposal that last changed that registry
+entry; only registry updates leave a receipt on chain, so the other parameters have no entry.
+The auth-template registry is not listed.
 
 ---
 

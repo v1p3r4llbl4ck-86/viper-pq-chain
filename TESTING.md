@@ -70,7 +70,7 @@ authoritative one; it also includes doc-tests and macro-generated cases.
 
 Integration files under `crates/pqcd/tests/`: `anchors_e2e`, `api_test`,
 `bft_consensus`, `consensus_key_rotation_producer`, `deprecation_drill`,
-`evidence_api`, `evidence_devnet`, `fault_injection`, `key_rotation_drill`, `keystore_verify_cli`,
+`evidence_api`, `evidence_devnet`, `fault_injection`, `hybrid_consensus`, `key_rotation_drill`, `keystore_verify_cli`,
 `load_test`, `malicious_node`, `multi_node_devnet`, `observability`,
 `product_workflows`, `rate_limit`, `reqwest_pq_provider`,
 `scenario_runner`, `sender_budget`, `snapshot_sync`,
@@ -110,9 +110,10 @@ encode(decode(raw)) is stable; `validate_tx` never panics on raw bytes up
 to 65 KiB and always returns a typed error; every `u16` maps through
 `AlgId::from_u16` without panicking.
 
-**cargo-fuzz targets** (6): `fuzz_decode_tx`, `fuzz_validate_tx`,
+**cargo-fuzz targets** (7): `fuzz_decode_tx`, `fuzz_validate_tx`,
 `fuzz_decode_block`, `fuzz_p2p_envelope`, `fuzz_signed_vote`,
-`fuzz_shake256`. Requires `rustup toolchain install nightly` and
+`fuzz_shake256`, `fuzz_composite_sig` (the composite ML-DSA-65 + ECDSA
+P-384 signature and the classical-key registration payload, ADR-088). Requires `rustup toolchain install nightly` and
 `cargo install cargo-fuzz`. `scripts/fuzz-all.sh` runs them all with a
 time budget; the AddressSanitizer variant is the CI sanitiser job.
 

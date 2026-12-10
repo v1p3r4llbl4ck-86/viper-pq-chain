@@ -145,6 +145,93 @@ export interface AttestationSummary {
   status: "active" | "revoked" | string;
 }
 
+// --- lists (ADR-085) -----------------------------------------------------------
+
+/** Item of `GET /v1/txs`: names a transaction; the rest is `getTransaction`. */
+export interface TransactionSummary {
+  txHash: Hash;
+  blockHeight: number;
+  /** Position of the transaction in its block. */
+  txIndex: number;
+  sender: Address;
+  /** Message type number, e.g. `0x0103`. */
+  msgType: number;
+  /** Operation name, e.g. `"AttestationCreateLt"`; `null` for a type the node does not know. */
+  opType: string | null;
+  status: string;
+}
+
+/**
+ * One page of a list (`GET /v1/txs`, `GET /v1/attestations`).
+ *
+ * A page of a filtered list can hold fewer items than asked, or none, and
+ * still have a next page: the list ends where `nextCursor` is `null`.
+ */
+export interface Page<T> {
+  items: T[];
+  /** Pass it as `cursor` to get the next page; `null` at the end. */
+  nextCursor: string | null;
+  /** Page size the node applied (at most 100). */
+  limit: number;
+  /** First height the node's list index covers. */
+  firstHeight: number;
+  /** Height the list was drawn at. */
+  indexHeight: number;
+}
+
+/** Paging of a list request. */
+export interface PageOptions {
+  /** Items in a page: 1 to 100, default 50. */
+  limit?: number;
+  /** `nextCursor` of the previous page. */
+  cursor?: string;
+}
+
+/** Filters of `GET /v1/txs`. */
+export interface TransactionFilter {
+  sender?: Address;
+  /** Only the transactions of this block. */
+  height?: number;
+  msgType?: number;
+}
+
+/** Filters of `GET /v1/attestations`. */
+export interface AttestationFilter {
+  attester?: Address;
+  subject?: Hash;
+  attestationType?: number;
+  /** As of the tip. */
+  status?: "active" | "revoked";
+}
+
+/** `GET /v1/anchors/{anchor_id}`. */
+export interface ProofAnchor {
+  anchorId: Hash;
+  claimer: Address;
+  claimType: number;
+  claimTypeName: string | null;
+  assetIdHash: Hash;
+  proofHash: Hash;
+  schemaId: Hash | null;
+  anchorHeight: number;
+}
+
+/** `GET /v1/governance/parameters`: what governance can change, at the tip. */
+export interface GovernanceParameters {
+  height: number;
+  rulesVersion: number;
+  /** `null` on a node that hides token state. */
+  blockGasLimit: bigint | null;
+  burnRateBps: number | null;
+  algorithms: AlgorithmEntry[];
+  /** Hash registry entries, as the node gives them. */
+  hashes: Record<string, unknown>[];
+  slashingVerifiers: Record<string, unknown>[];
+  pendingUpgrades: Record<string, unknown>[];
+  /** `"algorithm:<alg_id>"` → id of the proposal that last changed it. */
+  lastChangedBy: Record<string, string>;
+}
+
 // --- validators and algorithms -----------------------------------------------
 
 /** Item of `GET /v1/validators`. */

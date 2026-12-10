@@ -304,3 +304,162 @@ def test_non_http_url_is_refused():
     with pytest.raises(ViperError) as e:
         ViperClient("file:///etc").get_status()
     assert e.value.code == "INVALID_URL_SCHEME"
+
+
+# -- lists (ADR-085) ---------------------------------------------------------
+
+TX_ITEM = {
+    "tx_hash": H,
+    "block_height": 11702,
+    "tx_index": 0,
+    "sender": A,
+    "msg_type": 259,
+    "op_type": "AttestationCreateLt",
+    "status": "finalized",
+}
+
+
+def _page(items, next_cursor=None):
+    return {
+        "data": items,
+        "meta": {
+            "pagination": {
+                "limit": 2,
+                "next_cursor": next_cursor,
+                "has_more": next_cursor is not None,
+            },
+            "index": {"first_height": 1, "height": 11710},
+        },
+    }
+
+
+def test_list_transactions_sends_filters_and_reads_the_page():
+    reqs = []
+    page = _call(
+        _page([TX_ITEM], "c1-41"),
+        lambda c: c.list_transactions(sender=A.upper(), height=11702, limit=2, cursor="c1-43"),
+        capture=reqs,
+    )
+    url = reqs[0].full_url
+    assert url.startswith("https://node.example/v1/txs?")
+    for part in (f"sender={A}", "height=11702", "limit=2", "cursor=c1-43"):
+        assert part in url
+    assert "msg_type" not in url
+    assert page.next_cursor == "c1-41"
+    assert (page.limit, page.first_height, page.index_height) == (2, 1, 11710)
+    tx = page.items[0]
+    assert (tx.tx_hash, tx.block_height, tx.msg_type, tx.op_type) == (
+        H,
+        11702,
+        259,
+        "AttestationCreateLt",
+    )
+
+
+def test_list_without_arguments_has_no_query():
+    reqs = []
+    page = _call(_page([]), lambda c: c.list_transactions(), capture=reqs)
+    assert reqs[0].full_url == "https://node.example/v1/txs"
+    assert page.items == [] and page.next_cursor is None
+
+
+def test_iter_transactions_follows_the_cursor_through_an_empty_page():
+    # A page of a filtered list can be empty and still have a next page.
+    pages = [_page([TX_ITEM], "c1-9"), _page([], "c1-4"), _page([TX_ITEM, TX_ITEM])]
+    urls = []
+
+    def fake(req, timeout=None):
+        urls.append(req.full_url)
+        return _Resp(json.dumps(pages[len(urls) - 1]).encode())
+
+    with patch("urllib.request.urlopen", fake):
+        got = list(ViperClient("https://node.example").iter_transactions(msg_type=259, limit=2))
+    assert len(got) == 3
+    assert "cursor" not in urls[0]
+    assert "cursor=c1-9" in urls[1] and "cursor=c1-4" in urls[2]
+    assert all("msg_type=259" in u and "limit=2" in u for u in urls)
+
+
+def test_list_attestations():
+    reqs = []
+    item = {
+        "attestation_id": H,
+        "attester": A,
+        "subject": A,
+        "attestation_type": 1,
+        "content_hash": H,
+        "schema_id": H,
+        "metadata_hash": None,
+        "anchor_height": 77,
+        "status": "active",
+    }
+    page = _call(
+        _page([item]),
+        lambda c: c.list_attestations(attester=A, status="active", attestation_type=1),
+        capture=reqs,
+    )
+    assert "status=active" in reqs[0].full_url and f"attester={A}" in reqs[0].full_url
+    assert page.items[0].anchor_height == 77 and page.next_cursor is None
+
+
+def test_list_arguments_are_checked_before_the_request():
+    for bad in (
+        lambda c: c.list_transactions(limit=0),
+        lambda c: c.list_transactions(limit=True),
+        lambda c: c.list_transactions(sender="abc"),
+        lambda c: c.list_attestations(status="expired"),
+        lambda c: list(c.iter_transactions(cursor="c1-1")),
+    ):
+        reqs = []
+        with pytest.raises((ViperError, ValueError)):
+            _call(_page([]), bad, capture=reqs)
+        assert reqs == []
+
+
+def test_list_index_unavailable_is_a_503_with_its_code():
+    body = {"error": {"code": "LIST_INDEX_UNAVAILABLE", "message": "run pqcd lists reindex"}}
+    with pytest.raises(ViperError) as exc:
+        _call(body, lambda c: c.list_transactions(), status=503)
+    assert exc.value.status_code == 503
+    assert exc.value.code == "LIST_INDEX_UNAVAILABLE"
+
+
+def test_proof_anchor():
+    a = _call(
+        {
+            "data": {
+                "anchor_id": H,
+                "claimer": A,
+                "claim_type": 1,
+                "claim_type_name": "ownership",
+                "asset_id_hash": H,
+                "proof_hash": H,
+                "schema_id": None,
+                "anchor_height": 10350,
+            }
+        },
+        lambda c: c.get_proof_anchor(H),
+    )
+    assert (a.claim_type_name, a.anchor_height, a.schema_id) == ("ownership", 10350, None)
+
+
+def test_governance_parameters_with_and_without_token_state():
+    body = {
+        "data": {
+            "height": 11710,
+            "rules_version": 4,
+            "block_gas_limit": "30000000",
+            "burn_rate_bps": 5000,
+            "algorithms": [],
+            "hashes": [{"hash_id": 1, "lifecycle": "active"}],
+            "slashing_verifiers": [],
+            "pending_upgrades": [],
+            "last_changed_by": {"algorithm:2": H},
+        }
+    }
+    p = _call(body, lambda c: c.get_governance_parameters())
+    assert (p.rules_version, p.block_gas_limit, p.burn_rate_bps) == (4, 30000000, 5000)
+    assert p.last_changed_by == {"algorithm:2": H}
+    del body["data"]["block_gas_limit"], body["data"]["burn_rate_bps"]
+    p = _call(body, lambda c: c.get_governance_parameters())
+    assert p.block_gas_limit is None and p.burn_rate_bps is None

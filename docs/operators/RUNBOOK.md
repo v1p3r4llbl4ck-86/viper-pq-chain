@@ -403,11 +403,20 @@ local alerts in depth.
 ```
 <data_dir>/rocksdb/        # chain store: blocks, hash index, tx index, checkpoints, tip metadata
 <data_dir>/evidence-index/ # validator-set history for evidence files (derived: `pqcd evidence reindex`)
+<data_dir>/list-index/     # transactions in chain order for GET /v1/txs and /v1/attestations (derived: `pqcd lists reindex`)
 <data_dir>/anchors/        # external anchors, one JSON per window (§3; NOT derived: back it up)
 /var/log/pqchain/audit/    # audit-YYYYMMDD.jsonl (hash-chained)
 /etc/pqchain/node.json     # configuration (mode 0600 if it carries secrets)
 /etc/pqchain/keystore.json # validator signing seed(s), mode 0600 (§11.4)
 ```
+
+`list-index/` (from v0.16.0) is built from the stored blocks. A node that starts
+v0.16.0 on a chain store more than 50,000 blocks long does not build it at start-up:
+`GET /v1/txs` and `GET /v1/attestations` answer 503 `LIST_INDEX_UNAVAILABLE` (and
+`/v1/status` shows `lists.available: false` with the reason) until, with the node
+stopped, `pqcd lists reindex /etc/pqchain/node.json` has run once. It reads the blocks
+and executes none; the node does everything else without it. A binary older than
+v0.16.0 ignores the directory, so a downgrade needs nothing.
 
 The trusted checkpoint is written inside the store after commits; it is a local
 acceleration only. Deleting `rocksdb/` on a non-validator forces a snapshot cold
@@ -974,7 +983,7 @@ cargo bench -p pqc-consensus                                # fee calibration (f
 | `pqcd keygen [--alg ml-dsa-65] [--seed <hex>] [--passphrase …] [--chain-id <hex>] [--output FILE]` | Create a keystore non-interactively. |
 | `pqcd keystore verify <keystore.json>` | Parse a keystore with the production loader. |
 | `pqcd validate-tx <hex>` | Decode and pretty-print a transaction envelope (diagnostic only). |
-| `pqcd wallet create \| import-mnemonic \| import-seed \| address \| public-key \| sign \| send \| export-seed \| vault-create \| archival-keygen \| archival-register \| register-validator \| rotate-consensus-key \| rotate-peer-id \| kem-init \| libp2p-init` | Wallet and operator transactions; `--node <url>` selects the API to submit through, `--chain-id <hex>` / `VIPER_CHAIN_ID` the chain. |
+| `pqcd wallet create \| import-mnemonic \| import-seed \| address \| public-key \| sign \| send \| export-seed \| vault-create \| archival-keygen \| archival-register \| register-validator \| register-classical-key \| hybrid-status \| hybrid-key-add \| rotate-consensus-key \| rotate-peer-id \| kem-init \| libp2p-init` | Wallet and operator transactions; `--node <url>` selects the API to submit through, `--chain-id <hex>` / `VIPER_CHAIN_ID` the chain. |
 
 Every command that opens the store needs the node stopped. Passphrases come from
 `VIPER_PASSPHRASE` or a prompt.

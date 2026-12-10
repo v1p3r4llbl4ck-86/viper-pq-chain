@@ -618,6 +618,8 @@ fn write_versioned_checkpoint(dir: &Path, version: u16) {
             fee_market_burn_rate_bps: 0,
             pending_proposals: vec![],
             pending_upgrades: vec![],
+            classical_keys: Vec::new(),
+            hybrid_consensus_since: None,
         },
     };
     write_cbor(&checkpoints_dir.join(CHECKPOINT_FILE), &record).unwrap();
@@ -716,4 +718,82 @@ fn disk_store_open_rejects_newer_checkpoint_version() {
         matches!(err, StorageError::BinaryTooOld { .. }),
         "open must fail with BinaryTooOld for a newer checkpoint; got: {err}"
     );
+}
+
+/// A checkpoint carries what ADR-088 added to the state: the composite
+/// algorithm in the registry, the classical keys with the ones they
+/// replaced, the first height of hybrid consensus. The state it restores
+/// has the same root. A checkpoint from before has none of it and still
+/// restores.
+#[test]
+fn a_checkpoint_carries_classical_keys_and_the_first_hybrid_height() {
+    use crate::storage::{record_into_state, state_into_record};
+    use pqc_crypto::registry::phase1_registry;
+    use pqc_types::validator::{ValidatorRecord, ValidatorStatus};
+    let fork_digest = pqc_types::ForkDigest([7, 7, 7, 7]);
+    let mut state = StateStore::new();
+    state.set_fork_digest(fork_digest);
+
+    // Before rules version 5: the record has neither, and restores.
+    let before = state_into_record(&state);
+    assert!(before.classical_keys.is_empty());
+    assert_eq!(before.hybrid_consensus_since, None);
+    assert_eq!(before.alg_registry.len(), phase1_registry().len());
+    let restored = record_into_state(before, &[], fork_digest).expect("old checkpoint");
+    assert_eq!(restored.state_root(), state.state_root());
+
+    // Rules version 5, two validators, one of which replaced its key;
+    // then version 6.
+    state.set_rules_version(pqc_types::RULES_VERSION_V5);
+    for tag in [1u8, 2] {
+        let operator = pqc_types::Address([tag; 32]);
+        state.insert_validator(ValidatorRecord {
+            operator: operator.clone(),
+            node_id: format!("v{tag}"),
+            consensus_alg_id: AlgId::MlDsa65,
+            consensus_pk: vec![tag; 1_952],
+            self_bond: 1,
+            status: ValidatorStatus::Active,
+            registered_height: 0,
+            tombstoned: false,
+        });
+        let mut pk = vec![tag; 97];
+        pk[0] = 0x04;
+        state.insert_classical_key(pqc_types::ValidatorClassicalKey {
+            operator: operator.0,
+            composite_alg_id: AlgId::MlDsa65EcdsaP384,
+            classical_pk: pk.clone(),
+            registered_at_height: u64::from(tag),
+            retired: if tag == 2 {
+                vec![(vec![0x04; 97], 1)]
+            } else {
+                Vec::new()
+            },
+        });
+    }
+    state.set_rules_version(pqc_types::RULES_VERSION_V6);
+    let root = state.state_root();
+
+    let record = state_into_record(&state);
+    assert_eq!(record.alg_registry.len(), phase1_registry().len() + 1);
+    assert_eq!(record.classical_keys.len(), 2);
+    assert_eq!(record.hybrid_consensus_since, Some(1));
+    let restored = record_into_state(record, &[], fork_digest).expect("checkpoint with keys");
+    assert_eq!(restored.state_root(), root);
+    assert_eq!(restored.hybrid_consensus_since(), Some(1));
+    assert!(restored.alg_entry(AlgId::MlDsa65EcdsaP384).is_some());
+    let key = restored
+        .get_classical_key(&pqc_types::Address([2; 32]))
+        .expect("classical key");
+    assert_eq!(key.retired, vec![(vec![0x04; 97], 1)]);
+    assert!(restored.validator_ready_for_hybrid(&pqc_types::Address([1; 32])));
+
+    // A registry with an entry that is neither of the baseline nor the
+    // composite is still refused.
+    let mut unknown = state_into_record(&state);
+    unknown.alg_registry[0].alg_id = 0x7777;
+    assert!(matches!(
+        record_into_state(unknown, &[], fork_digest),
+        Err(StorageError::CheckpointRegistryMismatch(_))
+    ));
 }

@@ -332,6 +332,9 @@ mod tokenless_invariants;
 #[cfg(feature = "pq-verifier")]
 mod attestation_lt;
 
+// Classical keys of validators, rules versions 5 and 6 (ADR-088).
+mod hybrid;
+
 // ── Fee distribution accounting tests ────────────────────────────────────────
 
 #[test]

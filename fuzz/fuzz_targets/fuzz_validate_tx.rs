@@ -24,11 +24,16 @@ use pqc_tx::{
     validate::{FeeParams, ValidationContext, validate_tx},
 };
 
+/// Any digest will do: the stub verifier accepts every signature, and what
+/// is exercised is decoding and the checks before the signature.
+const FORK_DIGEST: pqc_types::ForkDigest = pqc_types::ForkDigest([0xF0, 0x22, 0xF0, 0x22]);
+
 fuzz_target!(|data: &[u8]| {
     // Strategy 1: fuzz the raw bytes directly through decode + validate.
     if let Ok(tx) = decode_tx(data) {
         let ctx = ValidationContext {
             chain_id: &[],
+            fork_digest: &FORK_DIGEST,
             current_height: 100,
             sender_account: None, // sender absent → SenderNotFound error, no panic
             fee_params: FeeParams::default(),
@@ -58,6 +63,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let ctx = ValidationContext {
         chain_id: &[],
+        fork_digest: &FORK_DIGEST,
         current_height: 100,
         sender_account: None,
         fee_params: FeeParams::default(),

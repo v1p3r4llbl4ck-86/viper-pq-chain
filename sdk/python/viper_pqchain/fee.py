@@ -41,7 +41,8 @@ class FeeCalculator:
         """
         :param tx_bytes: Size of the signed transaction in bytes.
         :param sig_class: ``"reduced"`` (ML-DSA-44), ``"standard"`` (ML-DSA-65,
-            ML-DSA-87) or ``"premium"`` (SLH-DSA).
+            ML-DSA-87) or ``"premium"`` (SLH-DSA, and the composite
+            ML-DSA-65 + ECDSA P-384 of rules version 5).
         :param gas_limit: The transaction's ``gas_limit``.
         :param cosigned: ``True`` for ``attestation_create_lt``.
         :param heavy_lane: ``True`` for validator registration, validator exit

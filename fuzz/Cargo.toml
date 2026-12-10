@@ -12,7 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 ciborium = "0.2"
 pqc-tx        = { path = "../crates/pqc-tx", features = ["stub-verifier"] }
-pqc-crypto    = { path = "../crates/pqc-crypto", features = ["stub-verifier"] }
+pqc-crypto    = { path = "../crates/pqc-crypto", features = ["stub-verifier", "ml-dsa-backend"] }
 pqc-types     = { path = "../crates/pqc-types" }
 pqc-consensus = { path = "../crates/pqc-consensus" }
 pqc-p2p       = { path = "../crates/pqc-p2p" }
@@ -56,5 +56,11 @@ doc = false
 [[bin]]
 name = "fuzz_signed_vote"
 path = "fuzz_targets/fuzz_signed_vote.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_composite_sig"
+path = "fuzz_targets/fuzz_composite_sig.rs"
 test = false
 doc = false

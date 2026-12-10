@@ -57,6 +57,10 @@ CBOR bytes) to `POST /v1/txs`.
 | `submitTx(txBytes)` | `POST /v1/txs` |
 | `getAccount(address)` | `GET /v1/accounts/{address}` |
 | `getAccountAttestations(address)` | `GET /v1/accounts/{address}/attestations` |
+| `listTransactions(filter?, page?)` / `iterTransactions(filter?, limit?)` | `GET /v1/txs` (pqcd ≥ 0.16.0; one page / every item, following the cursor) |
+| `listAttestations(filter?, page?)` / `iterAttestations(filter?, limit?)` | `GET /v1/attestations` (pqcd ≥ 0.16.0) |
+| `getProofAnchor(anchorId)` | `GET /v1/anchors/{anchor_id}` (pqcd ≥ 0.16.0) |
+| `getGovernanceParameters()` | `GET /v1/governance/parameters` (pqcd ≥ 0.16.0) |
 | `getAttestation(attestationId)` | `GET /v1/attestations/{id}` |
 | `getValidators()`, `getValidator(address)` | `GET /v1/validators`, `GET /v1/validators/{address}` |
 | `getAlgorithms()`, `getAlgorithm(algId)` | `GET /v1/algorithms`, `GET /v1/algorithms/{alg_id}` |
@@ -79,6 +83,29 @@ if (att.longTerm) {
   console.log(att.longTerm.sigAlgId, att.longTerm.cosigAlgId);
 }
 ```
+
+## Building an attestation
+
+The SDK does not sign (it has no post-quantum signer): it computes the fingerprint and encodes
+the payload and the bytes the co-signature covers, byte for byte as the node does (the test
+vectors are shared with `crates/pqc-types`). **The default is the long-lived profile**: a
+fingerprint of 384 bits or more (`sha3-384`, `sha-384`, `sha3-512`, `sha-512`) and a payload
+that carries an SLH-DSA co-signature.
+
+```ts
+import { attestationCosigPreimage, encodeAttestationPayload, fingerprint } from '@v1p3r4llbl4ck/sdk';
+
+const fp = await fingerprint(bytes);              // SHA3-384 unless told otherwise
+const fields = { subject, attestationType: 1, fingerprintAlg: 'sha3-384' as const,
+                 fingerprint: fp, schemaId: new Uint8Array(32), cosigKeyVersion: 2 };
+const toCosign = attestationCosigPreimage({ forkDigest, sender, nonce, ...fields });
+const payload = encodeAttestationPayload({ ...fields, cosignature: slhDsaSign(toCosign) });
+```
+
+`encodeAttestationPayload` refuses a 32-byte hash. The short attestation of the chain
+(`attestation_create`, a 256-bit hash and one signature) has its own encoder,
+`encodeShortAttestationPayload`, which refuses to run without `accept256BitHash: true`: for evidence that must hold for
+more than twenty years ETSI TS 119 312 asks for 384 bits or more.
 
 ## Fee estimate
 

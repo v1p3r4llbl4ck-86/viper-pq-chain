@@ -1,7 +1,7 @@
 # Architecture
 
 > **Status (2026-11)**: the **as-built** description of the code that runs
-> `viper-testnet-7`, the current public test network (release v0.10.0;
+> `viper-testnet-7`, the current public test network (release v0.15.0;
 > `viper-testnet-1` to `-5` are retired). The protocol architecture is ADR-053 (BlockHeader v1, ForkDigest signing
 > domains, chain-id-bound addresses, hash registry, binary Merkle state tree,
 > sync-committee light client), proven on the private chains that preceded the
@@ -128,6 +128,7 @@ Fee classes per algorithm — registry baseline (`crates/pqc-crypto/src/registry
 | ML-DSA-44 | `0x0001` | 2,420 B | ~89,000 | V-B standard | Transactions only — ADR-046 forbids consensus |
 | ML-DSA-65 | `0x0002` | 3,309 B | ~55,000 | V-B standard (reference) | Default for transactions and consensus |
 | ML-DSA-87 | `0x0003` | 4,627 B | ~37,000 | V-B standard | Higher-security transactions and consensus |
+| ML-DSA-65 + ECDSA P-384 (composite) | `0x0030` | 3,405 B | ~11,400 | V-C premium | In the registry from rules version 5; every consensus signature from rules version 6; account keys by choice (ADR-088) |
 | FN-DSA-padded-512 | `0x0010` | 666 B | ~62,000 | V-A reduced | Registered; not consensus-eligible (ADR-046) |
 | SLH-DSA-SHA2-128s | `0x0020` | 7,856 B | ~951 | V-C premium | AA accounts, key recovery |
 | SLH-DSA-SHAKE-128s | `0x0023` | 7,856 B | ~951 | V-C premium | AA accounts, key recovery |

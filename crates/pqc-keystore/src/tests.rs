@@ -352,3 +352,161 @@ fn long_term_attestation_refuses_an_ml_dsa_44_wallet_and_a_wrong_tx_type() {
         .sign_long_term_attestation("pw", &TEST_FORK, &other_cbor, lt_payload())
         .is_err());
 }
+
+// ── Composite keys: ML-DSA-65 with ECDSA P-384 (ADR-088) ───────────────────
+
+fn verify_signed(signed: &[u8], pk_bytes: Vec<u8>) -> pqc_types::transaction::Transaction {
+    use pqc_crypto::SignatureVerifier;
+    let tx = pqc_tx::codec::decode_tx(signed).unwrap();
+    let preimage = pqc_tx::preimage::build_preimage(&TEST_FORK, &tx).unwrap();
+    pqc_crypto::PqVerifier
+        .verify(
+            &pqc_crypto::PublicKey {
+                alg_id: tx.sig_alg_id,
+                bytes: pk_bytes,
+            },
+            &preimage,
+            &pqc_crypto::Signature {
+                alg_id: tx.sig_alg_id,
+                bytes: tx.signature.clone(),
+            },
+        )
+        .expect("the signature verifies under the key the transaction names");
+    tx
+}
+
+#[test]
+fn a_composite_wallet_signs_every_transaction_with_both_keys() {
+    assert_eq!(
+        parse_alg_flag("ml-dsa-65-ecdsa-p384").unwrap(),
+        AlgId::MlDsa65EcdsaP384
+    );
+    assert_eq!(parse_alg_flag("hybrid").unwrap(), AlgId::MlDsa65EcdsaP384);
+
+    let seed = [0x61u8; 32];
+    let ks = Keystore::create_from_seed(TEST_CHAIN_ID, AlgId::MlDsa65EcdsaP384, &seed, "pw")
+        .expect("a composite keystore");
+    let pk = ks.public_key_bytes().unwrap();
+    assert_eq!(pk.len(), 2_049);
+    assert_eq!(
+        pk,
+        pqc_crypto::composite_public_key_from_seed(&seed).unwrap()
+    );
+    // The address is that of the composite key: another account than the
+    // ML-DSA-65 wallet of the same seed.
+    assert_eq!(
+        ks.address().unwrap(),
+        pqc_crypto::derive_address(TEST_CHAIN_ID, AlgId::MlDsa65EcdsaP384, &pk)
+    );
+    let plain = Keystore::create_from_seed(TEST_CHAIN_ID, AlgId::MlDsa65, &seed, "pw").unwrap();
+    assert_ne!(ks.address().unwrap(), plain.address().unwrap());
+    assert_eq!(ks.signing_key().unwrap(), (AlgId::MlDsa65EcdsaP384, 1));
+
+    let mut unsigned = lt_unsigned_tx(ks.address().unwrap(), AlgId::MlDsa65EcdsaP384);
+    unsigned.msg_type = pqc_types::transaction::MsgType::TokenTransfer;
+    let signed = ks
+        .sign_transaction(
+            "pw",
+            &TEST_FORK,
+            &pqc_tx::codec::encode_tx(&unsigned).unwrap(),
+        )
+        .unwrap();
+    let tx = verify_signed(&signed, pk.clone());
+    assert_eq!(tx.sig_alg_id, AlgId::MlDsa65EcdsaP384);
+    assert_eq!(tx.signature.len(), 3_405);
+
+    // Neither half alone is the wallet's signature: the ML-DSA half does
+    // not verify as an ML-DSA-65 signature of the transaction.
+    use pqc_crypto::SignatureVerifier;
+    let preimage = pqc_tx::preimage::build_preimage(&TEST_FORK, &tx).unwrap();
+    assert!(pqc_crypto::PqVerifier
+        .verify(
+            &pqc_crypto::PublicKey {
+                alg_id: AlgId::MlDsa65,
+                bytes: pk[..1_952].to_vec(),
+            },
+            &preimage,
+            &pqc_crypto::Signature {
+                alg_id: AlgId::MlDsa65,
+                bytes: tx.signature[..3_309].to_vec(),
+            },
+        )
+        .is_err());
+
+    // A composite wallet has no long-lived co-signing profile of its own.
+    assert!(ks.hybrid_public_key("pw").is_err());
+}
+
+#[test]
+fn an_ml_dsa_wallet_with_a_composite_key_added_signs_with_the_key_the_transaction_names() {
+    let seed = [0x62u8; 32];
+    let mut ks = Keystore::create_from_seed(TEST_CHAIN_ID, AlgId::MlDsa65, &seed, "pw").unwrap();
+    let address = ks.address().unwrap();
+    assert_eq!(ks.signing_key().unwrap(), (AlgId::MlDsa65, 1));
+    // A keystore written before this release has no such field and reads
+    // as before; one without a composite key does not write it.
+    assert!(!serde_json::to_string(&ks).unwrap().contains("hybrid"));
+
+    let composite_pk = ks.hybrid_public_key("pw").unwrap();
+    assert_eq!(
+        composite_pk,
+        pqc_crypto::composite_public_key_from_seed(&seed).unwrap()
+    );
+    // Its ML-DSA half is the wallet's own key: one seed, two keys.
+    assert_eq!(composite_pk[..1_952], ks.public_key_bytes().unwrap()[..]);
+    assert!(ks.hybrid_public_key("wrong").is_err());
+
+    ks.set_hybrid_key(3, &composite_pk);
+    assert_eq!(ks.signing_key().unwrap(), (AlgId::MlDsa65EcdsaP384, 3));
+    let json = serde_json::to_string(&ks).unwrap();
+    let back: Keystore = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.signing_key().unwrap(), (AlgId::MlDsa65EcdsaP384, 3));
+    assert_eq!(back.address().unwrap(), address, "the account is the same");
+
+    // A transaction that names the composite key is signed with it.
+    let mut unsigned = lt_unsigned_tx(address, AlgId::MlDsa65EcdsaP384);
+    unsigned.msg_type = pqc_types::transaction::MsgType::TokenTransfer;
+    unsigned.sig_key_version = 3;
+    let signed = back
+        .sign_transaction(
+            "pw",
+            &TEST_FORK,
+            &pqc_tx::codec::encode_tx(&unsigned).unwrap(),
+        )
+        .unwrap();
+    let tx = verify_signed(&signed, composite_pk.clone());
+    assert_eq!(
+        (tx.sig_alg_id, tx.sig_key_version),
+        (AlgId::MlDsa65EcdsaP384, 3)
+    );
+
+    // A transaction that names the wallet's own key (a key addition, a
+    // validator registration) is signed with ML-DSA-65 as before.
+    let unsigned = lt_unsigned_tx(address, AlgId::MlDsa65);
+    let signed = back
+        .sign_transaction(
+            "pw",
+            &TEST_FORK,
+            &pqc_tx::codec::encode_tx(&unsigned).unwrap(),
+        )
+        .unwrap();
+    let tx = verify_signed(&signed, back.public_key_bytes().unwrap());
+    assert_eq!((tx.sig_alg_id, tx.sig_key_version), (AlgId::MlDsa65, 1));
+    assert_eq!(tx.signature.len(), 3_309);
+
+    // A composite signature for a key version the wallet does not hold is
+    // not produced: the transaction is signed with the wallet's own key.
+    let mut unsigned = lt_unsigned_tx(address, AlgId::MlDsa65EcdsaP384);
+    unsigned.sig_key_version = 9;
+    let signed = back
+        .sign_transaction(
+            "pw",
+            &TEST_FORK,
+            &pqc_tx::codec::encode_tx(&unsigned).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        pqc_tx::codec::decode_tx(&signed).unwrap().sig_alg_id,
+        AlgId::MlDsa65
+    );
+}
