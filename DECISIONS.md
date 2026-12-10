@@ -581,9 +581,9 @@ The following items are accepted Phase 5 risks; they are explicitly acknowledged
 - `specs/launch-readiness.md` is the authoritative Phase 4 exit artifact.
 - ROADMAP.md Phase 4 exit criteria updated; README.md current-status updated.
 
-## ADR-024 — withdrawn from the public record
+## ADR-024 — superseded by ADR-089
 
-Token-economics reserve. This decision is kept in the private repository; nothing in it is in force on a public network (its coins are test coins with no value, and the validator set is operator-run).
+Token economics of the early design (fixed supply, allocation at genesis, staking amounts). Superseded on 2026-12-10 by ADR-089, which says why the token was dropped. Its text was in the first public commits of this repository and is left in the history on purpose; nothing in it is in force on any network.
 
 ## ADR-025 — withdrawn from the public record
 
@@ -4283,3 +4283,47 @@ Not rehearsed: moving the second height forward after a chain has stopped at it 
 a quorum (`UPGRADES.md`); a consensus key rotation to a new ML-DSA-65 key under version 6
 on a running network (only the refusal of another algorithm is tested; the classical key
 stays the registered one, and the node finds its seed among the entries of its keystore).
+
+## ADR-089 - The Token Of The Early Design Is Withdrawn: Fees Are Paid In A Technical Unit
+
+**Date**: 2026-12-10
+**Status**: Accepted
+**Supersedes**: ADR-024
+
+### Context
+
+The early design of the chain (ADR-024, April 2026) gave it a token in the usual sense: a
+fixed supply of one billion units shared out at genesis among the project's author (released
+over four years), a common fund, the first validators and a reserve, with staking amounts in
+those units. The plans of that time also counted on grants and equity to fund the work. The
+first public commits of this repository, from 2026-08-24 to 2026-11-16, carry those texts;
+they were removed from the published tree on 2026-11-16, and they are left in the history on
+purpose, so that what was planned and what was dropped can both be read.
+
+The project became something else on the way: infrastructure for evidence that has to stay
+verifiable for decades (attestations, timestamps, renewal of electronic signatures). Nothing
+in that needs a tradable asset, and an asset would make the project read as a crypto-asset
+offer to the people it is for: archives, public bodies, trust service providers, auditors.
+
+### Decision
+
+1. ADR-024 is superseded. Its supply, its allocation at genesis and its staking amounts are not
+   in force on any network of this project, and none of them will be brought back.
+2. Fees are paid in a technical unit of the chain (its smallest part is the base unit). It exists to put
+   a price on bytes and signature checks (ADR-005), so that the network cannot be flooded; it
+   is not an investment and carries no claim on anything.
+3. On the public test networks the unit is given out free by a faucet and created by the
+   network for the operator-run validators. It is not sold, it has no price, and there is no
+   intention to seek its admission to trading on any platform.
+4. Documents of this project do not present the unit as an opportunity, quote a price for it
+   or announce a listing. A text that would is a change to this decision, not an editorial
+   one.
+
+### Consequences
+
+- The fee model, the names of the fee units in code and specifications, and the
+  validator set run by the operator are unchanged.
+- An institution or an auditor reading the history finds the early token there, and this
+  decision saying when and why it was dropped.
+- A mainnet, if there is ever one, needs its own decision on fees and on who runs validators;
+  it does not inherit ADR-024.
