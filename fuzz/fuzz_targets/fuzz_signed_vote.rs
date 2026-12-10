@@ -12,7 +12,7 @@
 //! # Running
 //!
 //! ```bash
-//! cargo +nightly fuzz run fuzz_signed_vote --manifest-path fuzz/Cargo.toml
+//! cargo +nightly fuzz run fuzz_signed_vote --fuzz-dir fuzz
 //! ```
 //!
 //! # Invariant

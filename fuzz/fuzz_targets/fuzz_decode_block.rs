@@ -10,7 +10,7 @@
 //! # Running
 //!
 //! ```bash
-//! cargo +nightly fuzz run fuzz_decode_block --manifest-path fuzz/Cargo.toml
+//! cargo +nightly fuzz run fuzz_decode_block --fuzz-dir fuzz
 //! ```
 //!
 //! # Invariant

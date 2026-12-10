@@ -4,7 +4,7 @@
 //! # Running
 //!
 //! ```bash
-//! cargo +nightly fuzz run fuzz_shake256 --manifest-path fuzz/Cargo.toml
+//! cargo +nightly fuzz run fuzz_shake256 --fuzz-dir fuzz
 //! ```
 //!
 //! # Invariant

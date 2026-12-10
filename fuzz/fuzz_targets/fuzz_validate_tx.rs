@@ -4,7 +4,7 @@
 //! # Running
 //!
 //! ```bash
-//! cargo +nightly fuzz run fuzz_validate_tx --manifest-path fuzz/Cargo.toml
+//! cargo +nightly fuzz run fuzz_validate_tx --fuzz-dir fuzz
 //! ```
 //!
 //! # Invariant
@@ -18,10 +18,10 @@
 
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use pqc_crypto::{AlgId, Lifecycle, sign::StubVerifier};
+use pqc_crypto::{sign::StubVerifier, AlgId, Lifecycle};
 use pqc_tx::{
     codec::decode_tx,
-    validate::{FeeParams, ValidationContext, validate_tx},
+    validate::{validate_tx, FeeParams, ValidationContext},
 };
 
 /// Any digest will do: the stub verifier accepts every signature, and what
@@ -46,7 +46,10 @@ fuzz_target!(|data: &[u8]| {
 
     // Strategy 2: fuzz the raw bytes through the size-cap check with a fixed tx.
     // This ensures the size-cap guard doesn't panic on extreme inputs.
-    use pqc_types::{account::Address, transaction::{MsgType, Transaction}};
+    use pqc_types::{
+        account::Address,
+        transaction::{MsgType, Transaction},
+    };
     let tx = Transaction {
         tx_version: 1,
         chain_id: vec![],

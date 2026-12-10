@@ -16,6 +16,9 @@ pqc-crypto    = { path = "../crates/pqc-crypto", features = ["stub-verifier", "m
 pqc-types     = { path = "../crates/pqc-types" }
 pqc-consensus = { path = "../crates/pqc-consensus" }
 pqc-p2p       = { path = "../crates/pqc-p2p" }
+viper-trustlist = { path = "../crates/viper-trustlist" }
+# The same build of the XML parser as viper-trustlist uses.
+roxmltree     = { version = "0.21", default-features = false, features = ["std", "positions"] }
 
 # Prevent this from being published or included in the standard workspace build.
 [workspace]
@@ -62,5 +65,40 @@ doc = false
 [[bin]]
 name = "fuzz_composite_sig"
 path = "fuzz_targets/fuzz_composite_sig.rs"
+test = false
+doc = false
+
+# EU trusted lists (crates/viper-trustlist): every byte of a list, an OCSP
+# answer or a CRL is fetched from the network. Seeds come from the crate's
+# test fixtures (fuzz/seed-trustlist.sh); fuzz/dict/xml.dict helps the XML
+# targets.
+
+[[bin]]
+name = "fuzz_trustlist_c14n"
+path = "fuzz_targets/fuzz_trustlist_c14n.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_trustlist_c14n_tsl"
+path = "fuzz_targets/fuzz_trustlist_c14n_tsl.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_trustlist_der"
+path = "fuzz_targets/fuzz_trustlist_der.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_trustlist_ocsp"
+path = "fuzz_targets/fuzz_trustlist_ocsp.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_trustlist_verify"
+path = "fuzz_targets/fuzz_trustlist_verify.rs"
 test = false
 doc = false

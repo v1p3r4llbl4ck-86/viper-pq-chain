@@ -3,7 +3,7 @@
 #
 # Requires:
 #   rustup toolchain install nightly
-#   cargo install cargo-fuzz
+#   cargo install --locked cargo-fuzz --version 0.13.2
 #
 # Usage:
 #   scripts/fuzz-all.sh              # smoke run: 10_000 iterations / target
@@ -21,7 +21,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-FUZZ_MANIFEST="${REPO_ROOT}/fuzz/Cargo.toml"
+FUZZ_DIR="${REPO_ROOT}/fuzz"
 
 TARGETS=(
     # Original targets (TASK-156, TX/hash surface)
@@ -36,6 +36,13 @@ TARGETS=(
     # ADR-088 — composite ML-DSA-65 + ECDSA P-384 signature and the
     # classical-key registration payload
     fuzz_composite_sig
+    # EU trusted lists (crates/viper-trustlist): canonical XML, DER, OCSP
+    # and CRL, the whole list check. Seeded by fuzz/seed-trustlist.sh.
+    fuzz_trustlist_c14n
+    fuzz_trustlist_c14n_tsl
+    fuzz_trustlist_der
+    fuzz_trustlist_ocsp
+    fuzz_trustlist_verify
 )
 
 MODE="smoke"
@@ -54,6 +61,7 @@ else
 fi
 
 command -v cargo >/dev/null || { echo "cargo not in PATH" >&2; exit 1; }
+"${FUZZ_DIR}/seed-trustlist.sh"
 
 for target in "${TARGETS[@]}"; do
     echo
@@ -66,9 +74,13 @@ for target in "${TARGETS[@]}"; do
         echo "  seeding with ${seed_count} corpus file(s) from ${corpus_dir}"
     fi
 
+    extra=()
+    case "${target}" in
+        fuzz_trustlist_c14n*|fuzz_trustlist_verify) extra=(-dict="${FUZZ_DIR}/dict/xml.dict") ;;
+    esac
     cargo +nightly fuzz run "${target}" \
-        --manifest-path "${FUZZ_MANIFEST}" \
-        -- "${LIBFUZZER_ARGS[@]}"
+        --fuzz-dir "${FUZZ_DIR}" -a \
+        -- "${LIBFUZZER_ARGS[@]}" "${extra[@]}"
 done
 
 echo

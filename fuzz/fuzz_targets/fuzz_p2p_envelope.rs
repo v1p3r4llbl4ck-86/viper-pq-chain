@@ -10,7 +10,7 @@
 //! # Running
 //!
 //! ```bash
-//! cargo +nightly fuzz run fuzz_p2p_envelope --manifest-path fuzz/Cargo.toml
+//! cargo +nightly fuzz run fuzz_p2p_envelope --fuzz-dir fuzz
 //! ```
 //!
 //! # Invariant

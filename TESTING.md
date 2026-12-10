@@ -41,7 +41,7 @@ Every change must pass, in this order:
 | Supply chain | `cargo deny check` (advisories, licences, bans, sources) |
 | Licence map | `scripts/check-licenses.sh` (SPDX header and `license` field per crate match `LICENSE.md`) |
 | Tests | `cargo test --workspace --all-features` |
-| Fuzz (scheduled / pre-release) | `scripts/fuzz-all.sh`, or per target `cargo +nightly fuzz run <target> --manifest-path fuzz/Cargo.toml`; sanitiser run with `--sanitizer=address` |
+| Fuzz (every push to main, weekly, pre-release) | `.github/workflows/fuzz.yml` (90 s per target, AddressSanitizer); `scripts/fuzz-all.sh`, or per target `cargo +nightly fuzz run <target> --fuzz-dir fuzz` |
 
 The toolchain is pinned in `rust-toolchain.toml` (1.92.0); `rustup`
 picks it up automatically.
@@ -102,7 +102,7 @@ Two complementary layers:
 | Layer | Location | How to run | When |
 |---|---|---|---|
 | proptest property tests | `crates/pqc-tx/src/tests/fuzz.rs` | `cargo test -p pqc-tx fuzz` | every run |
-| cargo-fuzz (libFuzzer) targets | `fuzz/fuzz_targets/` | `cargo +nightly fuzz run <target> --manifest-path fuzz/Cargo.toml` | scheduled and pre-release |
+| cargo-fuzz (libFuzzer) targets | `fuzz/fuzz_targets/` | `cargo +nightly fuzz run <target> --fuzz-dir fuzz` | every push to main, weekly (`fuzz.yml`), pre-release |
 
 **proptest targets** (6, about 20 s in debug): `decode_tx` never panics
 on arbitrary bytes and fails only with `EncodingInvalid`;
@@ -110,12 +110,39 @@ encode(decode(raw)) is stable; `validate_tx` never panics on raw bytes up
 to 65 KiB and always returns a typed error; every `u16` maps through
 `AlgId::from_u16` without panicking.
 
-**cargo-fuzz targets** (7): `fuzz_decode_tx`, `fuzz_validate_tx`,
+**cargo-fuzz targets** (12): `fuzz_decode_tx`, `fuzz_validate_tx`,
 `fuzz_decode_block`, `fuzz_p2p_envelope`, `fuzz_signed_vote`,
 `fuzz_shake256`, `fuzz_composite_sig` (the composite ML-DSA-65 + ECDSA
-P-384 signature and the classical-key registration payload, ADR-088). Requires `rustup toolchain install nightly` and
-`cargo install cargo-fuzz`. `scripts/fuzz-all.sh` runs them all with a
-time budget; the AddressSanitizer variant is the CI sanitiser job.
+P-384 signature and the classical-key registration payload, ADR-088), and
+five on the EU trusted lists of `crates/viper-trustlist`, whose every byte
+is fetched from the network:
+
+| Target | Entry point | Invariant |
+|---|---|---|
+| `fuzz_trustlist_c14n` | `c14n::exclusive` on arbitrary XML | no panic on any element, with or without a descendant left out; the canonical form is well-formed and a fixed point (canonicalising it again gives the same bytes) |
+| `fuzz_trustlist_c14n_tsl` | `c14n::exclusive` on a fixture list with the input spliced in | as above, and the enveloped-signature form of the document element |
+| `fuzz_trustlist_der` | `der::Reader` (nested), `oid_to_string`, `integer_magnitude`, `parse_generalized_time`, `x509::Certificate::parse` | no panic; `encode(tag, content)` reads back the same, and equals the input when the input used the shortest length form |
+| `fuzz_trustlist_ocsp` | `revocation::check_ocsp_response`, `revocation::check_crl` against fixture certificate pairs | no panic |
+| `fuzz_trustlist_verify` | `TrustStore::open`, `TrustStore::add_list`, `tsl::TrustList::from_document`, `xmldsig::verify_enveloped` | no panic; a list accepted as the list of the lists is signed by a pinned certificate |
+
+Their seeds are the crate's test fixtures, copied by `fuzz/seed-trustlist.sh`
+into `fuzz/corpus/<target>/`; `fuzz/dict/xml.dict` is the dictionary of
+the XML targets (`-- -dict=fuzz/dict/xml.dict`).
+
+Locally: `rustup toolchain install nightly` and
+`cargo install --locked cargo-fuzz --version 0.13.2`, then
+`cargo +nightly fuzz run <target> --fuzz-dir fuzz -a` (`-a`: overflow
+checks, as the release profile has them). `scripts/fuzz-all.sh` runs
+them all with a time budget.
+
+**CI job** (`.github/workflows/fuzz.yml`, on every push to main, weekly on
+Monday, and by hand): one job builds every target once with nightly (the
+only job on nightly), cargo-fuzz 0.13.2, the default AddressSanitizer and
+`-a`; one matrix job per target then runs the binary for 90 s, from the
+corpus of the previous run (`actions/cache`, one key per target, saved
+again after every run). A crash fails the job and its input is uploaded
+as the artefact `fuzz-crash-<target>` (kept 7 days). Read-only token
+(`permissions: contents: read`), no secrets, GitHub-hosted runners.
 
 ## Historical measurements (2026-04)
 

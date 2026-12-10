@@ -19,8 +19,12 @@ fn number(text: &str) -> Option<i64> {
         .flatten()
 }
 
+/// Years 0000 to 9999: what both `xs:dateTime` as the lists write it and
+/// `GeneralizedTime` hold. The bound also keeps the arithmetic below far from
+/// `i64` overflow, whatever digits a list carries.
 fn seconds(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option<i64> {
-    let in_range = (1..=12).contains(&month)
+    let in_range = (0..=9999).contains(&year)
+        && (1..=12).contains(&month)
         && (1..=31).contains(&day)
         && (0..=24).contains(&hour)
         && (0..=59).contains(&minute)
@@ -46,7 +50,12 @@ pub fn parse_xs_datetime(text: &str) -> Option<i64> {
     } else if let Some(at) = rest.rfind(['+', '-']) {
         let (clock, zone) = rest.split_at(at);
         let (hours, minutes) = zone.get(1..)?.split_once(':')?;
-        let magnitude = number(hours)? * 3_600 + number(minutes)? * 60;
+        let (hours, minutes) = (number(hours)?, number(minutes)?);
+        // A zone is at most 14 hours from UTC (XML Schema, `xs:dateTime`).
+        if hours > 14 || minutes > 59 {
+            return None;
+        }
+        let magnitude = hours * 3_600 + minutes * 60;
         (
             clock,
             if zone.starts_with('-') {
@@ -156,6 +165,32 @@ mod tests {
         }
         assert_eq!(parse_generalized_time(b"20160630220000"), None);
         assert_eq!(parse_generalized_time(b"201606302200Z"), None);
+    }
+
+    /// Found with the fuzz target `fuzz_trustlist_verify`: a year or a zone
+    /// of many digits overflowed `i64` and, with the overflow checks of the
+    /// release profile, panicked the reader of a list.
+    #[test]
+    fn many_digits_are_not_a_time_and_do_not_overflow() {
+        for bad in [
+            "9999999999999999-11-20T08:00:00Z",
+            "9223372036854775807-01-01T00:00:00Z",
+            "10000-01-01T00:00:00Z",
+            "2026-11-20T08:00:00+9999999999999999:00",
+            "2026-11-20T08:00:00-00:9999999999999999",
+            "2026-11-20T08:00:00+15:00",
+            "2026-11-20T08:00:00+01:60",
+        ] {
+            assert_eq!(parse_xs_datetime(bad), None, "{bad}");
+        }
+        assert_eq!(
+            parse_xs_datetime("9999-12-31T23:59:59-14:00"),
+            Some(253_402_351_199)
+        );
+        assert_eq!(
+            parse_xs_datetime("0000-01-01T00:00:00+14:00"),
+            Some(-62_167_269_600)
+        );
     }
 
     #[test]

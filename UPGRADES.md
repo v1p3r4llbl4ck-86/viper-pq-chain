@@ -128,8 +128,16 @@ own API does not), makes it sign again from the next height; no restart is neede
   No block of version 6 exists at that point, so the way out is a release (or, on a private
   network, a configuration) that moves the second height forward, installed on enough
   validators to make a quorum: the chain resumes under version 5, the missing operators
-  register, and the new height is crossed with everybody ready. This path has not been
-  rehearsed; the checks above exist so that it is never needed.
+  register, and the new height is crossed with everybody ready. The checks above exist so
+  that it is never needed. Rehearsed on 2026-12-10 (`scripts/hybrid-halt-rehearsal.py`): the
+  chain resumed in the first round after the restart, with no conflicting vote. **Order
+  matters:** a validator that has signed at the stopped height restarts one round above its
+  last vote, so every validator that signed there must be among the first validators
+  restarted to make a quorum, or all of them restarted together; otherwise the chain stays
+  stuck. A validator's data directory (its record of what it signed) must survive the
+  release: never restore a backup or a snapshot into it. A vote under version 6 and one under
+  version 5 at the same height cannot make equivocation evidence: the height is verified
+  under the version in force when the chain finally crosses it.
 
 **Rehearsal.** `scripts/hybrid-rehearsal.py` runs the whole procedure with a v0.15.x binary
 and the new one on a private network of four validators: the move of each node, both

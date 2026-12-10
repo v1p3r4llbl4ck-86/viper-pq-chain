@@ -9,7 +9,7 @@
 //! cargo install cargo-fuzz
 //!
 //! # From the workspace root:
-//! cargo +nightly fuzz run fuzz_decode_tx --manifest-path fuzz/Cargo.toml
+//! cargo +nightly fuzz run fuzz_decode_tx --fuzz-dir fuzz
 //! ```
 //!
 //! # Invariant

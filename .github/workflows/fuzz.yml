@@ -1,0 +1,122 @@
+name: fuzz
+
+# Every cargo-fuzz target in fuzz/ for a short fixed time: on each push to main
+# and once a week. A smoke run, not a campaign: it catches a parser that
+# panics on input a few minutes of libFuzzer can reach, and it keeps a corpus
+# per target that grows from run to run. The long runs are scripts/fuzz-all.sh
+# --full (reports/fuzzing/README.md).
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1" # Monday 03:17 UTC
+  workflow_dispatch:
+
+# A newer push to main replaces a run still in progress.
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # librocksdb-sys under the GCC of the current images (see ci.yml).
+  CXXFLAGS: "-include cstdint"
+  # Seconds of fuzzing per target.
+  FUZZ_SECONDS: 90
+
+jobs:
+  # One build of every target; the runs below take the binaries.
+  build:
+    name: build targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Nightly only here: libFuzzer instrumentation and AddressSanitizer
+      # need it. rust-toolchain.toml keeps 1.92.0 for every other job, so
+      # each command below names +nightly.
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: fuzz
+          workspaces: "fuzz -> target"
+          cache-all-crates: true
+      - name: cargo-fuzz (pinned)
+        run: |
+          command -v cargo-fuzz >/dev/null && cargo fuzz --version | grep -q ' 0.13.2$' ||
+            cargo +nightly install --locked cargo-fuzz --version 0.13.2
+      # Default sanitizer (AddressSanitizer); -a: overflow checks and debug
+      # assertions, as the release profile of the node has overflow checks.
+      - name: build
+        run: cargo +nightly fuzz build --fuzz-dir fuzz -a
+      - name: list targets
+        id: list
+        run: echo "targets=$(cargo +nightly fuzz list --fuzz-dir fuzz | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+      - name: collect binaries
+        run: |
+          mkdir bins
+          for t in $(cargo +nightly fuzz list --fuzz-dir fuzz); do
+            cp "fuzz/target/x86_64-unknown-linux-gnu/release/$t" bins/
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-bins
+          path: bins/
+          retention-days: 1
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+
+  run:
+    name: ${{ matrix.target }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.build.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: fuzz-bins
+          path: bins
+      # The corpus of this target from the last run (the newest key with this
+      # prefix), saved again under a new key at the end, even on a crash.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: seeds
+        run: fuzz/seed-trustlist.sh
+      - name: fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          chmod +x "bins/$TARGET"
+          mkdir -p "fuzz/artifacts/$TARGET" "fuzz/corpus/$TARGET"
+          dict=()
+          case "$TARGET" in
+            fuzz_trustlist_c14n*|fuzz_trustlist_verify) dict=(-dict=fuzz/dict/xml.dict) ;;
+          esac
+          "bins/$TARGET" "fuzz/corpus/$TARGET" "${dict[@]}" \
+            -max_total_time="$FUZZ_SECONDS" -timeout=25 -rss_limit_mb=2048 \
+            -print_final_stats=1 -artifact_prefix="fuzz/artifacts/$TARGET/"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: always()
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          retention-days: 7

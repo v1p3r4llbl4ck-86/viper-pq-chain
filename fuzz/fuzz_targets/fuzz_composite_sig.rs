@@ -10,7 +10,7 @@
 //! # Running
 //!
 //! ```bash
-//! cargo +nightly fuzz run fuzz_composite_sig --manifest-path fuzz/Cargo.toml
+//! cargo +nightly fuzz run fuzz_composite_sig --fuzz-dir fuzz
 //! ```
 //!
 //! # Invariants
@@ -44,9 +44,7 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(joined, data);
         }
         // The wrong length, or a point that is not in uncompressed form.
-        Err(_) => assert!(
-            data.len() != COMPOSITE_MLDSA65_ECDSA_P384_PK_LEN || data[1_952] != 0x04
-        ),
+        Err(_) => assert!(data.len() != COMPOSITE_MLDSA65_ECDSA_P384_PK_LEN || data[1_952] != 0x04),
     }
     match composite_signature_split(data) {
         Ok((ml_dsa, ecdsa)) => {
