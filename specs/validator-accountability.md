@@ -357,6 +357,10 @@ covered.
 
 ## 8 Known limits and weaknesses
 
+**Admission condition.** No validator that the operator does not run is admitted on a network of
+this project before the rules version that closes W-1 to W-5 is in force on it. Until then every
+validator is operator-run, and the weaknesses below cost nothing to anyone but the operator.
+
 - **W-1 Evidence after exit.** Unbonding (120 blocks) is far shorter than the evidence window
   (2 419 200 blocks), and the bond of an Exited record is not zeroed. Evidence against an Exited
   validator credits the protocol address with an amount debited from no one, and the offender

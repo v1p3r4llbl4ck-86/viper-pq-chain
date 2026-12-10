@@ -326,7 +326,10 @@ operator address, your consensus public key (`pqcd wallet public-key`)
 and your validator's PeerId; the operator either includes you in the
 genesis validator set at a ceremony, or provisions your operator account
 and has you submit `register-validator`, and you become `Active` at the
-next epoch boundary. Until the operator has published the concrete
+next epoch boundary. No validator outside the operator is admitted
+before the rules version that closes the weaknesses listed in
+[SPEC-ACCOUNTABILITY-001 §8](../specs/validator-accountability.md) is in
+force. Until the operator has published the concrete
 admission procedure with the genesis, run a `full` or `rpc` node first:
 it is the same binary, and the operator will want to see it in sync
 before admitting you.
