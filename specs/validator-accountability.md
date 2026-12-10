@@ -207,7 +207,8 @@ equal bond `b`, two of them equivocate. The first proof takes `0.05 b` (W = 0). 
 | saturation factor | 3 | `crates/pqc-state/src/apply/slashing.rs:65` | constant |
 | maximum boost | 19 (20x) | `crates/pqc-state/src/apply/slashing.rs:58` | constant |
 
-The correlation window was sized for 500 ms blocks; on 6 s blocks it is about 432 days. The
+The correlation window was sized for 500 ms blocks; on 6 s blocks it is about 432 days, and on
+the one-minute blocks of an idle `viper-testnet-7` about 11.8 years. The
 ledger of recent slashes is part of the state root (`crates/pqc-state/src/store.rs:479-489`).
 
 ### 4.2 Bond, status, tombstone
