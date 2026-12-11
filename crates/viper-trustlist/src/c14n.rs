@@ -28,6 +28,20 @@ impl std::fmt::Display for C14nError {
 
 impl std::error::Error for C14nError {}
 
+/// The deepest nesting of elements canonicalised. `write_element` recurses
+/// once per level and the parser sets no limit of its own, so a list of
+/// nothing but nested start tags would otherwise end the process on a stack
+/// overflow. The EU trusted lists nest fewer than twenty levels.
+pub const MAX_DEPTH: usize = 256;
+
+/// White space as XML 1.0 defines it (production `S`). Not
+/// `char::is_whitespace`: U+1680 is white space to Unicode and a name
+/// character to XML, and a name cut there would give a renamed element the
+/// canonical form, and so the signature, of the original.
+fn is_xml_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
 /// The qualified name of an element as written: `(prefix, local)`.
 fn element_qname<'i>(
     doc: &Document<'i>,
@@ -40,7 +54,7 @@ fn element_qname<'i>(
         .filter(|_| text.as_bytes().get(start) == Some(&b'<'))
         .ok_or_else(|| C14nError("element position out of the document".to_string()))?;
     let end = rest
-        .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        .find(|c: char| is_xml_space(c) || c == '>' || c == '/')
         .ok_or_else(|| C14nError("unterminated start tag".to_string()))?;
     rest.get(..end)
         .map(split_qname)
@@ -96,9 +110,15 @@ fn write_element<'a, 'i: 'a>(
     doc: &'a Document<'i>,
     node: Node<'a, 'i>,
     omit: Option<Node<'a, 'i>>,
+    depth: usize,
     rendered: &mut Rendered<'a>,
     out: &mut Vec<u8>,
 ) -> Result<(), C14nError> {
+    if depth >= MAX_DEPTH {
+        return Err(C14nError(format!(
+            "elements nested more than {MAX_DEPTH} deep"
+        )));
+    }
     let (prefix, local) = element_qname(doc, node)?;
     let text = doc.input_text();
 
@@ -182,10 +202,20 @@ fn write_element<'a, 'i: 'a>(
             if omit == Some(child) {
                 continue;
             }
-            write_element(doc, child, omit, rendered, out)?;
+            write_element(doc, child, omit, depth + 1, rendered, out)?;
         } else if child.is_text() {
             escape_text(child.text().unwrap_or(""), out);
         } else if let Some(pi) = child.pi() {
+            // XML reserves the target `xml` in any case. The parser refuses
+            // it only when a space follows, and takes `<?xml`, a tab or a
+            // line end, and a value as a processing instruction; written
+            // back with the one space of the canonical form it would be an
+            // XML declaration inside an element, which is not XML.
+            if pi.target.eq_ignore_ascii_case("xml") {
+                return Err(C14nError(
+                    "processing instruction with the reserved target xml".to_string(),
+                ));
+            }
             out.extend_from_slice(b"<?");
             out.extend_from_slice(pi.target.as_bytes());
             if let Some(value) = pi.value.filter(|v| !v.is_empty()) {
@@ -220,7 +250,7 @@ pub fn exclusive<'a, 'i: 'a>(
     }
     let mut out = Vec::with_capacity(element.range().len());
     let mut rendered = Vec::new();
-    write_element(doc, element, omit, &mut rendered, &mut out)?;
+    write_element(doc, element, omit, 0, &mut rendered, &mut out)?;
     Ok(out)
 }
 
@@ -314,6 +344,68 @@ mod tests {
             exclusive(&doc, root, Some(sig)).expect("c14n"),
             b"<a><b>1</b><c>2</c></a>"
         );
+    }
+
+    #[test]
+    fn a_processing_instruction_named_xml_is_refused() {
+        // Found by the fuzzer (fuzz_trustlist_c14n, 2026-12-10): the parser
+        // takes these as processing instructions, and the canonical form
+        // `<?xml version="1.0"?>` inside an element does not parse again.
+        for xml in [
+            "<a><?xml\tversion=\"1.0\"?></a>",
+            "<a><?xml\nversion=\"1.0\"?></a>",
+            "<a><b><?XML x?></b></a>",
+            "<a><?xml?></a>",
+        ] {
+            let Ok(doc) = Document::parse(xml) else {
+                continue; // a parser that refuses it is as good
+            };
+            assert!(
+                exclusive(&doc, doc.root_element(), None).is_err(),
+                "{xml:?}"
+            );
+        }
+        // Any other target is written with one space before its value.
+        assert_eq!(
+            canon("<a><?xml-stylesheet\thref=\"s.css\"?><?p?></a>", "a"),
+            "<a><?xml-stylesheet href=\"s.css\"?><?p?></a>"
+        );
+    }
+
+    #[test]
+    fn a_name_ends_at_xml_white_space_only() {
+        // U+1680 is a name character in XML and white space in Unicode.
+        let xml = "<a><b\u{1680}c k=\"v\">1</b\u{1680}c></a>";
+        assert_eq!(canon(xml, "a"), "<a><b\u{1680}c k=\"v\">1</b\u{1680}c></a>");
+        // Every white space of XML ends a name.
+        for space in [" ", "\t", "\n", "\r\n"] {
+            let xml = format!("<a><b{space}k=\"v\"/></a>");
+            assert_eq!(canon(&xml, "a"), "<a><b k=\"v\"></b></a>", "{space:?}");
+        }
+    }
+
+    #[test]
+    fn nesting_has_a_limit() {
+        let nested = |levels: usize| {
+            let mut xml = String::new();
+            for _ in 0..levels {
+                xml.push_str("<a>");
+            }
+            for _ in 0..levels {
+                xml.push_str("</a>");
+            }
+            xml
+        };
+        let xml = nested(MAX_DEPTH);
+        let doc = Document::parse(&xml).expect("xml");
+        assert!(exclusive(&doc, doc.root_element(), None).is_ok());
+        let xml = nested(MAX_DEPTH + 1);
+        let doc = Document::parse(&xml).expect("xml");
+        assert!(exclusive(&doc, doc.root_element(), None).is_err());
+        // Far past the limit: an error, not a stack overflow.
+        let xml = nested(200_000);
+        let doc = Document::parse(&xml).expect("xml");
+        assert!(exclusive(&doc, doc.root_element(), None).is_err());
     }
 
     #[test]

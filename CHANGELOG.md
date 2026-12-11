@@ -21,6 +21,13 @@ KNOWN-ISSUES.md.
 - The build knows version 7 (`MAX_SUPPORTED_RULES_VERSION = 7`). The test-only rules version is now 8 (`test-rules-v8`).
 - Tests: `crates/pqc-state/src/tests/accountability.rs` (each weakness under version 6, kept, and under version 7, closed; the double vote under a rotated key with real ML-DSA-65 signatures), a checkpoint test in `crates/pqc-consensus/src/storage/tests.rs`.
 
+**Trusted lists: three defects of the canonical form** (`crates/viper-trustlist/src/c14n.rs`; the first found by the fuzzing job of the CI, the other two reading the code after it).
+
+- A processing instruction with the reserved target `xml` is refused. The parser refuses `<?xml` only when a space follows and takes `<?xml`, a tab or a line end, and a value as a processing instruction; the canonical form wrote it back with one space, an XML declaration inside an element. No list was accepted that should not have been: the output was not XML, and the digest of a signature could only fail on it.
+- The name of an element ends at the white space of XML (space, tab, line feed, carriage return), not at the white space of Unicode. U+1680 is a name character in XML: an element renamed from `Name` to `Name` + U+1680 + anything had the canonical form of the original, and so kept a valid signature while the reader of the list no longer found the element under its name.
+- Elements nested more than 256 deep are refused (`c14n::MAX_DEPTH`). The canonicalisation recurses once per level and the parser sets no limit: a file of nested start tags ended the process on a stack overflow.
+- Tests in `c14n.rs`; the fuzzing corpus is seeded with the first case (`fuzz/seed-trustlist.sh`).
+
 ### 0.16.0 — lists, who signed, 384 bits by default, hybrid signatures, a graphical interface (2026-12-10)
 
 **Consensus-changing: two rules versions (5 and 6, hybrid signatures, ADR-088), scheduled on `viper-testnet-7` at blocks 13 600 and 15 100.** Until the first of the two heights a node of this release builds and accepts exactly the blocks of 0.15.x — same transactions, same state roots, same signatures — and validators on both releases sign together; a node on 0.15.x stops one block before the first height. The heights for `viper-testnet-7` are added at release time (`UPGRADES.md`). Apart from that: new routes on the public API of a node, one of its answers changes (evidence on a node that hides token state); the rest is client side.

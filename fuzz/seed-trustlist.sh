@@ -32,6 +32,9 @@ done
 # Regression: a year of 16 digits overflowed the time reader (time.rs).
 sed 's#ListIssueDateTime>[0-9]*-#ListIssueDateTime>9999999999999999-#' \
     "${FIX}/tsl-xx.xml" > "${CORPUS}/fuzz_trustlist_verify/regression-long-year.xml"
+# Regression: `<?xml`, a tab, a value: a processing instruction to the parser,
+# an XML declaration inside an element once canonicalised (c14n.rs).
+printf '<a><?xml\tversion="1.0"?></a>' > "${CORPUS}/fuzz_trustlist_c14n/regression-pi-xml.xml"
 # [list][offset lo][offset hi][cut]: each list unchanged (nothing spliced).
 mkdir -p "${CORPUS}/fuzz_trustlist_c14n_tsl"
 for i in 0 1 2 3 4; do
