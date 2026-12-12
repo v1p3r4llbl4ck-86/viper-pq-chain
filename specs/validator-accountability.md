@@ -361,10 +361,10 @@ covered.
 **Admission condition.** No validator that the operator does not run is admitted on a network of
 this project before the rules version that closes W-1 to W-5 is in force on it. Until then every
 validator is operator-run, and the weaknesses below cost nothing to anyone but the operator.
-That rules version is **7** (§9, ADR-090): W-1 to W-5 are **closed from rules version 7, not yet
-scheduled**. On `viper-testnet-7` they stand as described here.
+That rules version is **7** (§9, ADR-090): W-1 to W-5 are **closed from rules version 7**, in force
+on `viper-testnet-7` from block 16 600 (2026-12-12). Below that block they stood as described here.
 
-- **W-1 Evidence after exit** (closed from rules version 7, not yet scheduled; §9.1). Unbonding (120 blocks) is far shorter than the evidence window
+- **W-1 Evidence after exit** (closed from rules version 7, in force on `viper-testnet-7` from block 16 600; §9.1). Unbonding (120 blocks) is far shorter than the evidence window
   (2 419 200 blocks), and the bond of an Exited record is not zeroed. Evidence against an Exited
   validator credits the protocol address with an amount debited from no one, and the offender
   keeps its bond (§5). A fix needs a rules version: zero `self_bond` on exit, or refuse evidence
@@ -374,7 +374,7 @@ scheduled**. On `viper-testnet-7` they stand as described here.
   `consensus_pk` at activation (`crates/pqc-state/src/store.rs:911-950`, overwrite at `:948`) and keeps no
   retired ML-DSA key; rule 10 verifies against the current one only. Double votes signed under a
   replaced consensus key can no longer be proven. (Replaced classical keys are kept, §3.4.)
-- **W-3 Registry not wired** (closed from rules version 7, not yet scheduled; §9.3). The registry entry `0x01` is not read by the transition (§6.1). Today
+- **W-3 Registry not wired** (closed from rules version 7, in force on `viper-testnet-7` from block 16 600; §9.3). The registry entry `0x01` is not read by the transition (§6.1). Today
   this is harmless, because both say 500 bps; a reader of the state root must not assume the
   registry value is the one applied.
 - **W-4 Tombstone binds the address, not the key** (closed from rules version 7, not yet
@@ -382,7 +382,7 @@ scheduled**. On `viper-testnet-7` they stand as described here.
   and Candidate records (`crates/pqc-state/src/store.rs:1213-1220`), so the consensus key of a
   tombstoned validator can be registered again from another operator address. Under rules
   version 4 that needs the minimum bond.
-- **W-5 Remaining bond locked** (closed from rules version 7, not yet scheduled; §9.5). After a slash the remaining bond can be neither withdrawn nor
+- **W-5 Remaining bond locked** (closed from rules version 7, in force on `viper-testnet-7` from block 16 600; §9.5). After a slash the remaining bond can be neither withdrawn nor
   reused (§4.5); this is a property of the code, not a stated decision.
 - No liveness penalty (`0x02` is a name only); no proposal-equivocation offence; no evidence of
   invalid blocks or of censorship.

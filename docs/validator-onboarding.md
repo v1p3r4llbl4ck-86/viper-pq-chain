@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.15.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.18.1
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -222,7 +222,7 @@ Only validators have it. Format (`crates/pqcd/src/keystore.rs`):
       "address_hex": "<your operator address>",
       "sig_alg_id": 2,
       "commit_seed_hex": "<32-byte seed from: pqcd wallet export-seed /etc/pqchain/operator-keystore.json>",
-      "archival_sk_hex": "<optional, 128-byte SLH-DSA-SHAKE-256s sk from: pqcd wallet archival-keygen>"
+      "archival_sk_hex": "<optional, 128-byte SLH-DSA-SHAKE-256s sk from: pqcd wallet archival-keygen --output-sk <file>>"
     }
   ]
 }
@@ -326,10 +326,11 @@ operator address, your consensus public key (`pqcd wallet public-key`)
 and your validator's PeerId; the operator either includes you in the
 genesis validator set at a ceremony, or provisions your operator account
 and has you submit `register-validator`, and you become `Active` at the
-next epoch boundary. No validator outside the operator is admitted
-before the rules version that closes the weaknesses listed in
-[SPEC-ACCOUNTABILITY-001 §8](../specs/validator-accountability.md) is in
-force. Until the operator has published the concrete
+next epoch boundary. No validator outside the operator was to be
+admitted before the rules version that closes the weaknesses listed in
+[SPEC-ACCOUNTABILITY-001 §8](../specs/validator-accountability.md) was in
+force: that is rules version 7, in force on `viper-testnet-7` from block
+16 600. Admission still stays closed until the operator announces it. Until the operator has published the concrete
 admission procedure with the genesis, run a `full` or `rpc` node first:
 it is the same binary, and the operator will want to see it in sync
 before admitting you.
@@ -400,8 +401,8 @@ seconds and the next validator proposes.
 
 ### 7.2 Hybrid signatures (rules versions 5 and 6, ADR-088)
 
-On a network that has scheduled rules versions 5 and 6 a validator signs, from the second
-height, with its ML-DSA-65 consensus key **and** an ECDSA P-384 key. The second key is
+On a network with rules versions 5 and 6 (`viper-testnet-7`: in force from blocks 13 600 and
+15 100) a validator signs, from the second height, with its ML-DSA-65 consensus key **and** an ECDSA P-384 key. The second key is
 derived from the seed the validator already has; it must be registered on chain between the
 two heights (or at any time after the first, for a validator that joins later, before it can
 be activated):

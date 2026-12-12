@@ -1,7 +1,7 @@
 # Viper PQ Chain per la pubblica amministrazione e la conservazione
 
 *Scheda per enti pubblici, conservatori, archivi e autorità che si occupano di sicurezza
-informatica. Stato al 10 dicembre 2026, release v0.16.0, rete di prova `viper-testnet-7`.
+informatica. Stato al 12 dicembre 2026, release v0.18.1, rete di prova `viper-testnet-7`.
 English version below.*
 
 ## Il problema
@@ -25,7 +25,7 @@ Ogni punto è provato sulla rete di prova pubblica ed è descritto nel documento
 | **Ancoraggi esterni** | Le finestre di blocchi sono ancorate a OpenTimestamps (Bitcoin) e a una marca temporale RFC 3161: una conferma indipendente dalla catena. | ADR-081 |
 | **Formati standard** | Export in Evidence Record Syntax (RFC 4998), W3C Verifiable Credential e SCITT signed statement, leggibili da strumenti che non conoscono Viper. | [`../specs/exports.md`](../specs/exports.md), ADR-083 |
 | **Firme ibride** | Dalle regole versione 6 (blocco 15 100 di `viper-testnet-7`) blocchi e voti portano una firma composta ML-DSA-65 + ECDSA P-384, valida solo se lo sono entrambe, come raccomandano le agenzie di sicurezza tedesca e francese (BSI, ANSSI). Gli account possono usare la stessa firma composta. | ADR-088, [`../UPGRADES.md`](../UPGRADES.md) |
-| **Cambio di algoritmo pianificato** | Ogni algoritmo ha un ciclo di vita deciso sulla catena (attivo, sconsigliato, deprecato, vietato): il passaggio all'algoritmo successivo è una procedura, non un'emergenza. Su `viper-testnet-7` le regole sono già cambiate tre volte, ai blocchi 2 400, 2 500 e 4 000, con i nodi aggiornati uno alla volta. | [`../specs/account-keyset-registry.md`](../specs/account-keyset-registry.md), [`../UPGRADES.md`](../UPGRADES.md) |
+| **Cambio di algoritmo pianificato** | Ogni algoritmo ha un ciclo di vita deciso sulla catena (attivo, sconsigliato, deprecato, vietato): il passaggio all'algoritmo successivo è una procedura, non un'emergenza. Su `viper-testnet-7` le regole sono già cambiate sei volte, ai blocchi 2 400, 2 500, 4 000, 13 600, 15 100 e 16 600, con i nodi aggiornati uno alla volta. | [`../specs/account-keyset-registry.md`](../specs/account-keyset-registry.md), [`../UPGRADES.md`](../UPGRADES.md) |
 | **Uso senza terminale** | `pqcd gui`: un'interfaccia grafica sul proprio computer per sigillare, verificare e rinnovare; le chiavi non escono dal programma. Sul documento stampato si può applicare un QR che apre la verifica dell'originale digitale. | [`gui.md`](gui.md), [`print-qr.md`](print-qr.md) |
 
 ## A chi serve e come
@@ -74,7 +74,7 @@ documenti sono CC BY 4.0. Dettagli in [`../LICENSE.md`](../LICENSE.md).
 # Viper PQ Chain for public administration and long-term archiving
 
 *For public bodies, archives, long-term preservation services and cybersecurity
-authorities. As of 10 December 2026, release v0.16.0, test network `viper-testnet-7`.*
+authorities. As of 12 December 2026, release v0.18.1, test network `viper-testnet-7`.*
 
 ## The problem
 
@@ -96,7 +96,7 @@ Each item runs on the public test network and is described in the document named
 | **External anchors** | Windows of blocks anchored to OpenTimestamps (Bitcoin) and to an RFC 3161 time-stamp. | ADR-081 |
 | **Standard formats** | Exports to Evidence Record Syntax (RFC 4998), W3C Verifiable Credentials and SCITT signed statements. | [`../specs/exports.md`](../specs/exports.md), ADR-083 |
 | **Hybrid signatures** | From rules version 6 (block 15 100 of `viper-testnet-7`) blocks and votes carry a composite ML-DSA-65 + ECDSA P-384 signature, valid only if both are, as the German and French agencies (BSI, ANSSI) recommend. Accounts may use the same composite. | ADR-088, [`../UPGRADES.md`](../UPGRADES.md) |
-| **Planned algorithm change** | Every algorithm has a lifecycle decided on the chain (active, discouraged, deprecated, banned). The rules of `viper-testnet-7` have already changed three times, at blocks 2 400, 2 500 and 4 000, with nodes upgraded one at a time. | [`../specs/account-keyset-registry.md`](../specs/account-keyset-registry.md), [`../UPGRADES.md`](../UPGRADES.md) |
+| **Planned algorithm change** | Every algorithm has a lifecycle decided on the chain (active, discouraged, deprecated, banned). The rules of `viper-testnet-7` have already changed six times, at blocks 2 400, 2 500, 4 000, 13 600, 15 100 and 16 600, with nodes upgraded one at a time. | [`../specs/account-keyset-registry.md`](../specs/account-keyset-registry.md), [`../UPGRADES.md`](../UPGRADES.md) |
 | **No terminal needed** | `pqcd gui`, a graphical interface on one's own computer to seal, verify and renew; keys never leave the program. A QR on the printed copy opens the verification of the digital original. | [`gui.md`](gui.md), [`print-qr.md`](print-qr.md) |
 
 ## What it is not

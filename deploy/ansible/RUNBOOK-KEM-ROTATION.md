@@ -56,6 +56,9 @@ SALT=$(pqcd wallet kem-init | jq -r .kem_seed_salt_hex)
 ansible-playbook ... -e "kem_seed_salt=$SALT"
 ```
 
+From v0.18.1 `pqcd wallet kem-init` without `--node-config` prints the salt only to a pipe
+or a file, as here; typed alone on a terminal it refuses and shows the usage.
+
 ---
 
 ## §3 — Migration sequence (3-node host group)

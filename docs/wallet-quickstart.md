@@ -105,6 +105,9 @@ from; the balance stays (ADR-073). Any funded account can pay for that transacti
 pqcd wallet vault-create alice.json --for bob.json --node $NODE
 ```
 
+It prints `Vault creation submitted` with the new address and the `tx_hash`: the vault exists
+once that transaction is in a block (`GET /v1/txs/<hash>` answers 200).
+
 or Bob asks the faucet, which does the same and adds its coins. After that Bob signs his own
 transactions.
 

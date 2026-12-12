@@ -57,7 +57,7 @@ back.
 
 ## Hybrid signatures: rules versions 5 and 6 (ADR-088)
 
-Scheduled on `viper-testnet-7` by v0.16.0: version 5 at block 13 600, version 6 at block 15 100
+In force on `viper-testnet-7`, scheduled by v0.16.0: version 5 from block 13 600, version 6 from block 15 100
 (register above, `BUILTIN_SCHEDULES`, `KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`).
 
 **What the two versions are.** Version 5 lets validators register an ECDSA P-384 key next to

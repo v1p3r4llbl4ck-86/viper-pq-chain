@@ -1,8 +1,8 @@
 # Architecture
 
 > **Status (2026-11)**: the **as-built** description of the code that runs
-> `viper-testnet-7`, the current public test network (release v0.15.0;
-> `viper-testnet-1` to `-5` are retired). The protocol architecture is ADR-053 (BlockHeader v1, ForkDigest signing
+> `viper-testnet-7`, the current public test network (release v0.18.1;
+> `viper-testnet-1` to `-6` are retired). The protocol architecture is ADR-053 (BlockHeader v1, ForkDigest signing
 > domains, chain-id-bound addresses, hash registry, binary Merkle state tree,
 > sync-committee light client), proven on the private chains that preceded the
 > release and carried forward unchanged. Forward-looking items are marked

@@ -481,7 +481,7 @@ check. The shipped inventories are examples only.
 
 ### 10.2 Kubernetes (Helm chart)
 
-`charts/viper-pq-chain` (0.10.1) templates one StatefulSet per enabled role. A
+`charts/viper-pq-chain` templates one StatefulSet per enabled role. A
 new chain is created with `pqcd ceremony`, which generates genesis, validator
 secrets and one `node.json` per role into a values file:
 
@@ -617,7 +617,7 @@ the production loader. The node reads its signing seed from `devnet.keystore_pat
     "address_hex": "<your operator address>",
     "sig_alg_id": 2,
     "commit_seed_hex": "<32-byte seed from export-seed>",
-    "archival_sk_hex": "<optional SLH-DSA-SHAKE-256s sk from pqcd wallet archival-keygen>"
+    "archival_sk_hex": "<optional SLH-DSA-SHAKE-256s sk from pqcd wallet archival-keygen --output-sk <file>>"
 } ] }
 ```
 
