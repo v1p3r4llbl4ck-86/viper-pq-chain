@@ -133,7 +133,7 @@ An object:
 |---|---|
 | `path` | Path of the file: relative to the root of the archive when `location` is `root`, to the package when it is `package`. |
 | `location` | `root`: a document of the archive, read from `--root`, else from `<package>/objects/<path>` if that file exists, else from `root_hint`. `package`: a file inside the package (the files of an earlier renewal). |
-| `role` | `document`, `detached-signature`, `timestamp`, `ots-proof`, `renewal-manifest`, `renewal-batch`, `renewal-evidence`. What the scan took the file for. |
+| `role` | `document`, `detached-signature`, `timestamp`, `ots-proof`, `renewal-manifest`, `renewal-batch`, `renewal-evidence` (and `trust-list`, `revocation-answer`, `dss-report` for files of the package, below). What the scan took the file for. |
 | `sha3_384` | The fingerprint of the leaf. |
 | `sha256` | Recorded because classical time-stamps and OpenTimestamps proofs name files by it. |
 | `batch_index` | Index of the leaf in `batch.json`. Absent when `duplicate_of` is present. |
@@ -284,7 +284,9 @@ looks like a known format and does not parse is described with a note; any other
    the 2048 bytes before `/ByteRange` (last occurrence). The signed bytes are `a .. a+b`
    followed by `c .. c+d`.
    - `/SubFilter /ETSI.RFC3161`: kind `pdf-document-timestamp`; the hex string is a time-stamp
-     token, whose imprint is compared with the digest of the signed bytes.
+     token, whose imprint is compared with the digest of the signed bytes. The hex string is
+     reserved larger than the token and padded with zeros: the token checked is the DER element
+     at its start.
    - Otherwise kind `pdf-signature`; the hex string is a CMS `SignedData`, detached, over the
      signed bytes. If the CMS carries its own content (`adbe.pkcs7.sha1`), a signature that
      verifies over that content is recorded as `not-checked`, because its link to the PDF bytes
@@ -294,7 +296,8 @@ looks like a known format and does not parse is described with a note; any other
    - When `a != 0` or `c+d` is not the file length, a note says the file was extended after
      that signature.
    There is no PDF parser: a `/ByteRange` inside a compressed object stream or an encrypted file
-   is not seen.
+   is not seen, and a `/ByteRange` with its `/Contents` is reported even in a file a PDF reader
+   does not take as signed (no cross-reference table, no signature field; R-22 (c)).
 4. **XML signature**: the first byte that is not white space (after an optional UTF-8 byte order
    mark) is `<`, and the text contains both the XMLDSig namespace
    (`http://www.w3.org/2000/09/xmldsig#`) and `SignatureValue`. The text is scanned for opening
@@ -534,11 +537,215 @@ manifest and the files are objects it carries forward. `--eu-trust` is refused t
 - **Network metadata.** The scan tells the Commission, a member state and a CA which lists and
   which certificate serial numbers it asks about, from its address.
 
+## DSS validation reports
+
+From ADR-091. Optional: `pqcd renew scan --dss <url> [--dss-insecure-http]
+[--dss-timeout <seconds>]`. Without the flag nothing in this section happens, nothing leaves the
+machine, and the manifest has no `dss` member. There is no default address.
+
+The validation of a signature under eIDAS (ETSI EN 319 102-1, the AdES formats, the
+qualification of the signature) is not done here. With `--dss` the scan asks a **DSS** (the
+Digital Signature Service of the European Commission, `esig/dss`) chosen by the user, keeps its
+answer in the package and anchors it with the documents. The answer is the DSS's: what that
+instance concluded on that day, under its validation policy and its trusted lists.
+
+**The files are sent, in full, to that instance.** Name one you trust with them: your own
+container, or your provider's. The Commission's public demonstration instance is a
+demonstration without guarantees, not a place for real documents. A report is as trustworthy as
+the instance that wrote it, and it is the report of a qualified validation service only if that
+instance is one, offered by a qualified trust service provider.
+
+### What is sent
+
+1. **The address.** `--dss` takes the base address of the DSS web application (the service is
+   at `<base>/services/rest/validation/validateSignature`) or the full address of the service
+   (it ends in `/validateSignature`). `https` is accepted. `http` is accepted to a literal
+   loopback address (`127.0.0.1`, any `127.x.y.z`, `[::1]`) and to any other address only with
+   `--dss-insecure-http`; a host name is never taken for loopback. An address with a user, a
+   password, a query or a fragment is refused. The address is checked, and `<package>` must be
+   absent or empty, before any file is read.
+2. **The files.** After detection (step 4 of "Scan"), every file of location `root` in which at
+   least one signature was described (a signature of a document, of a detached signature, or
+   of the authority of a time-stamp token) is a candidate, except:
+   - a PDF (`%PDF-` in its first 1 024 bytes) with `/Encrypt` followed by a delimiter anywhere
+     in it: `not-sent`, whatever was found in it;
+   - a file over 256 MiB (not inspected), or one whose size with the files it covers is over
+     256 MiB: `not-sent`;
+   - an RFC 3161 time-stamp response in which the authority granted nothing (status other than
+     `granted` or `grantedWithMods`, detection step 2): there is no token to send, `not-sent`
+     with the status and its text.
+   Files with the same `sha256` are sent once and share the entry.
+3. **The request**, one per candidate, `POST` with `Content-Type: application/json`:
+
+   ```json
+   {
+     "signedDocument": { "bytes": "<base64>", "digestAlgorithm": null, "name": "<file name>" },
+     "originalDocuments": [ { "bytes": "<base64>", "digestAlgorithm": null, "name": "<file name>" } ],
+     "policy": null,
+     "tokenExtractionStrategy": "NONE",
+     "signatureId": null
+   }
+   ```
+
+   `name` is the last component of the path (the DSS resolves the references of a detached XML
+   signature by name). `originalDocuments` holds the files a detached signature or a token is
+   about (the `protects` of the object), and is empty otherwise. `policy` null: the DSS applies
+   its default policy, and its name is recorded.
+
+   `signedDocument.bytes` is the file as it is, with one exception: for an RFC 3161 time-stamp
+   **response** (a `TimeStampResp`, as detection reads it in step 2 of "Detection": DER, PEM, or
+   base64 alone under one of the extensions listed there) it is the `TimeStampToken` taken out
+   of the response, DER, and the entry records `"sent": "time-stamp-token"`. A DSS validates a
+   token and refuses the response around it (DSS 6.3 and 6.5.1 answer HTTP 500 "A CMS file is
+   expected : Not a valid CAdES file"). The token is the response's own bytes, not re-encoded;
+   the stored report stays the answer byte for byte; `name` stays the file name. A bare token
+   (`.tst`), armoured or not, is sent as it is.
+4. **Limits.** 10 seconds to connect; `--dss-timeout` seconds (default 120) for the whole
+   exchange of one file; 64 MiB of answer. Redirections are not followed.
+
+### What is kept
+
+An answer is kept when the status is 2xx and its body is a JSON object with a simple report
+(`SimpleReport`, as the DSS web application writes it, or `simpleReport`) whose signatures and
+time-stamps each carry an `Indication`. The body is written **as received, byte for byte**, to
+`<package>/dss/<sha256 of the file>.json`, which is an object of the package (`location`
+`package`, role `dss-report`): a leaf of the batch, anchored with the documents.
+
+From the simple report the scan reads, without judging them: `ValidationPolicy.PolicyName`,
+`ValidationTime` and, for each member of the list of tokens (`signatureOrTimestampOrEvidenceRecord`
+in DSS 6, `signatureOrTimestamp` in DSS 5; each element names its kind), for a `Signature`:
+`Id`, `Indication`, `SubIndication`, `SignatureLevel.value`, `SignatureFormat`, `SignedBy`,
+`SigningTime`, and each `Timestamps.Timestamp` on it; for a `Timestamp`: `Id`, `Indication`,
+`SubIndication`, `TimestampLevel.value`, `ProducedBy`, `ProductionTime`. Times are copied as the
+DSS writes them (a number is taken for milliseconds since 1970). Other members (evidence
+records, attestations, the detailed report, the diagnostic data, the ETSI validation report in
+`validationReportDataHandler`) stay in the stored file and are not read.
+
+Anything else is `no-report` for that file, with the reason: the DSS could not be reached; no
+answer within the time; `HTTP <status>` with the first 300 characters of the message; a
+redirection; an answer over the limit; an answer that is not JSON, not an object, has no simple
+report, or has a token without an indication. The scan goes on.
+
+### The record
+
+```json
+"dss": {
+  "url": "http://127.0.0.1:8080",
+  "endpoint": "http://127.0.0.1:8080/services/rest/validation/validateSignature",
+  "transport": "http-loopback",
+  "server": "ESIG-DSS",
+  "asked_at": "2026-12-12T10:24:20Z",
+  "reports": 2, "no_report": 1, "not_sent": 1
+}
+```
+
+`transport` is `https`, `http-loopback` or `http-allowed` (`--dss-insecure-http`). `server` is
+the `Server` header of the first answer, when there is one: the REST interface of the DSS states
+no version of its own. `asked_at` is the clock of the machine that scanned.
+
+Each object asked about gets a `dss` member:
+
+```json
+"dss": {
+  "status": "report",
+  "asked_at": "2026-12-12T10:24:34Z",
+  "sent_as": "delibera.txt.p7m",
+  "report": "dss/<sha256>.json",
+  "report_sha3_384": "<hex>",
+  "report_size": 46887,
+  "policy": "QES AdESQC TL based",
+  "validation_time": "2026-12-12T10:24:35Z",
+  "signatures": [ {
+    "id": "S-B782...", "indication": "INDETERMINATE", "sub_indication": "NO_CERTIFICATE_CHAIN_FOUND",
+    "level": "N/A", "format": "CMS-NOT-ETSI", "signed_by": "Firmatario di Prova (RSA)",
+    "time": "2026-12-08T13:37:13Z"
+  } ],
+  "timestamps": [ { "id": "T-...", "parent": "S-...", "indication": "PASSED", "...": "..." } ]
+}
+```
+
+and a time-stamp response, of which the token was sent with the file it stamps:
+
+```json
+"dss": {
+  "status": "report",
+  "asked_at": "2026-12-12T11:40:02Z",
+  "sent_as": "doc.txt.tsr",
+  "sent": "time-stamp-token",
+  "originals": [ "doc.txt" ],
+  "report": "dss/<sha256>.json",
+  "...": "...",
+  "timestamps": [ {
+    "id": "T-EAD3...", "indication": "INDETERMINATE", "sub_indication": "NO_CERTIFICATE_CHAIN_FOUND",
+    "level": "N/A", "signed_by": "Throwaway tsa", "time": "2026-12-12T11:02:12Z"
+  } ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `report` (an answer is in the package), `no-report` (asked, no usable answer), `not-sent`. None of them says anything about the validity of a signature. |
+| `reason` | Why, when the status is not `report`. |
+| `asked_at` | When the file was sent (absent for `not-sent`). |
+| `sent_as`, `originals` | The name the file was sent under; the paths of the files sent with it. |
+| `sent` | What was sent when it was not the file as it is: `time-stamp-token`, the `TimeStampToken` taken out of an RFC 3161 response. Absent: the file as it is (manifests written before it read as such). |
+| `report`, `report_sha3_384`, `report_size` | The stored answer: its path in the package, and the same SHA3-384 and size as its object. |
+| `policy`, `validation_time` | From the simple report: the policy applied and the clock of the DSS. |
+| `signatures`, `timestamps` | From the simple report, in its order; `parent` is the signature a time-stamp is on. |
+
+A file without a signature has no `dss` member; neither have the files of the package itself.
+
+`pqcd renew scan` prints, per file, what the DSS said or why there is no report (with
+`[sent: the time-stamp token taken out of the response]` after the path when `sent` says so;
+`verify` says the same), and a note that these are the DSS's conclusions. Its exit status is **0** when every candidate has a
+report, **3** when the package was written but at least one candidate is `no-report` or
+`not-sent`, and **1** with no package on any other error. An indication `TOTAL_FAILED` or
+`INDETERMINATE` does not change it.
+
+### At verification
+
+The files under `dss/` are checked against the batch and their evidence like any other object:
+a report changed by one byte is `CHANGED`. For every verified object with a `dss` member of
+status `report`, `verify` reads the report again from the package, requires that its SHA3-384
+be the `sha3_384` of the object at that path (and `report_sha3_384`), reads the simple report
+again and shows what it says, with the address and the time of the call, as what that DSS
+answered on that day; if the manifest does not repeat the report, it says so and shows the
+report. If the report cannot be read or is not the anchored one, it says `NOT REPRODUCED` with
+the reason and shows no indication. `--json` gives the same per file under `dss` and the record
+under `dss` at the top. `verify` does not validate the signatures again and uses no network.
+
+A renewal of the package does not ask again: the reports and the record are in the earlier
+package. `--dss` is refused there.
+
+### What this is not
+
+- **Not this program's validation.** The indications are the DSS's. This program checks that it
+  stored what it received and that it is still the anchored file; it does not check the DSS's
+  reasoning, its policy or its trusted lists.
+- **Not a qualified validation service** unless the instance is one, offered by a QTSP. The
+  Commission's demonstration instance is not.
+- **As of the day of the call.** The DSS validates against its trusted lists and revocation
+  data of that day. Anchoring the report proves it existed then; it does not freeze the
+  validation material, which stays the DSS's (it is in the diagnostic data of the stored file
+  only as far as the DSS put it there).
+- **Not every file.** Encrypted PDFs, files over 256 MiB and files in which detection found no
+  signature (a signature in a PDF object stream, R-22 (c)) are not sent.
+- **Not every format a DSS takes.** A DSS answers for what it can read. DSS 6.3 and 6.5.1 refuse
+  an RFC 3161 time-stamp *response* with HTTP 500 "A CMS file is expected", which is why the
+  token is sent in its place; they validate the token and report it as a `Timestamp` token of
+  the simple report, with sub-indication `SIGNED_DATA_NOT_FOUND` when the stamped file is not
+  sent with it (it is, when detection found it among the files scanned). A DSS may also find no
+  signature where detection found one, or the reverse (R-22 (c)). Both are shown.
+- **Disclosure.** The DSS learns the content and the names of the files sent, and the address
+  of the machine that scanned.
+
 ## Scan
 
 `pqcd renew scan <dir|file>... --out <package> [--copy]`. No network, unless `--eu-trust` is
 given (above): then the signer certificates are looked up between steps 4 and 5, the files
 relied on are added as objects after the documents, and each signature gets its `trust` member.
+With `--dss` (above) the signed files are sent after that, and the reports kept are added as
+objects after those.
 
 1. The inputs are made absolute and symbolic links in them resolved. With a single directory the
    root is that directory; otherwise the root is the deepest directory that contains the parent
@@ -619,7 +826,10 @@ way, to tell what a detached signature is about):
 6. When the manifest has a `trust` member, every signature is judged again from the lists and
    answers in the package ("EU trusted lists", "At verification"). A class that is not
    `eu-trusted-qualified` is not a failure of the object: the renewal is about the bytes.
-7. The statement is built (below).
+7. When the object has a `dss` member, the DSS report is read again ("DSS validation reports",
+   "At verification"). An indication that is not `TOTAL_PASSED`, or a report not reproduced,
+   is not a failure of the object; a report file that changed is a failure of that file.
+8. The statement is built (below).
 
 The command exits non-zero if any object failed, after printing all of them, and names the
 objects that failed.
@@ -652,14 +862,17 @@ them. They are not folded into the sentence: the block time is the chain's own s
 external anchor is someone else's.
 
 `--json` prints `{"format": "viper-renewal-report-v1", "verified", "generation", "batch_root",
-"network_anchor_verified", "eu_trust", "files": [{"path", "role", "verified", "failure", "anchored",
-"earlier_renewals", "notes", "protections", "protected_by", "statement"}]}`, where `anchored`
+"network_anchor_verified", "eu_trust", "dss", "files": [{"path", "role", "verified", "failure", "anchored",
+"earlier_renewals", "notes", "protections", "protected_by", "statement", "dss"}]}`, where `anchored`
 and each of `earlier_renewals` is `{"generation", "chain_id", "attestation_id", "block",
 "block_time", "block_time_unix", "proven_with", "attestation_status",
 "external_existed_before", "external_source", "external_timestamps",
 "external_opentimestamps"}`. `eu_trust` is `null`, or `{"reproduced", "failure", "record"}`:
 whether the lists in the package verified again in this run, why not, and the `trust` member of
 the manifest; the classes computed in this run are in `protections[].signatures[].trust`.
+The top-level `dss` is the `dss` member of the manifest (`null` without `--dss`); the `dss` of a
+file is `{"dss_url", "asked_at", "status", "reason", "report", "reproduced", "failure", "policy",
+"validation_time", "signatures", "timestamps"}`, read again from the stored report in this run.
 
 ## Renewing a package (the chain of renewals)
 
@@ -713,7 +926,9 @@ when the algorithm catalogue changes). The chain does not remind anyone.
    scanning (a PAdES-LT or CAdES-LT file already embeds them): they are then renewed with
    everything else. `--eu-trust` adds the trusted lists and one revocation answer per signer
    as they are on the day of the scan, and says where the certificate stands in them; it is a
-   lookup, not a validation ("EU trusted lists", "What this is not").
+   lookup, not a validation ("EU trusted lists", "What this is not"). `--dss` adds the report of
+   a DSS the user chose; the validation is that instance's, as of the day of the call ("DSS
+   validation reports").
 2. **A check of the certificate, without `--eu-trust`.** `check` is against the certificate
    inside the file. A self-made certificate passes it (and is `chain-not-trusted` with
    `--eu-trust`).
@@ -738,6 +953,7 @@ when the algorithm catalogue changes). The chain does not remind anyone.
 | Detection (CMS, PDF, RFC 3161, OpenTimestamps, XML) | `crates/pqcd/src/cli/renew/detect.rs` |
 | CMS `SignedData` read and checked | `crates/pqc-tsa/src/cms.rs` |
 | EU trusted lists: fetching, cache, record, classes | `crates/pqcd/src/cli/renew/trust.rs` |
+| DSS validation reports: request, limits, reading, re-reading | `crates/pqcd/src/cli/renew/dss.rs` |
 | Canonicalisation, XML signature of a list, list reader, path, OCSP and CRL | `crates/viper-trustlist` |
 | Batch, proofs | `crates/pqcd/src/cli/wallet/batch.rs`, `crates/pqc-types/src/batch.rs` |
 | Attestation | `crates/pqcd/src/cli/wallet/long_term.rs` |
@@ -761,5 +977,10 @@ when the algorithm catalogue changes). The chain does not remind anyone.
   files in the package, the same classes again from the package alone, a changed list, a
   swapped answer), offline from the cache, an expired OCSP answer, a new LOTL signer announced
   and not announced.
+- `crates/pqcd/src/cli/renew/dss_tests.rs`: a scan against a local server answering as DSS 6.3
+  (one and several signatures, time-stamps, `INDETERMINATE`, `TOTAL_FAILED`, a detached
+  signature, HTTP 500, an answer that is not JSON, an answer over the limit, an encrypted PDF),
+  a timeout, an unreachable address, plain HTTP refused, a changed report found by `verify`, and
+  two real answers of DSS 6.3 (`crates/pqcd/tests/fixtures/dss/`).
 - `crates/pqcd/tests/renew_e2e.rs`: the three commands against a node, then one byte changed in
   the signed PDF, an evidence file swapped, the package renewed twice.

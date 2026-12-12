@@ -588,3 +588,56 @@ fn the_statement_names_what_the_bytes_carry() {
         "{chained}"
     );
 }
+
+/// A PDF document time-stamp as PDF writers make it: `/Contents` reserved
+/// larger than the token and padded with zeros (found against DSS 6.5.1 on
+/// 2026-12-12, with a pyHanko PAdES-BASELINE-T file).
+#[test]
+fn a_document_time_stamp_padded_with_zeros_is_read_as_its_token() {
+    const HOLE: usize = 8192;
+    let head = b"%PDF-1.7\n1 0 obj\n<< /Type /DocTimeStamp /Filter /Adobe.PPKLite \
+                 /SubFilter /ETSI.RFC3161 /ByteRange [0 0000000000 0000000000 0000000000] \
+                 /Contents ";
+    let tail = b" >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
+    let (b, c, d) = (head.len(), head.len() + HOLE + 2, tail.len());
+    let head = String::from_utf8(head.to_vec())
+        .unwrap()
+        .replace(
+            "[0 0000000000 0000000000 0000000000]",
+            &format!("[0 {b:010} {c:010} {d:010}]"),
+        )
+        .into_bytes();
+    let mut signed = head.clone();
+    signed.extend_from_slice(tail);
+    let tsa = TestTsa::new(&[0x22; 32], "Test Time-Stamping Authority").unwrap();
+    let response = tsa.stamp(&sha2::Sha256::digest(&signed).into(), SIGNING_TIME);
+    let token = pqc_tsa::token::token_from_response(&response).unwrap();
+    let mut hole = hex::encode(token);
+    hole.push_str(&"0".repeat(HOLE - hole.len()));
+    let mut pdf = head;
+    pdf.push(b'<');
+    pdf.extend_from_slice(hole.as_bytes());
+    pdf.push(b'>');
+    pdf.extend_from_slice(tail);
+
+    let set = FileSet { files: Vec::new() };
+    let detection = detect("stamped.pdf", &pdf, &set);
+    let protection = &detection.protections[0];
+    assert_eq!(protection.kind, "pdf-document-timestamp");
+    assert_eq!(
+        protection.covers,
+        format!("bytes 0..{b} and {c}..{} of this file", c + d)
+    );
+    assert!(protection.timestamp.is_some());
+    assert!(protection.notes.is_empty(), "{:?}", protection.notes);
+
+    assert_eq!(super::detect::der_element(token), token);
+    assert_eq!(
+        super::detect::der_element(&[0x30, 0x80, 0, 0]),
+        [0x30, 0x80, 0, 0]
+    );
+    assert_eq!(
+        super::detect::der_element(&[0x30, 0x05, 1]),
+        [0x30, 0x05, 1]
+    );
+}

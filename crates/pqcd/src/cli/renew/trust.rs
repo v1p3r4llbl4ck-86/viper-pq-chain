@@ -461,18 +461,7 @@ impl Fetcher {
         if !response.status().is_success() {
             return Err(format!("HTTP {}", response.status().as_u16()));
         }
-        if response.content_length().is_some_and(|n| n > limit as u64) {
-            return Err(format!("larger than {} MiB", limit / (1024 * 1024)));
-        }
-        let mut response = response;
-        let mut out = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            if out.len() + chunk.len() > limit {
-                return Err(format!("larger than {} MiB", limit / (1024 * 1024)));
-            }
-            out.extend_from_slice(&chunk);
-        }
-        Ok(out)
+        read_limited(response, limit).await
     }
 
     async fn get(&self, url: &str, limit: usize) -> std::result::Result<Vec<u8>, String> {
@@ -521,6 +510,32 @@ impl Fetcher {
             }),
         }
     }
+}
+
+/// The body of an answer, refused when it is longer than `limit` bytes
+/// (before it is read when its length is announced, as it arrives when not).
+pub(crate) async fn read_limited(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, String> {
+    let too_large = || {
+        if limit >= 1024 * 1024 {
+            format!("larger than {} MiB", limit / (1024 * 1024))
+        } else {
+            format!("larger than {limit} bytes")
+        }
+    };
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(too_large());
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if out.len() + chunk.len() > limit {
+            return Err(too_large());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {

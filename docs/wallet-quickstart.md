@@ -282,6 +282,28 @@ no longer the one the manifest records. `--offline` uses only the lists already 
 `--lotl-cert <pem>` replaces the pin. This is a technical check against the lists, not the
 validation report of a qualified validation service: see `specs/renewal.md`, "EU trusted lists".
 
+**A validation report from a DSS you choose.** The validation of a signature under eIDAS
+(AdES formats, qualification) is not done by `pqcd`. If you run the European Commission's
+Digital Signature Service (DSS), or your provider runs one for you, `scan` can ask it and keep
+its answer in the package:
+
+```bash
+pqcd renew scan ./archive --out ./renewal-2026 --dss http://127.0.0.1:8080
+```
+
+Every file in which a signature was found is **sent, whole, to that DSS**. Name an instance you
+trust with your documents; the Commission's public demo is a demonstration without guarantees,
+not a place for real documents. The answer is stored as received under `dss/` in the package and
+anchored with the documents; `scan` and `verify` show, per signature, the indication
+(`TOTAL_PASSED`, `INDETERMINATE`, `TOTAL_FAILED`), the sub-indication and the level **as that DSS
+stated them on that day**: they are its conclusions, not `pqcd`'s, and they are a qualified
+validation only if the instance belongs to a qualified trust service provider. `https` is
+required, except to `127.0.0.1` or `[::1]` (`--dss-insecure-http` allows plain http elsewhere).
+For an RFC 3161 time-stamp response (`.tsr`) the token inside it is sent, with the file it
+stamps: a DSS refuses the response itself (DSS 6.3 and 6.5.1 answer HTTP 500), and the manifest
+records `"sent": "time-stamp-token"`. Encrypted PDFs are not sent. A file the DSS did not answer about (unreachable, timeout, error)
+is listed with the reason, the package is written all the same, and `scan` exits with status 3.
+
 Change one byte of a file and `verify` fails naming it. Useful flags: `--copy` on `scan` puts
 the documents inside the package; `--root <dir>` on `verify` says where the archive is now;
 `--file <path>` checks one document; `--json` for a machine. Run `anchor` again some hours later

@@ -176,7 +176,7 @@ fn documents(dir: &Path) -> PathBuf {
 async fn scan(root: &Path, out: &Path, options: &TrustOptions) -> Result<Manifest> {
     let mut plan = plan_fresh(&[root.to_path_buf()], out)?;
     let context = add_trust(&mut plan, options).await?;
-    build_package_with(plan, out, false, Some(&context))
+    build_package_with(plan, out, false, Some(&context), None)
 }
 
 fn trust_of<'a>(manifest: &'a Manifest, path: &str) -> &'a TrustEntry {

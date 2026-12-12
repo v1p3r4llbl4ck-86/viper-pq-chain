@@ -180,7 +180,7 @@ fn without_extension(path: &str) -> Option<&str> {
 
 /// The DER (or BER) bytes of a file that may be armoured: PEM, or base64
 /// alone when the file name says it is a signature.
-fn unarmoured<'a>(path: &str, bytes: &'a [u8]) -> Option<Cow<'a, [u8]>> {
+pub(crate) fn unarmoured<'a>(path: &str, bytes: &'a [u8]) -> Option<Cow<'a, [u8]>> {
     if bytes.first() == Some(&0x30) {
         return Some(Cow::Borrowed(bytes));
     }
@@ -413,6 +413,30 @@ fn is_pdf_space(byte: u8) -> bool {
 }
 
 /// The four numbers of a `/ByteRange [a b c d]` whose name starts at `at`.
+/// The first DER element of `bytes` (tag, definite length, content), or
+/// all of `bytes` when it does not start with one (BER of indefinite length,
+/// a length past the end).
+pub(crate) fn der_element(bytes: &[u8]) -> &[u8] {
+    let element = || -> Option<&[u8]> {
+        let first = *bytes.get(1)?;
+        let (header, length) = if first < 0x80 {
+            (2, usize::from(first))
+        } else {
+            let count = usize::from(first & 0x7f);
+            if count == 0 || count > 4 {
+                return None;
+            }
+            let mut length = 0usize;
+            for b in bytes.get(2..2 + count)? {
+                length = (length << 8) | usize::from(*b);
+            }
+            (2 + count, length)
+        };
+        bytes.get(..header.checked_add(length)?)
+    };
+    element().unwrap_or(bytes)
+}
+
 fn byte_range_at(bytes: &[u8], at: usize) -> Option<[usize; 4]> {
     let mut i = at + b"/ByteRange".len();
     let skip = |i: &mut usize| {
@@ -593,7 +617,10 @@ fn detect_pdf(bytes: &[u8], out: &mut Detection) {
                 }
                 None => "not determined".to_string(),
             };
-            let mut protection = token_protection(&contents, &info, &container, &stamp_covers);
+            // `/Contents` is reserved larger than the token and padded with
+            // zeros: the token is the DER element at its start.
+            let token = der_element(&contents);
+            let mut protection = token_protection(token, &info, &container, &stamp_covers);
             protection.kind = kind.to_string();
             protection.notes.extend(notes);
             out.protections.push(protection);

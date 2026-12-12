@@ -18,11 +18,17 @@
 //! - `pqcd renew verify <pkg>` checks the package offline: fingerprints
 //!   recomputed from the files, evidence against the network genesis, and
 //!   the classical protection detected again in the bytes just proven.
+//! - `pqcd renew scan ... --dss <url>` also sends every file in which a
+//!   signature was found to a DSS chosen by the user and keeps its answers
+//!   in the package (`dss.rs`, ADR-091).
 //! - `pqcd renew scan <previous-pkg> --out <pkg>` renews a package: its
 //!   documents, its manifest and its evidence files become objects of the
 //!   new one.
 
 mod detect;
+mod dss;
+#[cfg(test)]
+mod dss_tests;
 mod manifest;
 #[cfg(test)]
 mod tests;
@@ -49,6 +55,7 @@ use super::wallet::batch::{
 };
 use super::wallet::long_term::{attest_lt_submit, flag_value, AttestLtRequest, Node};
 use detect::{detect, Detection, FileRef, FileSet, INSPECT_LIMIT};
+use dss::{DssContext, DssOptions};
 use manifest::{
     AnchorState, Manifest, ObjectEntry, PreviousRenewal, Protection, SignatureEntry,
     ANCHOR_STATE_FILE, CHECK_FAILED, CHECK_NOT_CHECKED, CHECK_VERIFIED, EVIDENCE_DIR,
@@ -61,6 +68,7 @@ pub const RENEW_USAGE: &str = "Usage:
   pqcd renew scan <dir|file>... --out <package> [--copy] [--root <dir>]
                   [--eu-trust [--offline] [--trust-cache <dir>] [--lotl-cert <file>]...
                    [--lotl-url <url>] [--trust-mirror <url prefix>=<replacement>]...]
+                  [--dss <url> [--dss-insecure-http] [--dss-timeout <seconds>]]
   pqcd renew anchor <package> --node <url> [--wallet <keystore>] [--root <dir>] \
 [--wait-secs <n>] [--fee <venom>] [--resubmit] [--refresh]
   pqcd renew verify <package> [--root <dir>] [--file <path>]... [--genesis <genesis.json>] \
@@ -88,6 +96,21 @@ scan     reads the files (a directory is walked), describes the signatures and
          --lotl-url     where the list of the lists is, when not at ec.europa.eu
          --trust-mirror  ask <replacement>... where a list or a responder is
                   at <url prefix>...; what comes back is checked all the same
+         --dss <url>  also send every file in which a signature was found to
+                  the DSS (Digital Signature Service of the European
+                  Commission) at <url>, and keep its validation report in
+                  <package>/dss/, anchored with the documents. THE FILES LEAVE
+                  THIS MACHINE: name an instance you trust with them (your
+                  own, or your provider's); the Commission's public demo is a
+                  demonstration without guarantees, not for real documents.
+                  The report is what that instance concluded that day; this
+                  program does not judge it, and it is not a qualified
+                  validation service unless the instance is one. https; http
+                  only to a loopback address. Encrypted PDFs are not sent.
+                  Exit status 3: the package was written, but a file in which
+                  a signature was found got no report (each says why)
+         --dss-insecure-http  allow http to an address that is not loopback
+         --dss-timeout  seconds one file may take (default 120)
 anchor   anchors the batch with one long-lived attestation (ML-DSA + SLH-DSA),
          waits for its block and fetches one evidence file per document into
          <package>/evidence/. Run again, it continues where it stopped; on a
@@ -103,6 +126,9 @@ verify   checks the package with no node and no network: every file against its
 
 const CREATED_BY: &str = concat!("pqcd ", env!("CARGO_PKG_VERSION"));
 const REPORT_FORMAT: &str = "viper-renewal-report-v1";
+/// `renew scan` wrote the package, and some file in which a signature was
+/// found has no DSS report (`--dss`).
+pub(crate) const EXIT_DSS_INCOMPLETE: i32 = 3;
 
 pub async fn cmd_renew(args: &[String]) -> Result<()> {
     match args.get(2).map(String::as_str) {
@@ -535,24 +561,14 @@ fn plan_renewal(old_dir: &Path, root: Option<PathBuf>) -> Result<ScanPlan> {
 /// `out`. Returns the manifest written.
 #[cfg(test)]
 fn build_package(plan: ScanPlan, out: &Path, copy: bool) -> Result<Manifest> {
-    build_package_with(plan, out, copy, None)
+    build_package_with(plan, out, copy, None, None)
 }
 
 /// The signer certificates in the files of a plan, each with the
 /// certificates beside it and the time its signature is judged at: what
 /// `--eu-trust` has to look up before the package is built.
 fn signers_of(plan: &ScanPlan) -> Result<Vec<trust::SignerSeen>> {
-    let mut files = Vec::with_capacity(plan.sources.len());
-    for source in &plan.sources {
-        let hash = hash_file(&source.abs)?;
-        files.push(FileRef {
-            path: source.path.clone(),
-            abs: source.abs.clone(),
-            size: hash.size,
-            sha256: hash.sha256,
-        });
-    }
-    let set = FileSet { files };
+    let set = file_set(plan)?;
     let mut seen: Vec<trust::SignerSeen> = Vec::new();
     for (source, file) in plan.sources.iter().zip(&set.files) {
         if source.fixed_role.is_some() || file.size > INSPECT_LIMIT {
@@ -617,6 +633,113 @@ async fn add_trust(
     Ok(context)
 }
 
+/// The fingerprints and descriptions of the files of a plan, as
+/// `FileSet` needs them.
+fn file_set(plan: &ScanPlan) -> Result<FileSet> {
+    let mut files = Vec::with_capacity(plan.sources.len());
+    for source in &plan.sources {
+        let hash = hash_file(&source.abs)?;
+        files.push(FileRef {
+            path: source.path.clone(),
+            abs: source.abs.clone(),
+            size: hash.size,
+            sha256: hash.sha256,
+        });
+    }
+    Ok(FileSet { files })
+}
+
+/// Send the files of the plan in which a signature is found to the DSS,
+/// keep its answers in a staging directory and make them objects of the
+/// package (they are copied to `<out>/dss/` with the other files of the
+/// package).
+async fn add_dss(plan: &mut ScanPlan, options: &DssOptions) -> Result<DssContext> {
+    let set = file_set(plan)?;
+    let mut items = Vec::new();
+    for (source, file) in plan.sources.iter().zip(&set.files) {
+        if source.fixed_role.is_some() {
+            continue;
+        }
+        if file.size > INSPECT_LIMIT {
+            items.push(dss::Item::NotSent {
+                path: source.path.clone(),
+                reason: format!(
+                    "larger than {} MiB: not looked into for signatures, and not sent",
+                    INSPECT_LIMIT / (1024 * 1024)
+                ),
+            });
+            continue;
+        }
+        let bytes = std::fs::read(&source.abs)
+            .with_context(|| format!("failed to read {}", source.abs.display()))?;
+        if dss::is_encrypted_pdf(&bytes) {
+            items.push(dss::Item::NotSent {
+                path: source.path.clone(),
+                reason: "an encrypted PDF: not sent (its signatures cannot be read without its \
+                         password, here or at the DSS)"
+                    .to_string(),
+            });
+            continue;
+        }
+        let detection = detect(&source.path, &bytes, &set);
+        let time_stamp = detection.protections.iter().any(|p| p.kind == "rfc3161");
+        let token = match dss::payload(&source.path, &bytes) {
+            dss::Payload::Token(token) if time_stamp => Some(token),
+            dss::Payload::NoToken(reason) if time_stamp => {
+                items.push(dss::Item::NotSent {
+                    path: source.path.clone(),
+                    reason,
+                });
+                continue;
+            }
+            _ => None,
+        };
+        drop(bytes);
+        if all_signatures(&detection.protections).is_empty() {
+            continue;
+        }
+        let originals: Vec<&FileRef> = detection
+            .protects
+            .iter()
+            .filter_map(|path| set.files.iter().find(|f| &f.path == path))
+            .collect();
+        let size = file.size + originals.iter().map(|f| f.size).sum::<u64>();
+        if size > dss::MAX_SENT_BYTES {
+            items.push(dss::Item::NotSent {
+                path: source.path.clone(),
+                reason: format!(
+                    "with the files its signature is about, larger than {} MiB: not sent",
+                    dss::MAX_SENT_BYTES / (1024 * 1024)
+                ),
+            });
+            continue;
+        }
+        items.push(dss::Item::Send {
+            path: source.path.clone(),
+            abs: source.abs.clone(),
+            sha256: file.sha256,
+            originals: originals
+                .iter()
+                .map(|f| (f.path.clone(), f.abs.clone()))
+                .collect(),
+            token,
+        });
+    }
+    let context = dss::gather(items, options).await?;
+    for (path, abs) in &context.files {
+        if plan.sources.iter().any(|s| &s.path == path) {
+            bail!("the documents already hold a file named {path}: scan them from another root");
+        }
+        plan.sources.push(Source {
+            path: path.clone(),
+            location: LOCATION_PACKAGE,
+            abs: abs.clone(),
+            fixed_role: Some(dss::ROLE_DSS_REPORT.to_string()),
+        });
+    }
+    Ok(context)
+}
+
 fn judge_protections(
     protections: &mut [Protection],
     pool: &[Vec<u8>],
@@ -634,6 +757,7 @@ fn build_package_with(
     out: &Path,
     copy: bool,
     trust: Option<&trust::TrustContext>,
+    dss: Option<&DssContext>,
 ) -> Result<Manifest> {
     if plan.sources.is_empty() {
         bail!("there is no file to renew");
@@ -742,6 +866,7 @@ fn build_package_with(
                 .collect(),
             not_inspected,
             protections: detection.protections,
+            dss: dss.and_then(|context| context.entries.get(&source.path).cloned()),
         });
     }
 
@@ -779,6 +904,7 @@ fn build_package_with(
         objects,
         previous: plan.previous,
         trust: trust.map(|context| context.record.clone()),
+        dss: dss.map(|context| context.record.clone()),
     };
     write_json(&out.join(MANIFEST_FILE), &manifest)?;
     Ok(manifest)
@@ -795,6 +921,7 @@ fn fixed_role_name(role: &str) -> &'static str {
         ROLE_RENEWAL_EVIDENCE,
         trust::ROLE_TRUST_LIST,
         trust::ROLE_REVOCATION_ANSWER,
+        dss::ROLE_DSS_REPORT,
     ]
     .into_iter()
     .find(|known| *known == role)
@@ -911,6 +1038,9 @@ fn print_scan_summary(manifest: &Manifest, out: &Path) {
         let counts: Vec<String> = classes.iter().map(|(c, n)| format!("{n} {c}")).collect();
         println!("signer certificates in the lists: {}", counts.join(", "));
     }
+    if let Some(record) = &manifest.dss {
+        print_dss_summary(manifest, record);
+    }
     println!("batch root ({TREE_HASH}): {}", manifest.batch_root);
     println!("written: {}", out.join(MANIFEST_FILE).display());
     if manifest.trust.is_some() {
@@ -926,10 +1056,67 @@ fn print_scan_summary(manifest: &Manifest, out: &Path) {
              --eu-trust looks it up in the EU trusted lists."
         );
     }
+    if manifest.dss.is_some() {
+        println!("note: {}", dss::DSS_NOTE);
+    }
     println!(
         "next: pqcd renew anchor {} --wallet <keystore> --node <url>",
         out.display()
     );
+}
+
+fn print_dss_summary(manifest: &Manifest, record: &manifest::DssRecord) {
+    println!(
+        "DSS at {} ({}{}), asked on {} by the clock of this machine: {} report(s) in the \
+         package, {} file(s) asked without a report, {} not sent",
+        record.url,
+        record.transport,
+        record
+            .server
+            .as_deref()
+            .map(|s| format!(", says it is \"{s}\""))
+            .unwrap_or_default(),
+        record.asked_at,
+        record.reports,
+        record.no_report,
+        record.not_sent
+    );
+    for object in &manifest.objects {
+        let Some(entry) = &object.dss else {
+            continue;
+        };
+        match entry.status.as_str() {
+            dss::STATUS_REPORT => {
+                println!(
+                    "  {}{}: the DSS says (its clock {}, policy \"{}\"):",
+                    object.path,
+                    dss::sent_note(entry.sent.as_deref()),
+                    entry.validation_time.as_deref().unwrap_or("not stated"),
+                    entry.policy.as_deref().unwrap_or("not stated")
+                );
+                if entry.signatures.is_empty() && entry.timestamps.is_empty() {
+                    println!("      no signature and no time-stamp found by the DSS");
+                }
+                for verdict in &entry.signatures {
+                    println!("      {}", dss::verdict_line("signature", verdict));
+                }
+                for verdict in &entry.timestamps {
+                    println!("      {}", dss::verdict_line("time-stamp", verdict));
+                }
+            }
+            dss::STATUS_NO_REPORT => println!(
+                "  {}{}: NOT VALIDATED by the DSS: {}",
+                object.path,
+                dss::sent_note(entry.sent.as_deref()),
+                entry.reason.as_deref().unwrap_or_default()
+            ),
+            _ => println!(
+                "  {}: NOT SENT to the DSS: {}",
+                object.path,
+                entry.reason.as_deref().unwrap_or_default()
+            ),
+        }
+    }
 }
 
 async fn cmd_scan(args: &[String]) -> Result<()> {
@@ -942,6 +1129,9 @@ async fn cmd_scan(args: &[String]) -> Result<()> {
     let mut lotl_url = viper_trustlist::EU_LOTL_URL.to_string();
     let mut lotl_certs: Vec<Vec<u8>> = Vec::new();
     let mut mirrors: Vec<(String, String)> = Vec::new();
+    let mut dss_url: Option<String> = None;
+    let mut dss_insecure_http = false;
+    let mut dss_timeout: Option<std::time::Duration> = None;
     let mut inputs: Vec<PathBuf> = Vec::new();
     let mut i = 3;
     while i < args.len() {
@@ -987,6 +1177,23 @@ async fn cmd_scan(args: &[String]) -> Result<()> {
                 mirrors.push((from.to_string(), to.to_string()));
                 i += 2;
             }
+            "--dss" => {
+                dss_url = Some(flag_value(args, i, "--dss")?.to_string());
+                i += 2;
+            }
+            "--dss-insecure-http" => {
+                dss_insecure_http = true;
+                i += 1;
+            }
+            "--dss-timeout" => {
+                let seconds: u64 = flag_value(args, i, "--dss-timeout")?
+                    .parse()
+                    .ok()
+                    .filter(|s| *s > 0)
+                    .context("--dss-timeout takes a number of seconds")?;
+                dss_timeout = Some(std::time::Duration::from_secs(seconds));
+                i += 2;
+            }
             flag if flag.starts_with("--") => bail!("unknown flag: {flag}\n{RENEW_USAGE}"),
             input => {
                 inputs.push(PathBuf::from(input));
@@ -995,6 +1202,17 @@ async fn cmd_scan(args: &[String]) -> Result<()> {
         }
     }
     let out = out.context(RENEW_USAGE)?;
+    if dss_url.is_none() && (dss_insecure_http || dss_timeout.is_some()) {
+        bail!("--dss-insecure-http and --dss-timeout go with --dss\n{RENEW_USAGE}");
+    }
+    let dss = dss_url.map(|url| {
+        let mut options = DssOptions::new(&url);
+        options.insecure_http = dss_insecure_http;
+        if let Some(timeout) = dss_timeout {
+            options.timeout = timeout;
+        }
+        options
+    });
     let manifest = scan_package(ScanRequest {
         inputs,
         out: out.clone(),
@@ -1006,9 +1224,21 @@ async fn cmd_scan(args: &[String]) -> Result<()> {
         lotl_url,
         lotl_certs,
         mirrors,
+        dss,
     })
     .await?;
     print_scan_summary(&manifest, &out);
+    if let Some(record) = &manifest.dss {
+        let incomplete = DssContext::incomplete(record);
+        if incomplete > 0 {
+            eprintln!(
+                "{incomplete} file(s) in which a signature was found have no DSS report (listed \
+                 above with the reason); the package was written. Exit status \
+                 {EXIT_DSS_INCOMPLETE}."
+            );
+            std::process::exit(EXIT_DSS_INCOMPLETE);
+        }
+    }
     Ok(())
 }
 
@@ -1024,6 +1254,8 @@ pub(crate) struct ScanRequest {
     pub(crate) lotl_url: String,
     pub(crate) lotl_certs: Vec<Vec<u8>>,
     pub(crate) mirrors: Vec<(String, String)>,
+    /// `--dss`: the DSS the signed files are sent to.
+    pub(crate) dss: Option<DssOptions>,
 }
 
 impl ScanRequest {
@@ -1040,6 +1272,7 @@ impl ScanRequest {
             lotl_url: viper_trustlist::EU_LOTL_URL.to_string(),
             lotl_certs: Vec::new(),
             mirrors: Vec::new(),
+            dss: None,
         }
     }
 }
@@ -1058,6 +1291,7 @@ pub(crate) async fn scan_package(req: ScanRequest) -> Result<Manifest> {
         lotl_url,
         lotl_certs,
         mirrors,
+        dss,
     } = req;
     if inputs.is_empty() {
         bail!("give at least one file or directory\n{RENEW_USAGE}");
@@ -1076,6 +1310,23 @@ pub(crate) async fn scan_package(req: ScanRequest) -> Result<Manifest> {
             "--eu-trust is for a first scan. A renewal carries the record and the lists of the \
              earlier package forward (they are objects of it) and does not ask again"
         );
+    }
+    if dss.is_some() && !packages.is_empty() {
+        bail!(
+            "--dss is for a first scan. A renewal carries the reports of the earlier package \
+             forward (they are objects of it) and does not ask again"
+        );
+    }
+    // The address, and the place the package goes, are checked before any
+    // file is read or sent.
+    if let Some(options) = &dss {
+        dss::target(options)?;
+        let occupied = std::fs::read_dir(&out)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false);
+        if occupied {
+            bail!("{} is not empty: choose a new directory", out.display());
+        }
     }
     let mut plan = match packages.as_slice() {
         [] => {
@@ -1102,7 +1353,11 @@ pub(crate) async fn scan_package(req: ScanRequest) -> Result<Manifest> {
     } else {
         None
     };
-    build_package_with(plan, &out, copy, context.as_ref())
+    let dss_context = match &dss {
+        Some(options) => Some(add_dss(&mut plan, options).await?),
+        None => None,
+    };
+    build_package_with(plan, &out, copy, context.as_ref(), dss_context.as_ref())
 }
 
 /// One signature of an object of a package, as a person is told about it.
@@ -1555,6 +1810,9 @@ struct FileOutcome {
     protected_by: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     statement: Option<String>,
+    /// What the DSS answered about the file, read again from its report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dss: Option<dss::DssOutcome>,
 }
 
 struct PackageOutcome {
@@ -1883,6 +2141,7 @@ fn verify_package_with(
             protections: Vec::new(),
             protected_by: Vec::new(),
             statement: None,
+            dss: None,
         };
         let hash = match hash {
             Ok(hash) => hash,
@@ -2018,6 +2277,14 @@ fn verify_package_with(
             &outcome.earlier_renewals,
         ));
         outcome.protections = detection.protections;
+        outcome.dss = entry.dss.as_ref().map(|recorded| {
+            dss::reproduce(
+                &package.dir,
+                &manifest.objects,
+                recorded,
+                manifest.dss.as_ref(),
+            )
+        });
         outcome.anchored = Some(anchored);
         outcome.verified = true;
         first_report.get_or_insert(report);
@@ -2196,11 +2463,20 @@ fn print_outcome(outcome: &FileOutcome) {
             outcome.protected_by.join(", ")
         );
     }
+    if let Some(dss) = &outcome.dss {
+        print_dss_outcome(dss);
+    }
     for note in &outcome.notes {
         println!("    note: {note}");
     }
     if let Some(statement) = &outcome.statement {
         println!("    => {statement}");
+    }
+}
+
+fn print_dss_outcome(outcome: &dss::DssOutcome) {
+    for line in dss::outcome_lines(outcome) {
+        println!("{line}");
     }
 }
 
@@ -2334,6 +2610,7 @@ fn cmd_verify(args: &[String]) -> Result<()> {
             "batch_root": package.manifest.batch_root,
             "network_anchor_verified": !unverified_network,
             "eu_trust": outcome.trust,
+            "dss": package.manifest.dss,
             "files": outcome.files,
         });
         println!(
@@ -2365,6 +2642,9 @@ fn cmd_verify(args: &[String]) -> Result<()> {
                  signatures a quantum computer is not known to break. It does not show that a \
                  classical signature inside them was valid, only that it was already there."
             );
+        }
+        if package.manifest.dss.is_some() {
+            println!("{}", dss::DSS_NOTE);
         }
     }
     if failed > 0 {

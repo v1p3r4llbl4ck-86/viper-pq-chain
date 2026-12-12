@@ -1,0 +1,38 @@
+{
+  "validationReportDataHandler" : "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9InllcyI/Pgo8bnMyOlZhbGlkYXRpb25SZXBvcnQgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvMDkveG1sZHNpZyMiIHhtbG5zOm5zMj0iaHR0cDovL3VyaS5ldHNpLm9yZy8xOTEwMi92MS40LjEjIiB4bWxuczpuczM9Imh0dHA6Ly91cmkuZXRzaS5vcmcvMDE5MDMvdjEuMy4yIyIgeG1sbnM6bnM0PSJodHRwOi8vdXJpLmV0c2kub3JnLzAyMjMxL3YyIyI+CiAgICA8bnMyOlNpZ25hdHVyZVZhbGlkYXRpb25SZXBvcnQ+CiAgICAgICAgPG5zMjpTaWduYXR1cmVWYWxpZGF0aW9uU3RhdHVzPgogICAgICAgICAgICA8bnMyOk1haW5JbmRpY2F0aW9uPnVybjpjZWY6ZHNzOm1haW5pbmRpY2F0aW9uOm5vU2lnbmF0dXJlRm91bmQ8L25zMjpNYWluSW5kaWNhdGlvbj4KICAgICAgICA8L25zMjpTaWduYXR1cmVWYWxpZGF0aW9uU3RhdHVzPgogICAgPC9uczI6U2lnbmF0dXJlVmFsaWRhdGlvblJlcG9ydD4KPC9uczI6VmFsaWRhdGlvblJlcG9ydD4K",
+  "DiagnosticData" : {
+    "DocumentName" : "contratto.pdf",
+    "ValidationDate" : "2026-12-12T10:24:26Z",
+    "ContainerInfo" : null,
+    "PDFAInfo" : null,
+    "Signature" : [ ],
+    "EvidenceRecord" : [ ],
+    "Certificate" : [ ],
+    "Revocation" : [ ],
+    "Timestamp" : [ ],
+    "OrphanTokens" : null,
+    "SignerData" : [ ],
+    "TrustedList" : [ ]
+  },
+  "SimpleReport" : {
+    "ValidationPolicy" : {
+      "PolicyName" : "QES AdESQC TL based",
+      "PolicyDescription" : "Validates electronic signatures and indicates whether they are Advanced electronic Signatures (AdES), AdES supported by a Qualified Certificate (AdES/QC) or a\n\t\tQualified electronic Signature (QES). All certificates and their related chains supporting the signatures are validated against the EU Member State Trusted Lists (this includes\n\t\tsigner's certificate and certificates used to validate certificate validity status services - CRLs, OCSP, and time-stamps).\n\t"
+    },
+    "DocumentName" : "contratto.pdf",
+    "ValidSignaturesCount" : 0,
+    "SignaturesCount" : 0,
+    "ContainerType" : null,
+    "PDFAInfo" : null,
+    "signatureOrTimestampOrEvidenceRecord" : null,
+    "Semantic" : null,
+    "ValidationTime" : "2026-12-12T10:24:26Z"
+  },
+  "DetailedReport" : {
+    "signatureOrTimestampOrEvidenceRecord" : null,
+    "BasicBuildingBlocks" : [ ],
+    "TLAnalysis" : [ ],
+    "Semantic" : null,
+    "ValidationTime" : "2026-12-12T10:24:26Z"
+  }
+}

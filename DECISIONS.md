@@ -4505,3 +4505,166 @@ height, a rehearsal on a private network with the two binaries (`scripts/upgrade
 a row in `UPGRADES.md` and `BUILTIN_SCHEDULES` in the same commit, and the height in
 `KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`. The admission condition of
 SPEC-ACCOUNTABILITY-001 §8 is met only from the height version 7 comes into force.
+
+## ADR-091 - `pqcd renew` Carries The Validation Report Of A DSS The User Chooses
+
+**Date:** 2026-12-12 · **Status:** Accepted · Follows ADR-082, ADR-086 · No consensus rule changes, no new transaction type, no new dependency; flags of `pqcd renew scan` (`--dss`, `--dss-insecure-http`, `--dss-timeout`) and two optional members of the `viper-renewal-v1` manifest
+
+### Context
+
+`pqcd renew` says of a classical signature that it matches the certificate beside it and, with
+`--eu-trust`, where that certificate stands in the EU trusted lists (`KNOWN-ISSUES.md` R-22
+(a)). Neither is a validation under eIDAS: no ETSI EN 319 102-1 algorithm, no XAdES, no PAdES
+beyond the CMS inside, no qualification of the signature. The question an archive is renewed
+for ("was this a valid qualified signature?") stays open.
+
+That validation exists, open source, maintained by the European Commission: the Digital
+Signature Service (`esig/dss`), whose web application answers a REST call
+(`POST <base>/services/rest/validation/validateSignature`, a JSON body with the document in
+base64) with a simple report, a detailed report, the diagnostic data and the ETSI validation
+report. Organisations run it themselves or get it from their provider. Writing a validator of
+the three AdES families here would take years to reach what DSS does and would still be this
+project's own reading of the standards; the Rust crates that start on it (`ades-rs`,
+`underskrift`) are far from it.
+
+### Decision
+
+1. **The validation is the DSS's; this program carries its report.** `pqcd renew scan
+   --dss <url>` sends every file in which detection found a signature (documents, detached
+   signatures with the files they cover as `originalDocuments`, time-stamp tokens) to the
+   instance at `<url>` and keeps each answer, **byte for byte as received**, under
+   `<package>/dss/<SHA-256 of the file>.json`. No validator of XAdES, PAdES or CAdES is written
+   here and no crate for one is added. Format: `specs/renewal.md`, "DSS validation reports".
+
+2. **The answers are objects of the package.** Like the lists of `--eu-trust`, the reports are
+   leaves of the batch (`location` `package`, role `dss-report`): the anchor covers them, and
+   `pqcd renew verify` checks them against the batch and their evidence like any member. It
+   also reads each report again from the package, checks that its bytes are those of the object
+   anchored, and shows what the report says; the manifest only says where the report is (the
+   rule of ADR-082).
+
+3. **What is recorded, and in whose words.** A `dss` member at the top of the manifest (the URL
+   given, the endpoint, the transport, the `Server` header of the answer, the time the scan
+   began asking, three counts) and a `dss` member in each object asked about: a status
+   (`report`, `no-report`, `not-sent`), the reason when there is no report, the time of the
+   call, the name the file was sent under, the report's path, SHA3-384 and size, the policy
+   name and `ValidationTime` of the simple report, and per signature and time-stamp the
+   `Indication`, `SubIndication`, `SignatureLevel`/`TimestampLevel`, format, signer and time as
+   the DSS states them. The REST interface of DSS states no version (DSS 6.3 sends
+   `Server: ESIG-DSS`), so none is recorded. Every output that shows these says that they are
+   what that instance answered on that day, under its policy and its trusted lists; none of the
+   statuses means valid, and no line of `scan` or `verify` turns an indication into a judgement
+   of this program.
+
+4. **No default address; nothing leaves the machine without `--dss`.** The user names the
+   instance: their own container, or their provider's. The help text and the documentation say
+   that the files are sent to it, and that the Commission's public demonstration instance is a
+   demonstration without guarantees, not a place for real documents.
+
+5. **Transport.** `https` by default. Plain `http` is accepted to a literal loopback address
+   (`127.0.0.1`, `[::1]`: the usual DSS container on the same machine), and elsewhere only with
+   `--dss-insecure-http`. The flag exists because a DSS on an organisation's own network behind
+   no TLS terminator is a real deployment, and refusing it would push users to send through
+   less visible workarounds; it is explicit, recorded in the manifest (`transport:
+   http-allowed`), and the help says what it costs (signed documents in clear on the network).
+   A host name is not taken as loopback (a name can resolve anywhere). Redirections are not
+   followed: a document goes only where it was addressed. An address with a user or a password
+   is refused, since the address is written into the manifest.
+
+6. **Failures are per file, explicit, and never valid.** Unreachable DSS, timeout (120 s by
+   default, `--dss-timeout`: a DSS loads the trusted lists on its first call, 44 s in the run
+   of 2026-12-12), an HTTP error (the status and the first 300 characters of its message are
+   recorded), an answer that is not a JSON object with a simple report or that has a signature
+   without an indication, an answer over 64 MiB: the file gets `no-report` with the reason and
+   the scan goes on. An encrypted PDF (`/Encrypt` in it) is `not-sent`, whether or not a
+   signature was seen in it; so is a file over the inspection limit (256 MiB), alone or with
+   the files its detached signature covers. Files with the same bytes are sent once. The
+   package is written in all cases; `scan` lists each file without a report and **exits with
+   status 3** when there is one, so that a script sees the difference between "every signed
+   file has a report" (0) and "the package is there, some report is missing" (3). An error of
+   the scan itself stays status 1 with no package. `TOTAL_FAILED` is a report like any other:
+   it does not change the status, because the program did what was asked.
+
+7. **A renewal does not ask again.** `--dss` is refused when renewing a package: the reports
+   and the record are objects of the earlier package and are carried forward with it.
+
+8. **Tests use a DSS, the program never needs one.** The unit tests speak to a local mock
+   written from the answers of a real DSS 6.3 and 6.5.1 (kept in
+   `crates/pqcd/tests/fixtures/dss/`); real instances (a DSS 6.3 container, and DSS 6.5.1, the
+   demonstration bundle of the Commission) were used to take those answers and to run the
+   command end to end. No
+   DSS is shipped, started or required.
+
+### What this does not establish
+
+The report is as trustworthy as the instance the user chose, its configuration, its validation
+policy and its trusted lists on that day. It is not the report of a qualified validation
+service (eIDAS art. 33) unless that instance is one, offered by a QTSP: legal value comes only
+from there. This program does not check the DSS's conclusions, does not reproduce them at
+`verify` (it re-reads the report, it does not validate again), and does not judge between a
+report and the detection or the `--eu-trust` class when they disagree: it shows all of them.
+The package remains evidence that the bytes and the report existed at the time of the anchor,
+not a preservation service.
+
+### Consequences
+
+- With `--dss` the documents leave the machine, in full, to the named instance, and the
+  instance learns their content and names. This is the point of the flag and the reason there
+  is no default.
+- A package grows by one report per distinct signed file: tens of kilobytes for a CMS envelope,
+  more for documents with long chains (the diagnostic data carries the certificates).
+- A DSS that answers in a shape this version does not read (a later DSS renaming the simple
+  report) gives `no-report` with the reason, not a wrong verdict; the reader accepts the names
+  of the XML schemas (`SimpleReport`, as the web application writes them) and the Java names
+  (`simpleReport`), and dates as text or as milliseconds.
+- The manifest format is unchanged for a scan without the flag. `viper-renewal-v1` stays.
+
+### Tests
+
+`crates/pqcd/src/cli/renew/dss_tests.rs`: a scan against a local server answering as DSS 6.3
+does (one signature, several with time-stamps, `INDETERMINATE`, `TOTAL_FAILED`, a detached
+signature sent with its document, the same bytes twice, HTTP 500, a non-JSON answer, an answer
+over the limit, an encrypted PDF not sent, an unsigned file not sent), a timeout, an
+unreachable port, plain HTTP refused to a non-loopback address before any file is read, a
+report changed in the package detected by `verify` and by the re-reading, a manifest that does
+not repeat its report, the reading of two real DSS 6.3 answers and two real DSS 6.5.1 answers
+(a PAdES signature, a bare time-stamp token sent with the file it stamps), a time-stamp
+response whose token (not the response) reaches the server with the stamped file and is
+recorded as `sent: time-stamp-token` (DER and base64), a bare token sent as it is, and a
+response with nothing granted not sent, the lines `verify` prints (`dss::outcome_lines`), and,
+in `tests.rs`, a PDF document time-stamp padded with zeros read as its token. The end-to-end runs (2026-12-12) were made against a
+DSS 6.3 container and against DSS 6.5.1, the demonstration bundle of the Commission, both on
+the scanning machine; they are recorded outside the repository.
+
+### Amendment (2026-12-12): a time-stamp response is sent as its token
+
+The first run against DSS 6.5.1 (the Commission's demonstration bundle, `dss-*-6.5.1.jar`,
+`Server: ESIG-DSS`, no version in the answer) showed what DSS 6.3 had shown: an RFC 3161
+time-stamp response (`TimeStampResp`, `.tsr`) is refused with HTTP 500 "A CMS file is expected
+: Not a valid CAdES file. Reason : Malformed content.", while the bare token taken out of it is
+answered with a `Timestamp` element in the list of tokens of the simple report: sub-indication
+`SIGNED_DATA_NOT_FOUND` when sent alone, and, sent with the stamped file as an original
+document, the imprint matched and the indication down to the authority's chain
+(`INDETERMINATE` / `NO_CERTIFICATE_CHAIN_FOUND` for a throwaway authority). Point 1 is amended:
+for a file detection reads as a time-stamp response, the request carries the `TimeStampToken`
+taken out of it (the response's own bytes, through `pqc_tsa::token::token_from_response`, the
+reader detection uses; armoured responses are decoded as detection decodes them) as
+`signedDocument`, with the stamped files (`protects`) as `originalDocuments`, and the object's
+`dss` entry records the optional member `sent: "time-stamp-token"` (absent: the file as it is;
+manifests written before it read unchanged). The stored report is still the answer byte for
+byte. A response in which nothing was granted holds no token and is `not-sent` with the status.
+The same run confirmed that the reader takes the 6.5.1 answers as they are (the same four
+top-level members, `SignatureLevel` and `TimestampLevel` as objects with `value`, dates as
+text, policy `QES AES/QC AES TL based`), and that DSS 6.5.1 reports a PAdES signature made by
+pyHanko, the document time-stamp of a PAdES-BASELINE-T file inside that signature's
+`Timestamps`, and no signature at all in a hand-made test PDF without a cross-reference table
+or a signature field, where detection, reading bytes, reports one (`KNOWN-ISSUES.md` R-22
+(c)). It also showed a defect on this side, fixed with it: detection checked the document
+time-stamp of a PDF with the zero padding of `/Contents` and noted that the genuine token
+failed the RFC 3161 profile check; the token is now the DER element at the start of
+`/Contents`. A package of the genuine files scanned with `--dss` against DSS 6.5.1 was anchored
+on `viper-testnet-7` with a throwaway wallet (block 16 113, attestation
+`fd510c610a3cbcc33303ca045a9e7aa5017590cc63fa0d3eeb296559b902d0e0`, 2026-12-12) and verified
+offline: 11 of 11 objects, the five reports among them, each report read again and shown as
+that instance's answer of that day; one byte changed in a copy of a report is `CHANGED` and
+`report NOT REPRODUCED`.

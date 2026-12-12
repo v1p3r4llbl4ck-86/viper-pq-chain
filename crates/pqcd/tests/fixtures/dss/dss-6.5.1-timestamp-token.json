@@ -1,0 +1,932 @@
+{
+  "validationReportDataHandler" : "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9InllcyI/Pgo8bnMyOlZhbGlkYXRpb25SZXBvcnQgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvMDkveG1sZHNpZyMiIHhtbG5zOm5zMj0iaHR0cDovL3VyaS5ldHNpLm9yZy8xOTEwMi92MS40LjEjIiB4bWxuczpuczM9Imh0dHA6Ly91cmkuZXRzaS5vcmcvMDE5MDMvdjEuMy4yIyIgeG1sbnM6bnM0PSJodHRwOi8vdXJpLmV0c2kub3JnLzAyMjMxL3YyIyI+CiAgICA8bnMyOlNpZ25hdHVyZVZhbGlkYXRpb25SZXBvcnQ+CiAgICAgICAgPG5zMjpTaWduYXR1cmVWYWxpZGF0aW9uU3RhdHVzPgogICAgICAgICAgICA8bnMyOk1haW5JbmRpY2F0aW9uPnVybjpjZWY6ZHNzOm1haW5pbmRpY2F0aW9uOm5vU2lnbmF0dXJlRm91bmQ8L25zMjpNYWluSW5kaWNhdGlvbj4KICAgICAgICA8L25zMjpTaWduYXR1cmVWYWxpZGF0aW9uU3RhdHVzPgogICAgPC9uczI6U2lnbmF0dXJlVmFsaWRhdGlvblJlcG9ydD4KICAgIDxuczI6U2lnbmF0dXJlVmFsaWRhdGlvbk9iamVjdHM+CiAgICAgICAgPG5zMjpWYWxpZGF0aW9uT2JqZWN0IGlkPSJULUVBRDM3M0Y2MzRGMjMxNTk5RkIxMTc5RDBBRjg0QUY5OEZBRTk3MEM2MUIyRTFGRjMxNTEzMDFENzlGRDg1Ij4KICAgICAgICAgICAgPG5zMjpPYmplY3RUeXBlPnVybjpldHNpOjAxOTEwMjp2YWxpZGF0aW9uT2JqZWN0OnRpbWVzdGFtcDwvbnMyOk9iamVjdFR5cGU+CiAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbk9iamVjdFJlcHJlc2VudGF0aW9uPgogICAgICAgICAgICAgICAgPG5zMjpEaWdlc3RBbGdBbmRWYWx1ZT4KICAgICAgICAgICAgICAgICAgICA8RGlnZXN0TWV0aG9kIEFsZ29yaXRobT0iaHR0cDovL3d3dy53My5vcmcvMjAwMS8wNC94bWxlbmMjc2hhMjU2Ii8+CiAgICAgICAgICAgICAgICAgICAgPERpZ2VzdFZhbHVlPm42dDE0dE9oOXAvQ2cyY21wdzRkT2dkTzVraFMraFpjSENxcldjdGFtblU9PC9EaWdlc3RWYWx1ZT4KICAgICAgICAgICAgICAgIDwvbnMyOkRpZ2VzdEFsZ0FuZFZhbHVlPgogICAgICAgICAgICA8L25zMjpWYWxpZGF0aW9uT2JqZWN0UmVwcmVzZW50YXRpb24+CiAgICAgICAgICAgIDxuczI6UE9FPgogICAgICAgICAgICAgICAgPG5zMjpQT0VUaW1lPjIwMjYtMTItMTJUMTE6MDM6MzNaPC9uczI6UE9FVGltZT4KICAgICAgICAgICAgICAgIDxuczI6VHlwZU9mUHJvb2Y+dXJuOmV0c2k6MDE5MTAyOnBvZXR5cGU6dmFsaWRhdGlvbjwvbnMyOlR5cGVPZlByb29mPgogICAgICAgICAgICA8L25zMjpQT0U+CiAgICAgICAgICAgIDxuczI6UE9FUHJvdmlzaW9uaW5nPgogICAgICAgICAgICAgICAgPG5zMjpQT0VUaW1lPjIwMjYtMTItMTJUMTE6MDI6MTJaPC9uczI6UE9FVGltZT4KICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbk9iamVjdCBWT1JlZmVyZW5jZT0iRC03RUMwQzk3N0EwRDA3RDkzMjc3QUEwRTNBNDM4RDFBNDgxQzE0NjI5RDhBQ0UzRDgwNTk1NUUyNERBMjEyNzk5Ii8+CiAgICAgICAgICAgIDwvbnMyOlBPRVByb3Zpc2lvbmluZz4KICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uUmVwb3J0PgogICAgICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uQ29uc3RyYWludHNFdmFsdWF0aW9uUmVwb3J0PgogICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbkNvbnN0cmFpbnQ+CiAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbkNvbnN0cmFpbnRJZGVudGlmaWVyPnVybjpjZWY6ZHNzOmJiYjpmb3JtYXRDaGVja2luZzwvbnMyOlZhbGlkYXRpb25Db25zdHJhaW50SWRlbnRpZmllcj4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpDb25zdHJhaW50U3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpTdGF0dXM+dXJuOmV0c2k6MDE5MTAyOmNvbnN0cmFpbnRTdGF0dXM6ZGlzYWJsZWQ8L25zMjpTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgIDwvbnMyOkNvbnN0cmFpbnRTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgPC9uczI6VmFsaWRhdGlvbkNvbnN0cmFpbnQ+CiAgICAgICAgICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uQ29uc3RyYWludD4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uQ29uc3RyYWludElkZW50aWZpZXI+dXJuOmNlZjpkc3M6YmJiOmlkZW50aWZpY2F0aW9uT2ZUaGVTaWduaW5nQ2VydGlmaWNhdGU8L25zMjpWYWxpZGF0aW9uQ29uc3RyYWludElkZW50aWZpZXI+CiAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6Q29uc3RyYWludFN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6U3RhdHVzPnVybjpldHNpOjAxOTEwMjpjb25zdHJhaW50U3RhdHVzOmFwcGxpZWQ8L25zMjpTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgIDwvbnMyOkNvbnN0cmFpbnRTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvblN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6TWFpbkluZGljYXRpb24+dXJuOmV0c2k6MDE5MTAyOm1haW5pbmRpY2F0aW9uOnBhc3NlZDwvbnMyOk1haW5JbmRpY2F0aW9uPgogICAgICAgICAgICAgICAgICAgICAgICA8L25zMjpWYWxpZGF0aW9uU3RhdHVzPgogICAgICAgICAgICAgICAgICAgIDwvbnMyOlZhbGlkYXRpb25Db25zdHJhaW50PgogICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbkNvbnN0cmFpbnQ+CiAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbkNvbnN0cmFpbnRJZGVudGlmaWVyPnVybjpjZWY6ZHNzOmJiYjp2YWxpZGF0aW9uQ29udGV4dEluaXRpYWxpemF0aW9uPC9uczI6VmFsaWRhdGlvbkNvbnN0cmFpbnRJZGVudGlmaWVyPgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOkNvbnN0cmFpbnRTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlN0YXR1cz51cm46ZXRzaTowMTkxMDI6Y29uc3RyYWludFN0YXR1czpkaXNhYmxlZDwvbnMyOlN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6Q29uc3RyYWludFN0YXR1cz4KICAgICAgICAgICAgICAgICAgICA8L25zMjpWYWxpZGF0aW9uQ29uc3RyYWludD4KICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50PgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50SWRlbnRpZmllcj51cm46Y2VmOmRzczpiYmI6Y3J5cHRvZ3JhcGhpY1ZlcmlmaWNhdGlvbjwvbnMyOlZhbGlkYXRpb25Db25zdHJhaW50SWRlbnRpZmllcj4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpDb25zdHJhaW50U3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpTdGF0dXM+dXJuOmV0c2k6MDE5MTAyOmNvbnN0cmFpbnRTdGF0dXM6YXBwbGllZDwvbnMyOlN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6Q29uc3RyYWludFN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uU3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpNYWluSW5kaWNhdGlvbj51cm46ZXRzaTowMTkxMDI6bWFpbmluZGljYXRpb246cGFzc2VkPC9uczI6TWFpbkluZGljYXRpb24+CiAgICAgICAgICAgICAgICAgICAgICAgIDwvbnMyOlZhbGlkYXRpb25TdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgPC9uczI6VmFsaWRhdGlvbkNvbnN0cmFpbnQ+CiAgICAgICAgICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uQ29uc3RyYWludD4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uQ29uc3RyYWludElkZW50aWZpZXI+dXJuOmNlZjpkc3M6YmJiOnNpZ25hdHVyZUFjY2VwdGFuY2VWYWxpZGF0aW9uPC9uczI6VmFsaWRhdGlvbkNvbnN0cmFpbnRJZGVudGlmaWVyPgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOkNvbnN0cmFpbnRTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlN0YXR1cz51cm46ZXRzaTowMTkxMDI6Y29uc3RyYWludFN0YXR1czphcHBsaWVkPC9uczI6U3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICA8L25zMjpDb25zdHJhaW50U3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25TdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOk1haW5JbmRpY2F0aW9uPnVybjpldHNpOjAxOTEwMjptYWluaW5kaWNhdGlvbjpwYXNzZWQ8L25zMjpNYWluSW5kaWNhdGlvbj4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6VmFsaWRhdGlvblN0YXR1cz4KICAgICAgICAgICAgICAgICAgICA8L25zMjpWYWxpZGF0aW9uQ29uc3RyYWludD4KICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50PgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50SWRlbnRpZmllcj51cm46Y2VmOmRzczpiYmI6eDUwOUNlcnRpZmljYXRlVmFsaWRhdGlvbjwvbnMyOlZhbGlkYXRpb25Db25zdHJhaW50SWRlbnRpZmllcj4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpDb25zdHJhaW50U3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpTdGF0dXM+dXJuOmV0c2k6MDE5MTAyOmNvbnN0cmFpbnRTdGF0dXM6YXBwbGllZDwvbnMyOlN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6Q29uc3RyYWludFN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uU3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpNYWluSW5kaWNhdGlvbj51cm46ZXRzaTowMTkxMDI6bWFpbmluZGljYXRpb246aW5kZXRlcm1pbmF0ZTwvbnMyOk1haW5JbmRpY2F0aW9uPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpTdWJJbmRpY2F0aW9uPnVybjpldHNpOjAxOTEwMjpzdWJpbmRpY2F0aW9uOk5PX0NFUlRJRklDQVRFX0NIQUlOX0ZPVU5EPC9uczI6U3ViSW5kaWNhdGlvbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6QXNzb2NpYXRlZFZhbGlkYXRpb25SZXBvcnREYXRhPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6QWRkaXRpb25hbFZhbGlkYXRpb25SZXBvcnREYXRhPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlJlcG9ydERhdGE+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlR5cGU+dXJuOmNlZjpkc3M6bWVzc2FnZTplcnJvcjwvbnMyOlR5cGU+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbHVlIHhtbG5zOnhzaT0iaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEtaW5zdGFuY2UiIHhtbG5zOnhzPSJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYSIgeHNpOnR5cGU9InhzOnN0cmluZyI+VGhlIGNlcnRpZmljYXRlIGNoYWluIGZvciB0aW1lLXN0YW1wIGlzIG5vdCB0cnVzdGVkLCBpdCBkb2VzIG5vdCBjb250YWluIGEgdHJ1c3QgYW5jaG9yLjwvbnMyOlZhbHVlPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L25zMjpSZXBvcnREYXRhPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvbnMyOkFkZGl0aW9uYWxWYWxpZGF0aW9uUmVwb3J0RGF0YT4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvbnMyOkFzc29jaWF0ZWRWYWxpZGF0aW9uUmVwb3J0RGF0YT4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6VmFsaWRhdGlvblN0YXR1cz4KICAgICAgICAgICAgICAgICAgICA8L25zMjpWYWxpZGF0aW9uQ29uc3RyYWludD4KICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50PgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50SWRlbnRpZmllcj51cm46Y2VmOmRzczpiYmI6cGFzdFNpZ25hdHVyZVZhbGlkYXRpb248L25zMjpWYWxpZGF0aW9uQ29uc3RyYWludElkZW50aWZpZXI+CiAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6Q29uc3RyYWludFN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6U3RhdHVzPnVybjpldHNpOjAxOTEwMjpjb25zdHJhaW50U3RhdHVzOmRpc2FibGVkPC9uczI6U3RhdHVzPgogICAgICAgICAgICAgICAgICAgICAgICA8L25zMjpDb25zdHJhaW50U3RhdHVzPgogICAgICAgICAgICAgICAgICAgIDwvbnMyOlZhbGlkYXRpb25Db25zdHJhaW50PgogICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbkNvbnN0cmFpbnQ+CiAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbkNvbnN0cmFpbnRJZGVudGlmaWVyPnVybjpjZWY6ZHNzOmJiYjpwYXN0Q2VydGlmaWNhdGVWYWxpZGF0aW9uPC9uczI6VmFsaWRhdGlvbkNvbnN0cmFpbnRJZGVudGlmaWVyPgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOkNvbnN0cmFpbnRTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlN0YXR1cz51cm46ZXRzaTowMTkxMDI6Y29uc3RyYWludFN0YXR1czpkaXNhYmxlZDwvbnMyOlN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6Q29uc3RyYWludFN0YXR1cz4KICAgICAgICAgICAgICAgICAgICA8L25zMjpWYWxpZGF0aW9uQ29uc3RyYWludD4KICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50PgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25Db25zdHJhaW50SWRlbnRpZmllcj51cm46Y2VmOmRzczpiYmI6dmFsaWRhdGlvblRpbWVTbGlkaW5nPC9uczI6VmFsaWRhdGlvbkNvbnN0cmFpbnRJZGVudGlmaWVyPgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOkNvbnN0cmFpbnRTdGF0dXM+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlN0YXR1cz51cm46ZXRzaTowMTkxMDI6Y29uc3RyYWludFN0YXR1czpkaXNhYmxlZDwvbnMyOlN0YXR1cz4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6Q29uc3RyYWludFN0YXR1cz4KICAgICAgICAgICAgICAgICAgICA8L25zMjpWYWxpZGF0aW9uQ29uc3RyYWludD4KICAgICAgICAgICAgICAgIDwvbnMyOlZhbGlkYXRpb25Db25zdHJhaW50c0V2YWx1YXRpb25SZXBvcnQ+CiAgICAgICAgICAgICAgICA8bnMyOlNpZ25lckluZm9ybWF0aW9uPgogICAgICAgICAgICAgICAgICAgIDxuczI6U2lnbmVyQ2VydGlmaWNhdGUgVk9SZWZlcmVuY2U9IkMtOUMzMzM2MkNBNDA0NUM3NkM3NzE2QzUxMDVGODE4QTRBMjhENjkxQkJCNjQ4MjkxNTcwNTk5NDVDMDVGMjU5RCIvPgogICAgICAgICAgICAgICAgICAgIDxuczI6U2lnbmVyPlRocm93YXdheSB0c2E8L25zMjpTaWduZXI+CiAgICAgICAgICAgICAgICA8L25zMjpTaWduZXJJbmZvcm1hdGlvbj4KICAgICAgICAgICAgICAgIDxuczI6U2lnbmF0dXJlUXVhbGl0eT4KICAgICAgICAgICAgICAgICAgICA8bnMyOlNpZ25hdHVyZVF1YWxpdHlJbmZvcm1hdGlvbj51cm46Y2VmOmRzczp0aW1lc3RhbXBRdWFsaWZpY2F0aW9uOm5vdEFwcGxpY2FibGU8L25zMjpTaWduYXR1cmVRdWFsaXR5SW5mb3JtYXRpb24+CiAgICAgICAgICAgICAgICA8L25zMjpTaWduYXR1cmVRdWFsaXR5PgogICAgICAgICAgICAgICAgPG5zMjpTaWduYXR1cmVWYWxpZGF0aW9uU3RhdHVzPgogICAgICAgICAgICAgICAgICAgIDxuczI6TWFpbkluZGljYXRpb24+dXJuOmV0c2k6MDE5MTAyOm1haW5pbmRpY2F0aW9uOmluZGV0ZXJtaW5hdGU8L25zMjpNYWluSW5kaWNhdGlvbj4KICAgICAgICAgICAgICAgICAgICA8bnMyOlN1YkluZGljYXRpb24+dXJuOmV0c2k6MDE5MTAyOnN1YmluZGljYXRpb246Tk9fQ0VSVElGSUNBVEVfQ0hBSU5fRk9VTkQ8L25zMjpTdWJJbmRpY2F0aW9uPgogICAgICAgICAgICAgICAgICAgIDxuczI6QXNzb2NpYXRlZFZhbGlkYXRpb25SZXBvcnREYXRhPgogICAgICAgICAgICAgICAgICAgICAgICA8bnMyOkNlcnRpZmljYXRlQ2hhaW4+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlNpZ25pbmdDZXJ0aWZpY2F0ZSBWT1JlZmVyZW5jZT0iQy05QzMzMzYyQ0E0MDQ1Qzc2Qzc3MTZDNTEwNUY4MThBNEEyOEQ2OTFCQkI2NDgyOTE1NzA1OTk0NUMwNUYyNTlEIi8+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOkludGVybWVkaWF0ZUNlcnRpZmljYXRlIFZPUmVmZXJlbmNlPSJDLTQ3MDlFNUMxQTZCM0E5NERGQjMyNjE2QzU3MTFCOUFCMUI4MjZEOUE3QjMzM0Q4QzcyRUMwNkYzMkMyRkFBM0MiLz4KICAgICAgICAgICAgICAgICAgICAgICAgPC9uczI6Q2VydGlmaWNhdGVDaGFpbj4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpDcnlwdG9JbmZvcm1hdGlvbj4KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6VmFsaWRhdGlvbk9iamVjdElkIFZPUmVmZXJlbmNlPSJULUVBRDM3M0Y2MzRGMjMxNTk5RkIxMTc5RDBBRjg0QUY5OEZBRTk3MEM2MUIyRTFGRjMxNTEzMDFENzlGRDg1Ii8+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOkFsZ29yaXRobT5odHRwOi8vd3d3LnczLm9yZy8yMDAxLzA0L3htbGRzaWctbW9yZSNlY2RzYS1zaGEyNTY8L25zMjpBbGdvcml0aG0+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlNlY3VyZUFsZ29yaXRobT50cnVlPC9uczI6U2VjdXJlQWxnb3JpdGhtPgogICAgICAgICAgICAgICAgICAgICAgICA8L25zMjpDcnlwdG9JbmZvcm1hdGlvbj4KICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpBZGRpdGlvbmFsVmFsaWRhdGlvblJlcG9ydERhdGE+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8bnMyOlJlcG9ydERhdGE+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPG5zMjpUeXBlPnVybjpjZWY6ZHNzOm1lc3NhZ2U6ZXJyb3I8L25zMjpUeXBlPgogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDxuczI6VmFsdWUgeG1sbnM6eHNpPSJodHRwOi8vd3d3LnczLm9yZy8yMDAxL1hNTFNjaGVtYS1pbnN0YW5jZSIgeG1sbnM6eHM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hIiB4c2k6dHlwZT0ieHM6c3RyaW5nIj5UaGUgY2VydGlmaWNhdGUgY2hhaW4gZm9yIHRpbWUtc3RhbXAgaXMgbm90IHRydXN0ZWQsIGl0IGRvZXMgbm90IGNvbnRhaW4gYSB0cnVzdCBhbmNob3IuPC9uczI6VmFsdWU+CiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L25zMjpSZXBvcnREYXRhPgogICAgICAgICAgICAgICAgICAgICAgICA8L25zMjpBZGRpdGlvbmFsVmFsaWRhdGlvblJlcG9ydERhdGE+CiAgICAgICAgICAgICAgICAgICAgPC9uczI6QXNzb2NpYXRlZFZhbGlkYXRpb25SZXBvcnREYXRhPgogICAgICAgICAgICAgICAgPC9uczI6U2lnbmF0dXJlVmFsaWRhdGlvblN0YXR1cz4KICAgICAgICAgICAgPC9uczI6VmFsaWRhdGlvblJlcG9ydD4KICAgICAgICA8L25zMjpWYWxpZGF0aW9uT2JqZWN0PgogICAgICAgIDxuczI6VmFsaWRhdGlvbk9iamVjdCBpZD0iQy00NzA5RTVDMUE2QjNBOTRERkIzMjYxNkM1NzExQjlBQjFCODI2RDlBN0IzMzNEOEM3MkVDMDZGMzJDMkZBQTNDIj4KICAgICAgICAgICAgPG5zMjpPYmplY3RUeXBlPnVybjpldHNpOjAxOTEwMjp2YWxpZGF0aW9uT2JqZWN0OmNlcnRpZmljYXRlPC9uczI6T2JqZWN0VHlwZT4KICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uT2JqZWN0UmVwcmVzZW50YXRpb24+CiAgICAgICAgICAgICAgICA8bnMyOkRpZ2VzdEFsZ0FuZFZhbHVlPgogICAgICAgICAgICAgICAgICAgIDxEaWdlc3RNZXRob2QgQWxnb3JpdGhtPSJodHRwOi8vd3d3LnczLm9yZy8yMDAxLzA0L3htbGVuYyNzaGEyNTYiLz4KICAgICAgICAgICAgICAgICAgICA8RGlnZXN0VmFsdWU+UndubHdhYXpxVTM3TW1Gc1Z4RzVxeHVDYlpwN016Mk1jdXdHOHl3dnFqdz08L0RpZ2VzdFZhbHVlPgogICAgICAgICAgICAgICAgPC9uczI6RGlnZXN0QWxnQW5kVmFsdWU+CiAgICAgICAgICAgIDwvbnMyOlZhbGlkYXRpb25PYmplY3RSZXByZXNlbnRhdGlvbj4KICAgICAgICAgICAgPG5zMjpQT0U+CiAgICAgICAgICAgICAgICA8bnMyOlBPRVRpbWU+MjAyNi0xMi0xMlQxMTowMzozM1o8L25zMjpQT0VUaW1lPgogICAgICAgICAgICAgICAgPG5zMjpUeXBlT2ZQcm9vZj51cm46ZXRzaTowMTkxMDI6cG9ldHlwZTp2YWxpZGF0aW9uPC9uczI6VHlwZU9mUHJvb2Y+CiAgICAgICAgICAgIDwvbnMyOlBPRT4KICAgICAgICA8L25zMjpWYWxpZGF0aW9uT2JqZWN0PgogICAgICAgIDxuczI6VmFsaWRhdGlvbk9iamVjdCBpZD0iQy05QzMzMzYyQ0E0MDQ1Qzc2Qzc3MTZDNTEwNUY4MThBNEEyOEQ2OTFCQkI2NDgyOTE1NzA1OTk0NUMwNUYyNTlEIj4KICAgICAgICAgICAgPG5zMjpPYmplY3RUeXBlPnVybjpldHNpOjAxOTEwMjp2YWxpZGF0aW9uT2JqZWN0OmNlcnRpZmljYXRlPC9uczI6T2JqZWN0VHlwZT4KICAgICAgICAgICAgPG5zMjpWYWxpZGF0aW9uT2JqZWN0UmVwcmVzZW50YXRpb24+CiAgICAgICAgICAgICAgICA8bnMyOkRpZ2VzdEFsZ0FuZFZhbHVlPgogICAgICAgICAgICAgICAgICAgIDxEaWdlc3RNZXRob2QgQWxnb3JpdGhtPSJodHRwOi8vd3d3LnczLm9yZy8yMDAxLzA0L3htbGVuYyNzaGEyNTYiLz4KICAgICAgICAgICAgICAgICAgICA8RGlnZXN0VmFsdWU+bkRNMkxLUUVYSGJIY1d4UkJmZ1lwS0tOYVJ1N1pJS1JWd1daUmNCZkpaMD08L0RpZ2VzdFZhbHVlPgogICAgICAgICAgICAgICAgPC9uczI6RGlnZXN0QWxnQW5kVmFsdWU+CiAgICAgICAgICAgIDwvbnMyOlZhbGlkYXRpb25PYmplY3RSZXByZXNlbnRhdGlvbj4KICAgICAgICAgICAgPG5zMjpQT0U+CiAgICAgICAgICAgICAgICA8bnMyOlBPRVRpbWU+MjAyNi0xMi0xMlQxMTowMzozM1o8L25zMjpQT0VUaW1lPgogICAgICAgICAgICAgICAgPG5zMjpUeXBlT2ZQcm9vZj51cm46ZXRzaTowMTkxMDI6cG9ldHlwZTp2YWxpZGF0aW9uPC9uczI6VHlwZU9mUHJvb2Y+CiAgICAgICAgICAgIDwvbnMyOlBPRT4KICAgICAgICA8L25zMjpWYWxpZGF0aW9uT2JqZWN0PgogICAgICAgIDxuczI6VmFsaWRhdGlvbk9iamVjdCBpZD0iRC03RUMwQzk3N0EwRDA3RDkzMjc3QUEwRTNBNDM4RDFBNDgxQzE0NjI5RDhBQ0UzRDgwNTk1NUUyNERBMjEyNzk5Ij4KICAgICAgICAgICAgPG5zMjpPYmplY3RUeXBlPnVybjpldHNpOjAxOTEwMjp2YWxpZGF0aW9uT2JqZWN0OnNpZ25lZERhdGE8L25zMjpPYmplY3RUeXBlPgogICAgICAgICAgICA8bnMyOlZhbGlkYXRpb25PYmplY3RSZXByZXNlbnRhdGlvbj4KICAgICAgICAgICAgICAgIDxuczI6RGlnZXN0QWxnQW5kVmFsdWU+CiAgICAgICAgICAgICAgICAgICAgPERpZ2VzdE1ldGhvZCBBbGdvcml0aG09Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvMDQveG1sZW5jI3NoYTI1NiIvPgogICAgICAgICAgICAgICAgICAgIDxEaWdlc3RWYWx1ZT45ei9jeFo2N2VTcFJlblkyNVE4WGJIQitGdmd4U1dITGhTSDhtYWRlckE4PTwvRGlnZXN0VmFsdWU+CiAgICAgICAgICAgICAgICA8L25zMjpEaWdlc3RBbGdBbmRWYWx1ZT4KICAgICAgICAgICAgPC9uczI6VmFsaWRhdGlvbk9iamVjdFJlcHJlc2VudGF0aW9uPgogICAgICAgICAgICA8bnMyOlBPRT4KICAgICAgICAgICAgICAgIDxuczI6UE9FVGltZT4yMDI2LTEyLTEyVDExOjAyOjEyWjwvbnMyOlBPRVRpbWU+CiAgICAgICAgICAgICAgICA8bnMyOlR5cGVPZlByb29mPnVybjpldHNpOjAxOTEwMjpwb2V0eXBlOnZhbGlkYXRpb248L25zMjpUeXBlT2ZQcm9vZj4KICAgICAgICAgICAgICAgIDxuczI6UE9FT2JqZWN0IFZPUmVmZXJlbmNlPSJULUVBRDM3M0Y2MzRGMjMxNTk5RkIxMTc5RDBBRjg0QUY5OEZBRTk3MEM2MUIyRTFGRjMxNTEzMDFENzlGRDg1Ii8+CiAgICAgICAgICAgIDwvbnMyOlBPRT4KICAgICAgICA8L25zMjpWYWxpZGF0aW9uT2JqZWN0PgogICAgPC9uczI6U2lnbmF0dXJlVmFsaWRhdGlvbk9iamVjdHM+CjwvbnMyOlZhbGlkYXRpb25SZXBvcnQ+Cg==",
+  "DiagnosticData" : {
+    "DocumentName" : "doc.txt.tst",
+    "ValidationDate" : "2026-12-12T11:03:33Z",
+    "ContainerInfo" : null,
+    "PDFAInfo" : null,
+    "ConnectionInfo" : null,
+    "AttestationPresentationInfo" : null,
+    "Attestation" : [ ],
+    "Signature" : [ ],
+    "EvidenceRecord" : [ ],
+    "AttestationRevocationToken" : [ ],
+    "Certificate" : [ {
+      "Id" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C",
+      "SubjectDistinguishedName" : [ {
+        "value" : "o=dss-test,cn=throwaway test ca",
+        "Format" : "CANONICAL"
+      }, {
+        "value" : "O=dss-test,CN=Throwaway Test CA",
+        "Format" : "RFC2253"
+      } ],
+      "IssuerDistinguishedName" : [ {
+        "value" : "o=dss-test,cn=throwaway test ca",
+        "Format" : "CANONICAL"
+      }, {
+        "value" : "O=dss-test,CN=Throwaway Test CA",
+        "Format" : "RFC2253"
+      } ],
+      "SerialNumber" : 533375497632419523040641014511649713091781427684,
+      "SubjectSerialNumber" : null,
+      "CommonName" : "Throwaway Test CA",
+      "Locality" : null,
+      "State" : null,
+      "CountryName" : null,
+      "OrganizationIdentifier" : null,
+      "OrganizationName" : "dss-test",
+      "OrganizationalUnit" : null,
+      "Title" : null,
+      "GivenName" : null,
+      "Surname" : null,
+      "Pseudonym" : null,
+      "Email" : null,
+      "Source" : [ "TIMESTAMP" ],
+      "NotAfter" : "2036-12-09T11:02:11Z",
+      "NotBefore" : "2026-12-12T11:02:11Z",
+      "PublicKeySize" : 256,
+      "PublicKeyEncryptionAlgo" : "ECDSA",
+      "EntityKey" : "EK-E514A2FD3AD262B33E4C7F52F16E578F05DFA4BDDD3F05270B54CCCFD28F731C",
+      "IssuerEntityKey" : {
+        "value" : "EK-E514A2FD3AD262B33E4C7F52F16E578F05DFA4BDDD3F05270B54CCCFD28F731C",
+        "key" : true,
+        "subjectName" : true
+      },
+      "BasicSignature" : {
+        "EncryptionAlgoUsedToSignThisToken" : "ECDSA",
+        "KeyLengthUsedToSignThisToken" : "256",
+        "DigestAlgoUsedToSignThisToken" : "SHA256",
+        "SignatureIntact" : true,
+        "SignatureValid" : true
+      },
+      "SigningCertificate" : null,
+      "ChainItem" : [ ],
+      "Trusted" : {
+        "value" : false,
+        "startDate" : null,
+        "sunsetDate" : null
+      },
+      "SelfSigned" : true,
+      "certificateExtensions" : [ {
+        "AuthorityKeyIdentifier" : {
+          "keyIdentifier" : "HBghjBUPoMUrZ/e/dyzWKO+746o=",
+          "authorityCertIssuerSerial" : null,
+          "octets" : null,
+          "OID" : "2.5.29.35",
+          "description" : null,
+          "critical" : false
+        }
+      }, {
+        "SubjectKeyIdentifier" : {
+          "ski" : "HBghjBUPoMUrZ/e/dyzWKO+746o=",
+          "octets" : null,
+          "OID" : "2.5.29.14",
+          "description" : null,
+          "critical" : false
+        }
+      }, {
+        "BasicConstraints" : {
+          "octets" : null,
+          "OID" : "2.5.29.19",
+          "description" : null,
+          "critical" : true,
+          "CA" : true,
+          "pathLenConstraint" : 2147483647
+        }
+      }, {
+        "KeyUsages" : {
+          "keyUsageBit" : [ "keyCertSign", "crlSign" ],
+          "octets" : null,
+          "OID" : "2.5.29.15",
+          "description" : null,
+          "critical" : true
+        }
+      } ],
+      "TrustServiceProvider" : null,
+      "TrustedEntity" : null,
+      "CertificateRevocation" : null,
+      "Base64Encoded" : null,
+      "DigestAlgoAndValue" : {
+        "DigestMethod" : "SHA256",
+        "DigestValue" : "RwnlwaazqU37MmFsVxG5qxuCbZp7Mz2McuwG8ywvqjw=",
+        "match" : null
+      },
+      "Duplicated" : null
+    }, {
+      "Id" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D",
+      "SubjectDistinguishedName" : [ {
+        "value" : "o=dss-test,cn=throwaway tsa",
+        "Format" : "CANONICAL"
+      }, {
+        "value" : "O=dss-test,CN=Throwaway tsa",
+        "Format" : "RFC2253"
+      } ],
+      "IssuerDistinguishedName" : [ {
+        "value" : "o=dss-test,cn=throwaway test ca",
+        "Format" : "CANONICAL"
+      }, {
+        "value" : "O=dss-test,CN=Throwaway Test CA",
+        "Format" : "RFC2253"
+      } ],
+      "SerialNumber" : 371921541732002468781773159306704064183211203887,
+      "SubjectSerialNumber" : null,
+      "CommonName" : "Throwaway tsa",
+      "Locality" : null,
+      "State" : null,
+      "CountryName" : null,
+      "OrganizationIdentifier" : null,
+      "OrganizationName" : "dss-test",
+      "OrganizationalUnit" : null,
+      "Title" : null,
+      "GivenName" : null,
+      "Surname" : null,
+      "Pseudonym" : null,
+      "Email" : null,
+      "Source" : [ "TIMESTAMP" ],
+      "NotAfter" : "2029-03-16T11:02:12Z",
+      "NotBefore" : "2026-12-12T11:02:12Z",
+      "PublicKeySize" : 256,
+      "PublicKeyEncryptionAlgo" : "ECDSA",
+      "EntityKey" : "EK-7C0BA5200093954022BE5E8D9B0561087C4D0D25F7E10DACB02BA1265F2C5CBB",
+      "IssuerEntityKey" : {
+        "value" : "EK-E514A2FD3AD262B33E4C7F52F16E578F05DFA4BDDD3F05270B54CCCFD28F731C",
+        "key" : true,
+        "subjectName" : true
+      },
+      "BasicSignature" : {
+        "EncryptionAlgoUsedToSignThisToken" : "ECDSA",
+        "KeyLengthUsedToSignThisToken" : "256",
+        "DigestAlgoUsedToSignThisToken" : "SHA256",
+        "SignatureIntact" : true,
+        "SignatureValid" : true
+      },
+      "SigningCertificate" : {
+        "PublicKey" : null,
+        "Certificate" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C"
+      },
+      "ChainItem" : [ {
+        "Certificate" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C"
+      } ],
+      "Trusted" : {
+        "value" : false,
+        "startDate" : null,
+        "sunsetDate" : null
+      },
+      "SelfSigned" : false,
+      "certificateExtensions" : [ {
+        "AuthorityKeyIdentifier" : {
+          "keyIdentifier" : "HBghjBUPoMUrZ/e/dyzWKO+746o=",
+          "authorityCertIssuerSerial" : null,
+          "octets" : null,
+          "OID" : "2.5.29.35",
+          "description" : null,
+          "critical" : false
+        }
+      }, {
+        "SubjectKeyIdentifier" : {
+          "ski" : "QDyTEW9SmQXiW4Whl70yGOtFk8U=",
+          "octets" : null,
+          "OID" : "2.5.29.14",
+          "description" : null,
+          "critical" : false
+        }
+      }, {
+        "BasicConstraints" : {
+          "octets" : null,
+          "OID" : "2.5.29.19",
+          "description" : null,
+          "critical" : true,
+          "CA" : false,
+          "pathLenConstraint" : null
+        }
+      }, {
+        "KeyUsages" : {
+          "keyUsageBit" : [ "digitalSignature" ],
+          "octets" : null,
+          "OID" : "2.5.29.15",
+          "description" : null,
+          "critical" : true
+        }
+      }, {
+        "ExtendedKeyUsages" : {
+          "extendedKeyUsageOid" : [ {
+            "value" : "1.3.6.1.5.5.7.3.8",
+            "Description" : "timeStamping"
+          } ],
+          "octets" : null,
+          "OID" : "2.5.29.37",
+          "description" : null,
+          "critical" : true
+        }
+      } ],
+      "TrustServiceProvider" : [ ],
+      "TrustedEntity" : null,
+      "CertificateRevocation" : null,
+      "Base64Encoded" : null,
+      "DigestAlgoAndValue" : {
+        "DigestMethod" : "SHA256",
+        "DigestValue" : "nDM2LKQEXHbHcWxRBfgYpKKNaRu7ZIKRVwWZRcBfJZ0=",
+        "match" : null
+      },
+      "Duplicated" : null
+    } ],
+    "Revocation" : [ ],
+    "Timestamp" : [ {
+      "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85",
+      "TimestampFilename" : "doc.txt.tst",
+      "ArchiveTimestampType" : null,
+      "EvidenceRecordTimestampType" : null,
+      "ArchiveTimestampHashIndex" : null,
+      "ProductionTime" : "2026-12-12T11:02:12Z",
+      "DigestMatcher" : [ {
+        "DataFound" : true,
+        "DataIntact" : true,
+        "ObjectReference" : null,
+        "DisclosableClaim" : null,
+        "DigestMethod" : "SHA256",
+        "DigestValue" : "9z/cxZ67eSpRenY25Q8XbHB+FvgxSWHLhSH8maderA8=",
+        "match" : null,
+        "type" : "MESSAGE_IMPRINT",
+        "id" : null,
+        "uri" : null,
+        "documentName" : null,
+        "duplicated" : null
+      } ],
+      "BasicSignature" : {
+        "EncryptionAlgoUsedToSignThisToken" : "ECDSA",
+        "KeyLengthUsedToSignThisToken" : "256",
+        "DigestAlgoUsedToSignThisToken" : "SHA256",
+        "SignatureIntact" : true,
+        "SignatureValid" : true
+      },
+      "SigningCertificate" : {
+        "PublicKey" : null,
+        "Certificate" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D"
+      },
+      "ChainItem" : [ {
+        "Certificate" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D"
+      }, {
+        "Certificate" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C"
+      } ],
+      "SignerInfo" : [ {
+        "IssuerName" : "O=dss-test, CN=Throwaway Test CA",
+        "SerialNumber" : 371921541732002468781773159306704064183211203887,
+        "Ski" : null,
+        "Current" : true
+      } ],
+      "TSAGeneralName" : null,
+      "PDFRevision" : null,
+      "FoundCertificates" : {
+        "RelatedCertificate" : [ {
+          "Origin" : [ "SIGNED_DATA" ],
+          "CertificateRef" : [ ],
+          "Certificate" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C"
+        }, {
+          "Origin" : [ "SIGNED_DATA" ],
+          "CertificateRef" : [ {
+            "Origin" : "SIGNING_CERTIFICATE",
+            "IssuerSerial" : null,
+            "DigestAlgoAndValue" : {
+              "DigestMethod" : "SHA256",
+              "DigestValue" : "nDM2LKQEXHbHcWxRBfgYpKKNaRu7ZIKRVwWZRcBfJZ0=",
+              "match" : true
+            },
+            "SerialInfo" : null,
+            "KID" : null,
+            "X509Url" : null
+          } ],
+          "Certificate" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D"
+        } ],
+        "OrphanCertificate" : [ ]
+      },
+      "FoundRevocations" : {
+        "RelatedRevocation" : [ ],
+        "OrphanRevocation" : [ ]
+      },
+      "FoundEvidenceRecord" : [ ],
+      "TimestampedObject" : [ {
+        "Token" : "D-7EC0C977A0D07D93277AA0E3A438D1A481C14629D8ACE3D805955E24DA212799",
+        "Category" : "SIGNED_DATA"
+      } ],
+      "TimestampScope" : [ {
+        "Scope" : "FULL",
+        "Name" : "doc.txt",
+        "Description" : "Full document",
+        "Transformation" : null,
+        "SignerData" : "D-7EC0C977A0D07D93277AA0E3A438D1A481C14629D8ACE3D805955E24DA212799"
+      } ],
+      "Base64Encoded" : null,
+      "DigestAlgoAndValue" : {
+        "DigestMethod" : "SHA256",
+        "DigestValue" : "n6t14tOh9p/Cg2cmpw4dOgdO5khS+hZcHCqrWctamnU=",
+        "match" : null
+      },
+      "Duplicated" : null,
+      "Type" : "CONTENT_TIMESTAMP"
+    } ],
+    "OrphanTokens" : null,
+    "SignerData" : [ {
+      "Id" : "D-7EC0C977A0D07D93277AA0E3A438D1A481C14629D8ACE3D805955E24DA212799",
+      "ReferencedName" : "doc.txt",
+      "DigestAlgoAndValue" : {
+        "DigestMethod" : "SHA256",
+        "DigestValue" : "9z/cxZ67eSpRenY25Q8XbHB+FvgxSWHLhSH8maderA8=",
+        "match" : null
+      },
+      "Duplicated" : null,
+      "Parent" : null
+    } ],
+    "TrustedList" : [ ],
+    "ListOfTrustedEntities" : [ ]
+  },
+  "SimpleReport" : {
+    "ValidationPolicy" : {
+      "PolicyName" : "QES AES/QC AES TL based",
+      "PolicyDescription" : "Validates electronic signatures and indicates whether they are advanced electronic signatures (AES), AES supported by a qualified certificate (AES/QC) or a\n\t\tqualified electronic signature (QES). All certificates and their related chains supporting the signatures are validated against the EU Member State Trusted Lists (this includes\n\t\tsigner's certificate and certificates used to validate certificate validity status services - CRLs, OCSP, and time-stamps).\n\t"
+    },
+    "DocumentName" : "doc.txt.tst",
+    "ValidSignaturesCount" : 0,
+    "SignaturesCount" : 0,
+    "ContainerType" : null,
+    "PDFAInfo" : null,
+    "signatureOrTimestampOrEvidenceRecord" : [ {
+      "Timestamp" : {
+        "ProductionTime" : "2026-12-12T11:02:12Z",
+        "ProducedBy" : "Throwaway tsa",
+        "TimestampLevel" : {
+          "value" : "N/A",
+          "description" : "Not applicable"
+        },
+        "TimestampScope" : [ {
+          "value" : "Full document",
+          "Id" : "D-7EC0C977A0D07D93277AA0E3A438D1A481C14629D8ACE3D805955E24DA212799",
+          "name" : "doc.txt",
+          "scope" : "FULL"
+        } ],
+        "EvidenceRecords" : null,
+        "Filename" : "doc.txt.tst",
+        "CertificateChain" : {
+          "Certificate" : [ {
+            "QualifiedName" : "Throwaway tsa",
+            "TrustAnchors" : null,
+            "Id" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D",
+            "trusted" : null,
+            "sunsetDate" : null
+          }, {
+            "QualifiedName" : "Throwaway Test CA",
+            "TrustAnchors" : null,
+            "Id" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C",
+            "trusted" : null,
+            "sunsetDate" : null
+          } ]
+        },
+        "Indication" : "INDETERMINATE",
+        "SubIndication" : "NO_CERTIFICATE_CHAIN_FOUND",
+        "AdESValidationDetails" : {
+          "Error" : [ {
+            "value" : "The certificate chain for time-stamp is not trusted, it does not contain a trust anchor.",
+            "Key" : "BBB_XCV_CCCBB_TSP_ANS"
+          } ],
+          "Warning" : [ ],
+          "Info" : [ ]
+        },
+        "QualificationDetails" : {
+          "Error" : [ {
+            "value" : "Unable to build a certificate chain up to a trusted list!",
+            "Key" : "QUAL_CERT_TRUSTED_LIST_REACHED_ANS"
+          } ],
+          "Warning" : [ ],
+          "Info" : [ ]
+        },
+        "ExtensionPeriodMin" : null,
+        "ExtensionPeriodMax" : null,
+        "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85"
+      }
+    } ],
+    "Semantic" : null,
+    "ValidationTime" : "2026-12-12T11:03:33Z"
+  },
+  "DetailedReport" : {
+    "signatureOrTimestampOrEvidenceRecord" : [ {
+      "Timestamp" : {
+        "ValidationProcessBasicTimestamp" : {
+          "Constraint" : [ {
+            "Name" : {
+              "value" : "Is the result of the 'Identification of Signing Certificate' building block conclusive?",
+              "Key" : "BSV_IISCRC"
+            },
+            "Status" : "OK",
+            "Error" : null,
+            "Warning" : null,
+            "Info" : null,
+            "AdditionalInfo" : null,
+            "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85-ISC",
+            "BlockType" : null
+          }, {
+            "Name" : {
+              "value" : "Is the result of the 'X.509 Certificate Validation' building block conclusive?",
+              "Key" : "BSV_IXCVRC"
+            },
+            "Status" : "WARNING",
+            "Error" : null,
+            "Warning" : {
+              "value" : "The result of the 'X.509 Certificate Validation' building block is not conclusive!",
+              "Key" : "BSV_IXCVRC_ANS"
+            },
+            "Info" : null,
+            "AdditionalInfo" : null,
+            "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85-XCV",
+            "BlockType" : null
+          }, {
+            "Name" : {
+              "value" : "Is the signing certificate not revoked at validation time?",
+              "Key" : "BSV_ISCRAVTC"
+            },
+            "Status" : "OK",
+            "Error" : null,
+            "Warning" : null,
+            "Info" : null,
+            "AdditionalInfo" : null,
+            "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85-XCV",
+            "BlockType" : null
+          }, {
+            "Name" : {
+              "value" : "Is the validation time in the validity range of the signing certificate?",
+              "Key" : "BSV_IVTAVRSC"
+            },
+            "Status" : "OK",
+            "Error" : null,
+            "Warning" : null,
+            "Info" : null,
+            "AdditionalInfo" : null,
+            "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85-XCV",
+            "BlockType" : null
+          }, {
+            "Name" : {
+              "value" : "Is the result of the 'Cryptographic Verification' building block conclusive?",
+              "Key" : "BSV_ICVRC"
+            },
+            "Status" : "OK",
+            "Error" : null,
+            "Warning" : null,
+            "Info" : null,
+            "AdditionalInfo" : null,
+            "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85-CV",
+            "BlockType" : null
+          }, {
+            "Name" : {
+              "value" : "Is the result of the Basic Validation Process conclusive?",
+              "Key" : "ADEST_ROBVPIIC"
+            },
+            "Status" : "NOT OK",
+            "Error" : {
+              "value" : "The result of the Basic validation process is not conclusive!",
+              "Key" : "ADEST_ROBVPIIC_ANS"
+            },
+            "Warning" : null,
+            "Info" : null,
+            "AdditionalInfo" : "Basic Signature Validation process failed with INDETERMINATE/NO_CERTIFICATE_CHAIN_FOUND indication",
+            "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85",
+            "BlockType" : null
+          } ],
+          "Conclusion" : {
+            "Indication" : "INDETERMINATE",
+            "SubIndication" : "NO_CERTIFICATE_CHAIN_FOUND",
+            "Errors" : [ {
+              "value" : "The certificate chain for time-stamp is not trusted, it does not contain a trust anchor.",
+              "Key" : "BBB_XCV_CCCBB_TSP_ANS"
+            } ],
+            "Warnings" : [ ],
+            "Infos" : [ ]
+          },
+          "Title" : "Validation Process for Basic Time-stamps",
+          "Type" : "CONTENT_TIMESTAMP",
+          "ProductionTime" : "2026-12-12T11:02:12Z"
+        },
+        "EvidenceRecord" : null,
+        "ValidationProcessArchivalDataTimestamp" : {
+          "Constraint" : [ {
+            "Name" : {
+              "value" : "Is the result of the Time-stamp Validation Building Block acceptable?",
+              "Key" : "ARCH_IRTVBBA"
+            },
+            "Status" : "NOT OK",
+            "Error" : {
+              "value" : "The result of the Time-stamp Validation Building Block is not acceptable to continue the process!",
+              "Key" : "ARCH_IRTVBBA_ANS"
+            },
+            "Warning" : null,
+            "Info" : null,
+            "AdditionalInfo" : null,
+            "Id" : null,
+            "BlockType" : "TST_BBB"
+          } ],
+          "Conclusion" : {
+            "Indication" : "INDETERMINATE",
+            "SubIndication" : "NO_CERTIFICATE_CHAIN_FOUND",
+            "Errors" : [ {
+              "value" : "The certificate chain for time-stamp is not trusted, it does not contain a trust anchor.",
+              "Key" : "BBB_XCV_CCCBB_TSP_ANS"
+            } ],
+            "Warnings" : [ ],
+            "Infos" : [ ]
+          },
+          "Title" : "Validation Process for Time-stamps with Archival Data",
+          "ProofOfExistence" : {
+            "Time" : "2026-12-12T11:03:33Z",
+            "TimestampId" : null
+          }
+        },
+        "ValidationTimestampQualification" : {
+          "ValidationTimestampQualificationAtTime" : [ ],
+          "Constraint" : [ {
+            "Name" : {
+              "value" : "Has a trusted list been reached for the certificate chain?",
+              "Key" : "QUAL_CERT_TRUSTED_LIST_REACHED"
+            },
+            "Status" : "NOT OK",
+            "Error" : {
+              "value" : "Unable to build a certificate chain up to a trusted list!",
+              "Key" : "QUAL_CERT_TRUSTED_LIST_REACHED_ANS"
+            },
+            "Warning" : null,
+            "Info" : null,
+            "AdditionalInfo" : null,
+            "Id" : null,
+            "BlockType" : null
+          } ],
+          "Conclusion" : {
+            "Indication" : "FAILED",
+            "SubIndication" : null,
+            "Errors" : [ {
+              "value" : "Unable to build a certificate chain up to a trusted list!",
+              "Key" : "QUAL_CERT_TRUSTED_LIST_REACHED_ANS"
+            } ],
+            "Warnings" : [ ],
+            "Infos" : [ ]
+          },
+          "Title" : "Time-stamp Qualification",
+          "TimestampQualification" : "N/A"
+        },
+        "Conclusion" : {
+          "Indication" : "INDETERMINATE",
+          "SubIndication" : "NO_CERTIFICATE_CHAIN_FOUND",
+          "Errors" : [ {
+            "value" : "The certificate chain for time-stamp is not trusted, it does not contain a trust anchor.",
+            "Key" : "BBB_XCV_CCCBB_TSP_ANS"
+          } ],
+          "Warnings" : [ ],
+          "Infos" : [ ]
+        },
+        "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85"
+      }
+    } ],
+    "BasicBuildingBlocks" : [ {
+      "FC" : null,
+      "ISC" : {
+        "CertificateChain" : {
+          "ChainItem" : [ {
+            "Source" : "TIMESTAMP",
+            "Id" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D"
+          }, {
+            "Source" : "TIMESTAMP",
+            "Id" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C"
+          } ]
+        },
+        "Constraint" : [ {
+          "Name" : {
+            "value" : "Is there an identified candidate for the signing certificate?",
+            "Key" : "BBB_ICS_ISCI"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        }, {
+          "Name" : {
+            "value" : "Is the signed attribute: 'cert-digest' of the certificate present?",
+            "Key" : "BBB_ICS_ISACDP"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        } ],
+        "Conclusion" : {
+          "Indication" : "PASSED",
+          "SubIndication" : null,
+          "Errors" : [ ],
+          "Warnings" : [ ],
+          "Infos" : [ ]
+        },
+        "Title" : "Identification of the Signing Certificate"
+      },
+      "VCI" : null,
+      "XCV" : {
+        "SubXCV" : [ ],
+        "Constraint" : [ {
+          "Name" : {
+            "value" : "Can the certificate chain be built till a trust anchor?",
+            "Key" : "BBB_XCV_CCCBB"
+          },
+          "Status" : "NOT OK",
+          "Error" : {
+            "value" : "The certificate chain for time-stamp is not trusted, it does not contain a trust anchor.",
+            "Key" : "BBB_XCV_CCCBB_TSP_ANS"
+          },
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        } ],
+        "Conclusion" : {
+          "Indication" : "INDETERMINATE",
+          "SubIndication" : "NO_CERTIFICATE_CHAIN_FOUND",
+          "Errors" : [ {
+            "value" : "The certificate chain for time-stamp is not trusted, it does not contain a trust anchor.",
+            "Key" : "BBB_XCV_CCCBB_TSP_ANS"
+          } ],
+          "Warnings" : [ ],
+          "Infos" : [ ]
+        },
+        "Title" : "X509 Certificate Validation"
+      },
+      "CV" : {
+        "Constraint" : [ {
+          "Name" : {
+            "value" : "Has the message imprint data been found?",
+            "Key" : "BBB_CV_TSP_IRDOF"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        }, {
+          "Name" : {
+            "value" : "Is the message imprint data intact?",
+            "Key" : "BBB_CV_TSP_IRDOI"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        }, {
+          "Name" : {
+            "value" : "Is time-stamp's signature intact?",
+            "Key" : "BBB_CV_ISIT"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        } ],
+        "Conclusion" : {
+          "Indication" : "PASSED",
+          "SubIndication" : null,
+          "Errors" : [ ],
+          "Warnings" : [ ],
+          "Infos" : [ ]
+        },
+        "Title" : "Cryptographic Verification"
+      },
+      "SAV" : {
+        "Constraint" : [ {
+          "Name" : {
+            "value" : "Is the signed attribute: 'signing-certificate' present?",
+            "Key" : "BBB_ICS_ISASCP"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        }, {
+          "Name" : {
+            "value" : "Does the 'Signing Certificate' attribute contain references only to the certificate chain?",
+            "Key" : "BBB_SAV_DSCACRCC"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : null,
+          "Id" : null,
+          "BlockType" : null
+        }, {
+          "Name" : {
+            "value" : "Are cryptographic constraints met for the time-stamp signature?",
+            "Key" : "ACCM"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : "Signature algorithm ECDSA with SHA256 with key size 256 at validation time : 2026-12-12 11:03",
+          "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85",
+          "BlockType" : "AOV"
+        } ],
+        "Conclusion" : {
+          "Indication" : "PASSED",
+          "SubIndication" : null,
+          "Errors" : [ ],
+          "Warnings" : [ ],
+          "Infos" : [ ]
+        },
+        "Title" : "Signature Acceptance Validation"
+      },
+      "AOV" : {
+        "SignatureCryptographicValidation" : {
+          "Algorithm" : {
+            "Name" : "ECDSA with SHA256",
+            "Uri" : "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+            "KeyLength" : "256"
+          },
+          "NotAfter" : null,
+          "ConcernedMaterialDescription" : null,
+          "Conclusion" : {
+            "Indication" : "PASSED",
+            "SubIndication" : null,
+            "Errors" : [ ],
+            "Warnings" : [ ],
+            "Infos" : [ ]
+          },
+          "TokenId" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85"
+        },
+        "SignedAttributesValidation" : {
+          "Algorithm" : {
+            "Name" : "SHA256",
+            "Uri" : "http://www.w3.org/2001/04/xmlenc#sha256",
+            "KeyLength" : null
+          },
+          "NotAfter" : null,
+          "ConcernedMaterialDescription" : null,
+          "Conclusion" : {
+            "Indication" : "PASSED",
+            "SubIndication" : null,
+            "Errors" : null,
+            "Warnings" : null,
+            "Infos" : null
+          },
+          "TokenId" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85"
+        },
+        "DigestMatchersValidation" : {
+          "Algorithm" : {
+            "Name" : "SHA256",
+            "Uri" : "http://www.w3.org/2001/04/xmlenc#sha256",
+            "KeyLength" : null
+          },
+          "NotAfter" : null,
+          "ConcernedMaterialDescription" : "time-stamp signature",
+          "Conclusion" : {
+            "Indication" : "PASSED",
+            "SubIndication" : null,
+            "Errors" : [ ],
+            "Warnings" : [ ],
+            "Infos" : [ ]
+          },
+          "TokenId" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85"
+        },
+        "CertificateChainCryptographicValidation" : {
+          "CertificateCryptographicValidation" : [ {
+            "Algorithm" : {
+              "Name" : "ECDSA with SHA256",
+              "Uri" : "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+              "KeyLength" : "256"
+            },
+            "NotAfter" : null,
+            "ConcernedMaterialDescription" : null,
+            "Conclusion" : {
+              "Indication" : "PASSED",
+              "SubIndication" : null,
+              "Errors" : [ ],
+              "Warnings" : [ ],
+              "Infos" : [ ]
+            },
+            "TokenId" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D"
+          }, {
+            "Algorithm" : {
+              "Name" : "ECDSA with SHA256",
+              "Uri" : "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+              "KeyLength" : "256"
+            },
+            "NotAfter" : null,
+            "ConcernedMaterialDescription" : null,
+            "Conclusion" : {
+              "Indication" : "PASSED",
+              "SubIndication" : null,
+              "Errors" : [ ],
+              "Warnings" : [ ],
+              "Infos" : [ ]
+            },
+            "TokenId" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C"
+          } ]
+        },
+        "Constraint" : [ {
+          "Name" : {
+            "value" : "Are cryptographic constraints met for the time-stamp signature?",
+            "Key" : "ACCM"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : "Signature algorithm ECDSA with SHA256 with key size 256 at validation time : 2026-12-12 11:03",
+          "Id" : null,
+          "BlockType" : null
+        }, {
+          "Name" : {
+            "value" : "Are cryptographic constraints met for the time-stamp message imprint?",
+            "Key" : "ACCM"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : "Digest algorithm SHA256 at validation time : 2026-12-12 11:03 for time-stamp message imprint",
+          "Id" : null,
+          "BlockType" : null
+        }, {
+          "Name" : {
+            "value" : "Are cryptographic constraints met for the timestamp's issuer certificate?",
+            "Key" : "ACCM"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : "Signature algorithm ECDSA with SHA256 with key size 256 at validation time : 2026-12-12 11:03",
+          "Id" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D",
+          "BlockType" : "AOV_XCV"
+        }, {
+          "Name" : {
+            "value" : "Are cryptographic constraints met for the timestamp's CA certificate?",
+            "Key" : "ACCM"
+          },
+          "Status" : "OK",
+          "Error" : null,
+          "Warning" : null,
+          "Info" : null,
+          "AdditionalInfo" : "Signature algorithm ECDSA with SHA256 with key size 256 at validation time : 2026-12-12 11:03",
+          "Id" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C",
+          "BlockType" : "AOV_XCV"
+        } ],
+        "Conclusion" : {
+          "Indication" : "PASSED",
+          "SubIndication" : null,
+          "Errors" : [ ],
+          "Warnings" : [ ],
+          "Infos" : [ ]
+        },
+        "Title" : "Algorithm Obsolescence Validation",
+        "ValidationTime" : "2026-12-12T11:03:33Z"
+      },
+      "PSV" : null,
+      "PSV_CRS" : null,
+      "PCV" : null,
+      "VTS" : null,
+      "CertificateChain" : {
+        "ChainItem" : [ {
+          "Source" : "TIMESTAMP",
+          "Id" : "C-9C33362CA4045C76C7716C5105F818A4A28D691BBB64829157059945C05F259D"
+        }, {
+          "Source" : "TIMESTAMP",
+          "Id" : "C-4709E5C1A6B3A94DFB32616C5711B9AB1B826D9A7B333D8C72EC06F32C2FAA3C"
+        } ]
+      },
+      "Conclusion" : {
+        "Indication" : "INDETERMINATE",
+        "SubIndication" : "NO_CERTIFICATE_CHAIN_FOUND",
+        "Errors" : [ {
+          "value" : "The certificate chain for time-stamp is not trusted, it does not contain a trust anchor.",
+          "Key" : "BBB_XCV_CCCBB_TSP_ANS"
+        } ],
+        "Warnings" : [ ],
+        "Infos" : [ ]
+      },
+      "Id" : "T-EAD373F634F231599FB1179D0AF84AF98FAE970C61B2E1FF3151301D79FD85",
+      "Type" : "TIMESTAMP"
+    } ],
+    "TLAnalysis" : [ ],
+    "LoTEAnalysis" : [ ],
+    "Semantic" : null,
+    "ValidationTime" : "2026-12-12T11:03:33Z"
+  }
+}

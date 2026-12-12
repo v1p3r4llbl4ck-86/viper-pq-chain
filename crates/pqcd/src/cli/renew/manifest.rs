@@ -59,6 +59,115 @@ pub(crate) struct Manifest {
     /// (`--eu-trust`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) trust: Option<TrustRecord>,
+    /// The DSS instance the scan sent the signed files to, when it was asked
+    /// to (`--dss`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dss: Option<DssRecord>,
+}
+
+/// The DSS instance a scan asked (specs/renewal.md, "DSS validation
+/// reports", ADR-091). What it answered is in the `dss` member of each
+/// object and in the report files, which are objects of the package.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct DssRecord {
+    /// The address given with `--dss`.
+    pub(crate) url: String,
+    /// The address the files were posted to.
+    pub(crate) endpoint: String,
+    /// `https`, `http-loopback` or `http-allowed` (`--dss-insecure-http`).
+    pub(crate) transport: String,
+    /// The `Server` header of the first answer, as sent. The REST interface
+    /// of the DSS states no version of its own (DSS 6.3 sends `ESIG-DSS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) server: Option<String>,
+    /// When the scan began asking, by the clock of the machine that scanned.
+    pub(crate) asked_at: String,
+    /// Files with a report, files asked without a usable answer, files not
+    /// sent.
+    pub(crate) reports: usize,
+    pub(crate) no_report: usize,
+    pub(crate) not_sent: usize,
+}
+
+/// What became of one file with `--dss`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct DssEntry {
+    /// `report` (the DSS answered and its answer is in the package),
+    /// `no-report` (it was asked and gave no usable answer) or `not-sent`
+    /// (this program did not send the file). None of them says the
+    /// signature is valid: that is in the indications, and they are the
+    /// DSS's.
+    pub(crate) status: String,
+    /// Why, when the status is not `report`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+    /// When the file was sent, by the clock of the machine that scanned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) asked_at: Option<String>,
+    /// The name the file was sent under: its file name, without directories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sent_as: Option<String>,
+    /// What was sent, when it was not the file as it is:
+    /// `time-stamp-token`, the `TimeStampToken` taken out of an RFC 3161
+    /// time-stamp response (a DSS refuses the response and validates the
+    /// token). Absent: the file as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sent: Option<String>,
+    /// The files sent with it as the signed data of a detached signature
+    /// (paths as the manifest writes them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) originals: Vec<String>,
+    /// The answer of the DSS as received, byte for byte: an object of the
+    /// package, path relative to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) report: Option<String>,
+    /// SHA3-384 and size of the report, as for every object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) report_sha3_384: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) report_size: Option<u64>,
+    /// `PolicyName` of the simple report: the validation policy the DSS
+    /// applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) policy: Option<String>,
+    /// `ValidationTime` of the simple report: the clock of the DSS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) validation_time: Option<String>,
+    /// One per signature in the simple report of the DSS, in its order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) signatures: Vec<DssVerdict>,
+    /// One per time-stamp of the simple report, on its own or on a
+    /// signature.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) timestamps: Vec<DssVerdict>,
+}
+
+/// What the DSS states of one signature or time-stamp, in its own words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct DssVerdict {
+    /// The identifier the DSS gave the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) id: Option<String>,
+    /// The signature a time-stamp is on, when it is on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parent: Option<String>,
+    /// `TOTAL_PASSED`, `INDETERMINATE`, `TOTAL_FAILED` for a signature;
+    /// `PASSED`, `INDETERMINATE`, `FAILED` for a time-stamp.
+    pub(crate) indication: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sub_indication: Option<String>,
+    /// The qualification (`SignatureLevel` or `TimestampLevel`), for
+    /// example `QESig` or `N/A`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) level: Option<String>,
+    /// The format, for example `PAdES-BASELINE-LT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) signed_by: Option<String>,
+    /// The signing time (a signature) or the production time (a time-stamp).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) time: Option<String>,
 }
 
 /// The lists and revocation answers a scan relied on (specs/renewal.md,
@@ -217,6 +326,11 @@ pub(crate) struct ObjectEntry {
     pub(crate) not_inspected: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) protections: Vec<Protection>,
+    /// What became of the file with `--dss`; absent when it was not asked,
+    /// when the scan found no signature in the file, and on the files of
+    /// the package itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dss: Option<DssEntry>,
 }
 
 /// One classical protection found in the bytes of an object.

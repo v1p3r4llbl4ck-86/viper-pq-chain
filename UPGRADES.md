@@ -172,5 +172,7 @@ bytes. What an operator sees from it: an exit pays the bond after 201 600 blocks
 Rehearsed on 2026-12-12 with the two binaries, v0.16.0 and v0.17.0
 (`REHEARSE_RULES_VERSION=7 scripts/upgrade-rehearsal.py`): the node left on v0.16.0 stopped one
 block before the boundary and said why, was upgraded in place and caught up, a new node replayed
-the chain from an empty disk, and the three state roots were equal. No validator that the
+the chain from an empty disk, and the three state roots were equal. A consensus key
+rotation under version 7, with composite signatures in force, was rehearsed the same day
+(`scripts/key-rotation-rehearsal.py`). No validator that the
 operator does not run is admitted before it is in force (spec §8).

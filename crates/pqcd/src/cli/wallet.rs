@@ -1814,8 +1814,11 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
     let mut node_url: Option<String> = None;
     let mut rotation_start_height_arg: Option<u64> = None;
     let mut chain_id_hex: Option<String> = None;
-    let mut fee: u64 = 5_000;
-    let mut gas_limit: u64 = 200_000;
+    // As for `register-validator`: with a gas limit of 200 000 a node asks
+    // for 2 000 000 venom of execution fee and the old default fee of 5 000
+    // never paid it. The command could not succeed without both flags.
+    let mut fee: u64 = 30_000;
+    let mut gas_limit: u64 = 200;
     let mut in_place_path: Option<String> = None;
     let mut i = 4;
     while i < args.len() {
@@ -2350,8 +2353,11 @@ pub async fn cmd_wallet_rotate_peer_id(args: &[String]) -> Result<()> {
     let mut node_url: Option<String> = None;
     let mut in_place_path: Option<String> = None;
     let mut chain_id_hex: Option<String> = None;
-    let mut fee: u64 = 5_000;
-    let mut gas_limit: u64 = 200_000;
+    // As for `register-validator`: with a gas limit of 200 000 a node asks
+    // for 2 000 000 venom of execution fee and the old default fee of 5 000
+    // never paid it. The command could not succeed without both flags.
+    let mut fee: u64 = 30_000;
+    let mut gas_limit: u64 = 200;
     let mut poll_timeout_secs: u64 = 30;
     let mut poll_interval_ms: u64 = 500;
     let mut i = 4;
