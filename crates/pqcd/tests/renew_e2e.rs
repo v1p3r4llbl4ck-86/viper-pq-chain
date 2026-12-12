@@ -877,8 +877,13 @@ async fn an_archive_is_renewed_verified_tampered_and_renewed_again() -> Result<(
         text(&wallet),
         "--node",
         &api,
+        // 200 ms blocks: 40 of them left 8 s between reading the height and
+        // the block that must take the transaction, and a loaded machine
+        // spends longer than that making and signing the SLH-DSA key in a
+        // debug build (public CI, 2026-12-12: "past the activation height
+        // 41"). 120 blocks are 24 s; `anchor` below waits for the key.
         "--activate-in-blocks",
-        "40",
+        "120",
     ])
     .await;
     assert!(key_added.success, "{}", key_added.all());
