@@ -14,6 +14,7 @@ A network is born once, from its genesis. After that its rules do not change wit
 | `viper-testnet-7` | 4 | 4000 | v0.9.0 | Admission of validators (ADR-078): `ValidatorRegister` needs a self-bond of at least 1 000 000 000 000 venom and makes the validator a candidate; candidates become active at heights that are multiples of 60, one at a time while the active stake is small. Until then any bond above zero was enough and the validator was active from the next block. |
 | `viper-testnet-7` | 5 | 13600 | v0.16.0 | Classical keys (ADR-088): composite `alg_id 0x0030` (ML-DSA-65 + ECDSA P-384) accepted for account keys; validators register their P-384 key with `ValidatorRegisterClassicalKey` (`0x0406`). |
 | `viper-testnet-7` | 6 | 15100 | v0.16.0 | Hybrid consensus signatures (ADR-088): proposals, votes, commit signatures, light-client attestations and equivocation evidence must carry the composite signature; ML-DSA alone finalizes nothing. |
+| `viper-testnet-7` | 7 | 16600 | v0.17.0 | Validator accountability (ADR-090, TASK-253): unbonding and the equivocation evidence window last 201 600 blocks, a released bond leaves the record and a slash takes only what the record holds; a rotated consensus key is kept with its heights and evidence is checked against the key of its height; the slash fraction is the one of the slashing-verifier registry; a slash tombstones the consensus and classical keys; a Jailed validator may exit; correlation window 201 600 blocks. No operator action. A node older than v0.17.0 stops at block 16 599. |
 
 `viper-testnet-7` is live since 2026-12-01. Networks up to `viper-testnet-6` were replaced by a new genesis at each incompatible release and are listed in [`genesis/README.md`](genesis/README.md).
 
@@ -144,11 +145,11 @@ and the new one on a private network of four validators: the move of each node, 
 heights, a validator that registers late, composite account keys, a restart, a node left on
 the old binary, a new node syncing across both heights.
 
-## Validator accountability: rules version 7 (ADR-090) — not scheduled
+## Validator accountability: rules version 7 (ADR-090)
 
-**Not scheduled on any network.** Rules version 7 is implemented (this build knows it,
-`MAX_SUPPORTED_RULES_VERSION = 7`) and has no row in the register above and no entry in
-`BUILTIN_SCHEDULES`; on `viper-testnet-7` version 6 from block 15 100 stays the last change.
+Scheduled on `viper-testnet-7` by v0.17.0 at block 16 600 (register above, `BUILTIN_SCHEDULES`,
+`KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`). Operators do nothing but install
+v0.17.0 before that block; a node left on v0.16.0 stops at block 16 599 and says why.
 It closes the weaknesses W-1 to W-5 of
 [SPEC-ACCOUNTABILITY-001 §8](specs/validator-accountability.md) (TASK-253):
 
@@ -168,7 +169,8 @@ It closes the weaknesses W-1 to W-5 of
 
 Below its first block nothing changes: same transactions, same state root, same checkpoint
 bytes. What an operator sees from it: an exit pays the bond after 201 600 blocks, not 120.
-Before it is scheduled: a rehearsal with the two binaries (`scripts/upgrade-rehearsal.py`), and
-the height in this file, in `BUILTIN_SCHEDULES` and in `KNOWN_NETWORKS` of
-`crates/viper-evidence/src/networks.rs`. No validator that the operator does not run is admitted
-before it is in force (spec §8).
+Rehearsed on 2026-12-12 with the two binaries, v0.16.0 and v0.17.0
+(`REHEARSE_RULES_VERSION=7 scripts/upgrade-rehearsal.py`): the node left on v0.16.0 stopped one
+block before the boundary and said why, was upgraded in place and caught up, a new node replayed
+the chain from an empty disk, and the three state roots were equal. No validator that the
+operator does not run is admitted before it is in force (spec §8).

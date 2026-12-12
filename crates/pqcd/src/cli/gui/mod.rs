@@ -278,6 +278,104 @@ fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Prefix of the work directory of a run, under the system temporary
+/// directory.
+const WORK_PREFIX: &str = "pqcd-gui-";
+/// File of a work directory that names the process it belongs to.
+const OWNER_FILE: &str = "owner";
+/// A work directory without an owner file (a run of v0.16.0) is removed
+/// once it is this old.
+const UNOWNED_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// What identifies a running process: its PID and, where the system tells
+/// it (Linux), the tick it started at, so that a PID given to another
+/// process later is not taken for the owner.
+fn process_mark(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The command name is in brackets and may hold spaces and brackets:
+        // the fields after it start at the last ')'. Start time is field 22.
+        let after = stat.rsplit_once(')')?.1;
+        let start = after.split_whitespace().nth(19)?;
+        Some(format!("{pid} {start}"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Is the process an owner file names still running? `None` when this
+/// system cannot tell.
+fn owner_alive(owner: &str) -> Option<bool> {
+    let pid: u32 = owner.split_whitespace().next()?.parse().ok()?;
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    Some(process_mark(pid).is_some_and(|mark| mark == owner.trim()))
+}
+
+/// Remove the work directories that runs killed outright left under
+/// `temp`: a signal that cannot be caught (`kill -9`, the power going)
+/// skips `Drop`, so the files the page had sent stayed on disk. A directory
+/// is removed when the process its owner file names is gone, or when it has
+/// no owner file and is older than a day. Only real directories of this
+/// user with the prefix of a run are touched; `mine` is left alone.
+/// Returns how many were removed.
+pub(crate) fn sweep_left_behind(temp: &Path, mine: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return 0;
+    };
+    #[cfg(unix)]
+    let my_uid = {
+        use std::os::unix::fs::MetadataExt;
+        match std::fs::symlink_metadata(mine) {
+            Ok(meta) => meta.uid(),
+            Err(_) => return 0,
+        }
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_run = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(WORK_PREFIX));
+        if !is_run || path == mine {
+            continue;
+        }
+        // Not through a link: a link with the prefix is not a run.
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.uid() != my_uid {
+                continue;
+            }
+        }
+        let gone = match std::fs::read_to_string(path.join(OWNER_FILE)) {
+            Ok(owner) => owner_alive(&owner) == Some(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => meta
+                .modified()
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age >= UNOWNED_MAX_AGE),
+            Err(_) => false,
+        };
+        if gone && std::fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 impl Drop for Gui {
     /// The files the page sent do not outlive the run, however it ends.
     fn drop(&mut self) {
@@ -316,8 +414,19 @@ impl Gui {
             Some(dir) => dir,
             None => pqcd::wallet::default_wallet_dir()?.join("evidence"),
         };
-        let work = std::env::temp_dir().join(format!("pqcd-gui-{}", random_hex()?));
+        let temp = std::env::temp_dir();
+        let work = temp.join(format!("{WORK_PREFIX}{}", random_hex()?));
         private_dir(&work)?;
+        if let Some(mark) = process_mark(std::process::id()) {
+            std::fs::write(work.join(OWNER_FILE), mark)
+                .with_context(|| format!("failed to write in {}", work.display()))?;
+        }
+        let swept = sweep_left_behind(&temp, &work);
+        if swept > 0 {
+            eprintln!(
+                "pqcd gui: removed {swept} temporary folder(s) left by a run that was killed"
+            );
+        }
         Ok(Self {
             port,
             token: random_hex()? + &random_hex()?,

@@ -242,7 +242,13 @@ Do not give it the only proof of something that matters.
 - The program trusts the computer it runs on. On a computer shared by several people, or an
   infected one, no interface protects a wallet: use a computer of your own.
 - The files you choose are copied to a private temporary folder and removed when the program
-  is closed (`Ctrl-C`, or closing its window).
+  is closed (`Ctrl-C`, or closing its window). If the program is killed outright (`kill -9`, the
+  power going), the folder stays; the next time `pqcd gui` starts it removes the folders whose
+  program is no longer running.
+- The page can be used from the keyboard: `Tab` reaches the list of tabs once, the arrow keys,
+  `Home` and `End` move between Seal, Verify and Renew. It is checked with axe-core in a headless
+  browser (`scripts/gui-a11y.js`: no violation of WCAG 2.2 A and AA that a program can find). It
+  has not been tried by a person who uses a screen reader.
 
 ### Limits of this version
 

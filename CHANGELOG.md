@@ -10,7 +10,9 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
-**Consensus-changing, not scheduled: rules version 7, validator accountability** (ADR-090, `specs/validator-accountability.md` §9, `UPGRADES.md`; TASK-253). No network has it: `viper-testnet-7` keeps version 6 from block 15 100 as its last change, and below the first block of version 7 a node of this code computes what 0.16.0 does (same transactions, same state root, same checkpoint bytes). It closes W-1 to W-5 of SPEC-ACCOUNTABILITY-001 §8 from the height it will be scheduled at:
+### 0.17.0 — rules version 7 at block 16 600: validator accountability; a validator restarted at a stopped height; the interface by keyboard (2026-12-12)
+
+**Consensus-changing: rules version 7, validator accountability, on `viper-testnet-7` from block 16 600** (ADR-090, `specs/validator-accountability.md` §9, `UPGRADES.md`; TASK-253). Install v0.17.0 before block 16 600: a node on v0.16.0 stops at 16 599 and says why; nothing else to do. Rehearsed with the two binaries on 2026-12-12 (`scripts/upgrade-rehearsal.py`, which from version 7 registers the validator's classical key before version 6 of its base). Below the first block of version 7 a node of this code computes what 0.16.0 does (same transactions, same state root, same checkpoint bytes). It closes W-1 to W-5 of SPEC-ACCOUNTABILITY-001 §8 from that height:
 
 - **W-1** Unbonding lasts 201 600 blocks (14 days of 6 s blocks, longer on an idle chain) and the evidence window is 201 600 blocks, so a bond stays slashable for as long as evidence can come. A released bond leaves the record; a slash takes only what the record holds and credits exactly that; evidence after the release slashes zero, is recorded as zero and still tombstones.
 - **W-2** A rotated consensus key is kept with the heights it signed for (state category `0x14`); evidence is checked against the consensus key, and at composite heights the classical key, of its height.
@@ -20,6 +22,10 @@ KNOWN-ISSUES.md.
 - Correlation window 201 600 blocks (it was sized for 500 ms blocks).
 - The build knows version 7 (`MAX_SUPPORTED_RULES_VERSION = 7`). The test-only rules version is now 8 (`test-rules-v8`).
 - Tests: `crates/pqc-state/src/tests/accountability.rs` (each weakness under version 6, kept, and under version 7, closed; the double vote under a rotated key with real ML-DSA-65 signatures), a checkpoint test in `crates/pqc-consensus/src/storage/tests.rs`.
+
+**A validator restarted at a stopped height needs no restart order** (TASK-254; node-local, no rules version). A validator that had signed at a height came back one round above its last vote. With two others that had not signed there, it was alone in its round and they were one prevote short in theirs: no timeout started and the chain stayed stopped with three of four validators running (halt rehearsal of 2026-12-10). Now it comes back in the round of its record, with every vote it signed at that height counted as its own (`Bft::resume`), and publishes them again, at the start and whenever the height does not move; the signing record (`bft-signed.json`) keeps them (`said`). A record of v0.16.0 is read as before and gives its last vote. Nothing is signed twice: the record still refuses anything but the same vote at a point already signed. Tests: `crates/pqc-consensus/src/bft/tests.rs` (one validator that signed and two that did not, restarted together; a validator a round ahead), `bft_driver.rs`.
+
+**Graphical interface** (D-09). `pqcd gui` removes at start the temporary folders left by a run that was killed outright (each folder names its process; one without a name is removed after a day). The tabs follow the WAI-ARIA pattern: one stop of the Tab key, arrows, Home and End. `scripts/gui-a11y.js` runs axe-core on the page in a headless browser (WCAG 2.2 A and AA, light and dark, the three tabs): no violation.
 
 **Trusted lists: three defects of the canonical form** (`crates/viper-trustlist/src/c14n.rs`; the first found by the fuzzing job of the CI, the other two reading the code after it).
 

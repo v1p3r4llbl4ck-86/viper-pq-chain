@@ -4330,8 +4330,8 @@ offer to the people it is for: archives, public bodies, trust service providers,
 
 ## ADR-090 - Validator Accountability As Rules Version 7: The Bond Outlasts The Evidence
 
-**Status:** Accepted (2026-12-10). Implemented behind rules version 7; **not scheduled on any
-network**. **Closes:** TASK-253, the weaknesses W-1 to W-5 of SPEC-ACCOUNTABILITY-001 §8 (from
+**Status:** Accepted (2026-12-10). Implemented behind rules version 7; scheduled on
+`viper-testnet-7` at block 16 600 by v0.17.0 (2026-12-12). **Closes:** TASK-253, the weaknesses W-1 to W-5 of SPEC-ACCOUNTABILITY-001 §8 (from
 the height version 7 is scheduled at). **Touches:** ADR-048 (correlation penalty), ADR-050
 (slashing-verifier registry), ADR-075 (rules upgrades), ADR-078 (admission), ADR-088 (hybrid
 signatures).
@@ -4499,7 +4499,8 @@ checkpoint with and without the new fields.
 
 ### Rollout
 
-Not scheduled. Before it is, as for every rules version: a release that applies both rules by
+Scheduled on `viper-testnet-7` at block 16 600 by v0.17.0, after the rehearsal of 2026-12-12
+(`UPGRADES.md`). Before a rules version is scheduled, as for every one: a release that applies both rules by
 height, a rehearsal on a private network with the two binaries (`scripts/upgrade-rehearsal.py`),
 a row in `UPGRADES.md` and `BUILTIN_SCHEDULES` in the same commit, and the height in
 `KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`. The admission condition of

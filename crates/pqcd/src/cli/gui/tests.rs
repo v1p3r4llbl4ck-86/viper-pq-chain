@@ -689,3 +689,60 @@ fn the_page_is_one_document_in_two_languages() {
         .any(|c| matches!(u32::from(c), 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F));
     assert!(!emoji);
 }
+
+#[test]
+fn folders_left_by_a_killed_run_are_swept_and_the_others_kept() {
+    use super::{process_mark, sweep_left_behind, OWNER_FILE};
+    let temp = std::env::temp_dir().join(format!("pqcd-gui-sweep-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).expect("temp");
+    let dir = |name: &str| {
+        let path = temp.join(name);
+        std::fs::create_dir_all(path.join("up")).expect("dir");
+        std::fs::write(path.join("up").join("file"), b"x").expect("file");
+        path
+    };
+    let mine = dir("pqcd-gui-mine");
+    // A run that is alive: this process.
+    let alive = dir("pqcd-gui-alive");
+    // A run whose process is gone, and one whose PID now belongs to a
+    // process that started at another time.
+    let dead = dir("pqcd-gui-dead");
+    std::fs::write(dead.join(OWNER_FILE), "4194000 1").expect("owner");
+    let reused = dir("pqcd-gui-reused");
+    std::fs::write(reused.join(OWNER_FILE), format!("{} 1", std::process::id())).expect("owner");
+    // v0.16.0 wrote no owner file: kept while recent, removed when old.
+    let recent = dir("pqcd-gui-recent");
+    let old = dir("pqcd-gui-old");
+    let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    std::fs::File::open(&old)
+        .and_then(|f| f.set_modified(two_days_ago))
+        .expect("mtime");
+    // Not runs: another name, a file, a link with the prefix.
+    let other = dir("something-else");
+    std::fs::write(temp.join("pqcd-gui-file"), b"x").expect("file");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, temp.join("pqcd-gui-link")).expect("link");
+
+    let Some(mark) = process_mark(std::process::id()) else {
+        // A system that cannot tell whether a process runs removes only
+        // what is old.
+        assert_eq!(sweep_left_behind(&temp, &mine), 1);
+        let _ = std::fs::remove_dir_all(&temp);
+        return;
+    };
+    std::fs::write(alive.join(OWNER_FILE), mark).expect("owner");
+
+    assert_eq!(sweep_left_behind(&temp, &mine), 3);
+    for kept in [&mine, &alive, &recent, &other] {
+        assert!(kept.join("up").join("file").exists(), "{}", kept.display());
+    }
+    for gone in [&dead, &reused, &old] {
+        assert!(!gone.exists(), "{}", gone.display());
+    }
+    assert!(temp.join("pqcd-gui-file").exists());
+    assert!(other.exists());
+    // Nothing left to remove the second time.
+    assert_eq!(sweep_left_behind(&temp, &mine), 0);
+    let _ = std::fs::remove_dir_all(&temp);
+}

@@ -305,6 +305,12 @@ struct SignedRecord {
     block: Option<String>,
     /// `(round, block hash)` of the lock at that moment.
     locked: Option<(u32, String)>,
+    /// Every vote signed at this height, in order: `(round, step, block
+    /// hash)`. After a restart the validator is where these put it and says
+    /// them again (TASK-254). Absent in a record written before v0.17.0:
+    /// then the last signature above is all that is known.
+    #[serde(default)]
+    said: Vec<(u32, u8, Option<String>)>,
 }
 
 impl SignedRecord {
@@ -331,6 +337,46 @@ impl SignedRecord {
         let (round, hex_hash) = self.locked.as_ref()?;
         let bytes = hex::decode(hex_hash).ok()?;
         Some((*round, <[u8; 32]>::try_from(bytes.as_slice()).ok()?))
+    }
+
+    /// The votes on record as written: `said`, or for a record without it
+    /// the last signature when that was a vote.
+    fn said_or_last(&self) -> Vec<(u32, u8, Option<String>)> {
+        if !self.said.is_empty() {
+            self.said.clone()
+        } else if self.height > 0 && self.step != STEP_PROPOSAL {
+            vec![(self.round, self.step, self.block.clone())]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The votes on record, for the machine. An entry that does not read is
+    /// an error: a validator that does not know what it signed does not
+    /// sign.
+    fn votes_said(&self) -> Result<Vec<(u32, VoteType, Option<BlockId>)>> {
+        self.said_or_last()
+            .into_iter()
+            .map(|(round, step, block)| {
+                let vote_type = match step {
+                    STEP_PREVOTE => VoteType::Prevote,
+                    STEP_PRECOMMIT => VoteType::Precommit,
+                    other => bail!("{WAL_FILE}: step {other} is not a vote"),
+                };
+                let block = match block {
+                    None => None,
+                    Some(hex_hash) => Some(
+                        hex::decode(&hex_hash)
+                            .ok()
+                            .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
+                            .ok_or_else(|| {
+                                anyhow!("{WAL_FILE}: {hex_hash:?} is not a block hash")
+                            })?,
+                    ),
+                };
+                Ok((round, vote_type, block))
+            })
+            .collect()
     }
 }
 
@@ -674,9 +720,16 @@ impl Running {
                 }
             }
         }
+        let said = if record.height == ctx.height {
+            record.votes_said()?
+        } else {
+            Vec::new()
+        };
         let (machine, actions) = if record.height == ctx.height {
             // This validator signed something at this height and then
-            // stopped. One round above, with its lock.
+            // stopped. Back in the round it was in, with its lock and the
+            // votes it signed: one round above it would be alone there and
+            // missing from the round the others are in (TASK-254).
             let locked = record.locked();
             if let Some((_, hash)) = locked {
                 match std::fs::read(ctx.data_dir.join(WAL_BLOCK_FILE))
@@ -696,11 +749,12 @@ impl Running {
             // Without the block in hand the lock still binds the votes;
             // only the block itself cannot be proposed again from here.
             let in_hand = locked.is_some_and(|(_, hash)| blocks.contains_key(&hash));
-            let round = record.round.saturating_add(1);
+            let round = record.round;
             tracing::info!(
                 height = ctx.height,
                 round,
                 locked = locked.is_some(),
+                votes_on_record = said.len(),
                 "two-phase agreement: resuming a height this validator had signed in"
             );
             Bft::resume(
@@ -710,9 +764,25 @@ impl Running {
                 round,
                 locked,
                 in_hand,
+                &said,
             )
         } else {
             Bft::start(ctx.me, ctx.validators.clone(), ctx.height)
+        };
+        // Test network condition `UnheardAtHeight:<h>`: the link that
+        // dropped this validator's votes is back when the validator is. It
+        // resumes in the round it was in, so a condition still on there
+        // would silence the very votes it comes back to say.
+        #[cfg(feature = "attack-modes")]
+        let ctx = {
+            let mut ctx = ctx;
+            if record.height == ctx.height
+                && ctx.attack_mode.as_deref()
+                    == Some(format!("UnheardAtHeight:{}", ctx.height).as_str())
+            {
+                ctx.attack_mode = None;
+            }
+            ctx
         };
         let mut running = Self {
             ctx,
@@ -728,6 +798,7 @@ impl Running {
             lock_said: None,
             committed: false,
         };
+        running.say_recorded(&said).await;
         running.perform(state, actions).await;
         Ok(Some(running))
     }
@@ -952,12 +1023,24 @@ impl Running {
             Some(lock) if lock_changed => Some(encode_lock_prevotes(&self.prevotes_for(lock))?),
             _ => None,
         };
+        let mut said = if self.record.height == self.ctx.height {
+            self.record.said_or_last()
+        } else {
+            Vec::new()
+        };
+        if step != STEP_PROPOSAL {
+            let vote = (round, step, block.as_ref().map(hex::encode));
+            if !said.contains(&vote) {
+                said.push(vote);
+            }
+        }
         let record = SignedRecord {
             height: self.ctx.height,
             round,
             step,
             block: block.as_ref().map(hex::encode),
             locked: locked.map(|(r, hash)| (r, hex::encode(hash))),
+            said,
         };
         let dir = self.ctx.data_dir.clone();
         let to_write = record.clone();
@@ -1112,7 +1195,7 @@ impl Running {
         .map_err(|e| anyhow!("signing the vote: {e}"))?;
         // Test network condition `UnheardAtHeight:<h>`: in round 0 of that
         // height this validator votes and nobody hears it — what a link
-        // that drops its messages does to it.
+        // that drops its messages does to it, until the validator restarts.
         #[cfg(feature = "attack-modes")]
         if round == 0
             && self.ctx.attack_mode.as_deref()
@@ -1136,11 +1219,44 @@ impl Running {
         !self.committed && self.last_said.elapsed() >= Duration::from_millis(SAY_AGAIN_AFTER_MS)
     }
 
-    /// Publish again this validator's proposal and votes of its current
-    /// round. The same statements, signed afresh (a hedged signature
-    /// differs every time, so the network does not take them for copies it
-    /// has already carried): nothing that was not said before, so the
-    /// signing record has nothing to add.
+    /// Publish again the votes on the signing record of a height this
+    /// validator comes back to, and keep them as its own: the same
+    /// statements, signed afresh, so the record has nothing to add. The
+    /// others count it where it was; its precommit signature is there if
+    /// that round decides.
+    async fn say_recorded(&mut self, said: &[(u32, VoteType, Option<BlockId>)]) {
+        for (round, vote_type, block) in said.iter().copied() {
+            match self.send_vote(round, vote_type, block).await {
+                Ok(vote) => {
+                    self.own_votes.insert((round, vote_type), block);
+                    match vote_type {
+                        VoteType::Precommit => {
+                            self.precommits
+                                .entry((round, self.ctx.me))
+                                .or_insert((block, vote.signature));
+                        }
+                        VoteType::Prevote => {
+                            self.prevotes.entry((round, self.ctx.me)).or_insert(vote);
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!(
+                    height = self.ctx.height,
+                    round,
+                    error = %format!("{e:#}"),
+                    "two-phase agreement: a vote on record could not be said again"
+                ),
+            }
+        }
+    }
+
+    /// Publish again this validator's proposal of its current round and
+    /// its votes of this height, every round of it: a validator that comes
+    /// back to an earlier round needs the votes of that round, not of the
+    /// one this validator has reached. The same statements, signed afresh
+    /// (a hedged signature differs every time, so the network does not take
+    /// them for copies it has already carried): nothing that was not said
+    /// before, so the signing record has nothing to add.
     async fn say_again(&mut self) {
         let round = self.bft.round();
         self.last_said = Clock::now();
@@ -1149,11 +1265,15 @@ impl Running {
                 tracing::debug!(error = %format!("{e:#}"), "two-phase agreement: proposal not repeated");
             }
         }
-        for vote_type in [VoteType::Prevote, VoteType::Precommit] {
-            if let Some(block) = self.own_votes.get(&(round, vote_type)).copied() {
-                if let Err(e) = self.send_vote(round, vote_type, block).await {
-                    tracing::debug!(error = %format!("{e:#}"), "two-phase agreement: vote not repeated");
-                }
+        let mut votes: Vec<((u32, VoteType), Option<BlockId>)> = self
+            .own_votes
+            .iter()
+            .map(|(slot, block)| (*slot, *block))
+            .collect();
+        votes.sort_unstable();
+        for ((vote_round, vote_type), block) in votes {
+            if let Err(e) = self.send_vote(vote_round, vote_type, block).await {
+                tracing::debug!(error = %format!("{e:#}"), "two-phase agreement: vote not repeated");
             }
         }
         tracing::debug!(
@@ -1782,6 +1902,7 @@ mod tests {
             step: STEP_PREVOTE,
             block: Some(hex::encode([7u8; 32])),
             locked: None,
+            said: Vec::new(),
         };
         // The same vote again.
         assert!(record.allows(10, 2, STEP_PREVOTE, Some(&[7; 32])));
@@ -1807,11 +1928,57 @@ mod tests {
             step: STEP_PRECOMMIT,
             block: Some(hex::encode([3u8; 32])),
             locked: Some((1, hex::encode([3u8; 32]))),
+            said: vec![
+                (0, STEP_PREVOTE, None),
+                (0, STEP_PRECOMMIT, None),
+                (1, STEP_PREVOTE, Some(hex::encode([3u8; 32]))),
+                (1, STEP_PRECOMMIT, Some(hex::encode([3u8; 32]))),
+            ],
         };
         write_synced(&dir, WAL_FILE, &serde_json::to_vec(&record).unwrap()).unwrap();
         let back = SignedRecord::load(&dir).unwrap();
         assert_eq!(back, record);
         assert_eq!(back.locked(), Some((1, [3u8; 32])));
+        assert_eq!(
+            back.votes_said().unwrap(),
+            vec![
+                (0, VoteType::Prevote, None),
+                (0, VoteType::Precommit, None),
+                (1, VoteType::Prevote, Some([3u8; 32])),
+                (1, VoteType::Precommit, Some([3u8; 32])),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_of_an_earlier_release_gives_its_last_vote() {
+        // v0.16.0 wrote no `said`: the last signature is the one vote known.
+        let dir = dir("legacy");
+        let json = format!(
+            r#"{{"height":9,"round":2,"step":1,"block":"{}","locked":null}}"#,
+            hex::encode([5u8; 32])
+        );
+        std::fs::write(dir.join(WAL_FILE), json).unwrap();
+        let record = SignedRecord::load(&dir).unwrap();
+        assert_eq!(
+            record.votes_said().unwrap(),
+            vec![(2, VoteType::Prevote, Some([5u8; 32]))]
+        );
+        // A proposal is not a vote, and a validator that never signed said
+        // nothing.
+        let proposal = SignedRecord {
+            step: STEP_PROPOSAL,
+            ..record.clone()
+        };
+        assert!(proposal.votes_said().unwrap().is_empty());
+        assert!(SignedRecord::default().votes_said().unwrap().is_empty());
+        // A hash that does not read stops the height.
+        let broken = SignedRecord {
+            said: vec![(0, STEP_PREVOTE, Some("zz".to_string()))],
+            ..record
+        };
+        assert!(broken.votes_said().is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

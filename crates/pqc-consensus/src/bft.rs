@@ -186,12 +186,24 @@ impl Bft {
     }
 
     /// The machine for a height this validator had already voted in before
-    /// it stopped. It re-enters at `round` — the caller passes one above
-    /// the last round it signed anything in, so nothing it signs now can
-    /// contradict what it signed then — and it still holds `locked`, the
-    /// block it had precommitted. With the block `in_hand` it can also
-    /// propose it again when its turn comes. Skipping rounds is what a
-    /// validator that was silent through them looks like to the others.
+    /// it stopped. It re-enters at `round`, the last round it signed
+    /// anything in, with `said`, every vote it signed at this height
+    /// `(round, type, block)`, counted as its own: it is where it was, and
+    /// the caller publishes those votes again. It still holds `locked`, the
+    /// block it had precommitted, and with the block `in_hand` it can
+    /// propose it again when its turn comes.
+    ///
+    /// It does not re-enter one round above. A validator alone in a round
+    /// is no reason for the others to leave theirs (that takes more than a
+    /// third), and with it gone from their round two validators that never
+    /// signed at this height are one prevote short of every timeout: the
+    /// height stays where it is until someone restarts them in the right
+    /// order (TASK-254). In its own round, saying what it said, it is the
+    /// third.
+    ///
+    /// The machine asks for no second vote where `said` has one. A vote of
+    /// `round` for another step, or of a later round, is new and the
+    /// caller's signing record allows it.
     pub fn resume(
         me: ValidatorId,
         validators: Vec<ValidatorId>,
@@ -199,6 +211,7 @@ impl Bft {
         round: u32,
         locked: Option<(u32, BlockId)>,
         in_hand: bool,
+        said: &[(u32, VoteType, Option<BlockId>)],
     ) -> (Self, Vec<Action>) {
         let (mut machine, _) = Self::start(me, validators, height);
         machine.locked = locked;
@@ -207,8 +220,35 @@ impl Bft {
             // the latest this validator knows to be acceptable.
             machine.valid = locked;
         }
+        for (said_round, vote_type, block) in said {
+            machine
+                .votes
+                .entry((*said_round, *vote_type))
+                .or_default()
+                .entry(me)
+                .or_insert(*block);
+        }
+        let voted = |vote_type: VoteType| {
+            said.iter()
+                .any(|(said_round, said_type, _)| *said_round == round && *said_type == vote_type)
+        };
+        let step = if voted(VoteType::Precommit) {
+            Some(Step::Precommit)
+        } else if voted(VoteType::Prevote) {
+            Some(Step::Prevote)
+        } else {
+            None
+        };
         let mut actions = Vec::new();
-        machine.start_round(round, &mut actions);
+        match step {
+            Some(step) => {
+                machine.round = round;
+                machine.step = step;
+                machine.run_rules(&mut actions);
+            }
+            // Nothing voted in `round` yet: it is at the start of it.
+            None => machine.start_round(round, &mut actions),
+        }
         (machine, actions)
     }
 

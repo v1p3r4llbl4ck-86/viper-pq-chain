@@ -24,6 +24,8 @@ phases, ADR-077): PQCD_OLD is a v0.6.x release, PQCD_NEW a build that knows
 version 3. The versions below the rehearsed one are in force from the first
 blocks on every node, old binary included. For a version with no released
 rule yet, PQCD_NEW can be a build with the test-only feature `test-rules-v8`.
+From version 7 on, the base holds version 6 (hybrid consensus signatures):
+it comes at block 30 and the validator registers its classical key before.
 Ports 46656-46677 on 127.0.0.1 must be free.
 """
 import json, os, re, signal, subprocess, sys, time, urllib.request
@@ -37,6 +39,12 @@ CHAIN = "viper-forktest-1"
 NEWV = int(os.environ.get("REHEARSE_RULES_VERSION", "2"))
 # Rules versions both binaries know: in force from the first blocks.
 BASE = [{"rules_version": x, "activation_height": x} for x in range(2, NEWV)]
+# Rules version 6 (hybrid consensus signatures) needs the validator's
+# classical key on chain first: when it is part of the base it comes a few
+# blocks after version 5, and the validator registers its key in between.
+H6 = 30
+if NEWV > 6:
+    BASE = [u if u["rules_version"] != 6 else {"rules_version": 6, "activation_height": H6} for u in BASE]
 os.environ["VIPER_AUDIT_LOG_DIR"] = f"{D}/audit"; os.environ["VIPER_PASSPHRASE"] = "test-only-local"
 def sh(*a):
     return subprocess.run(a, cwd=D, capture_output=True, text=True)
@@ -110,6 +118,17 @@ try:
     procs["old"] = start("full-old", "full", V1, f"{fullname}-pqcd-full-0", "public_listen", 46666, OAPI, BOOT, BASE or None)
     s = wait_height(OAPI, 8, 60); sv = status(VAPI)
     say("validator", sv and (sv["height"], sv.get("rules_version")), "| full", s and (s["height"], s.get("rules_version")))
+
+    if NEWV > 6:
+        seed = open(f"{D}/consensus_seed").read().strip()
+        r = sh(V1, "wallet", "import-seed", seed, "--network", CHAIN, "--output", "op0.json")
+        r = r if r.returncode else sh(V1, "wallet", "register-classical-key", "op0.json", "--node", f"http://127.0.0.1:{OAPI}")
+        say("classical key of the validator registered under version 5: exit", r.returncode,
+            "|", (r.stdout or r.stderr).strip().splitlines()[-1][:160])
+        s = wait_height(VAPI, H6 + 5, 90)
+        say("past block", H6, ": validator", s and (s["height"], s.get("rules_version")))
+        if r.returncode or not s or s["height"] < H6 + 5 or s.get("rules_version") != 6:
+            raise SystemExit("the base network did not reach rules version 6")
 
     H = status(VAPI)["height"] + 30
     UP = BASE + [{"rules_version": NEWV, "activation_height": H}]

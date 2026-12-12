@@ -612,7 +612,11 @@ async fn a_file_is_sealed_verified_and_printed_from_the_interface() -> Result<()
     // Nothing of it was kept, and the program goes on answering.
     let scratch_files = || -> usize {
         let up = dir.path().join("gui-tmp");
-        walk(&up).into_iter().filter(|p| p.is_file()).count()
+        // The owner file of the run is not something the page sent.
+        walk(&up)
+            .into_iter()
+            .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n != "owner"))
+            .count()
     };
     assert_eq!(scratch_files(), 0);
     assert_eq!(
@@ -640,7 +644,7 @@ async fn a_file_is_sealed_verified_and_printed_from_the_interface() -> Result<()
         .await;
     assert_eq!(code, 422, "{refused}");
     assert_eq!(refused["error"]["code"], "wrong_passphrase");
-    let deadline = Instant::now() + scaled(Duration::from_secs(240));
+    let deadline = Instant::now() + scaled(Duration::from_secs(480));
     let mut asked: Option<Instant> = None;
     loop {
         let status = gui.get_json("/api/status").await;

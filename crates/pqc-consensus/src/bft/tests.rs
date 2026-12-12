@@ -515,8 +515,15 @@ fn a_restarted_validator_keeps_its_lock_and_skips_the_rounds_it_signed_in() {
     let locked_block = block_of(id(1), 0);
     // Validator 3 had precommitted `locked_block` in round 0, then stopped.
     // It comes back in round 1 (height 7: the proposer of round 1 is 1).
-    let (mut machine, actions) =
-        Bft::resume(id(3), ids.clone(), 7, 1, Some((0, locked_block)), false);
+    let (mut machine, actions) = Bft::resume(
+        id(3),
+        ids.clone(),
+        7,
+        1,
+        Some((0, locked_block)),
+        false,
+        &[],
+    );
     assert_eq!(machine.round(), 1);
     assert_eq!(machine.locked(), Some((0, locked_block)));
     assert_eq!(
@@ -549,7 +556,7 @@ fn a_lone_validator_that_restarts_after_its_precommit_finishes_the_same_block() 
     // 0 are gone with the restart, its lock stands for them.
     let me = id(1);
     let block = block_of(me, 0);
-    let (mut machine, actions) = Bft::resume(me, vec![me], 7, 1, Some((0, block)), true);
+    let (mut machine, actions) = Bft::resume(me, vec![me], 7, 1, Some((0, block)), true, &[]);
     assert_eq!(
         actions,
         vec![Action::Propose {
@@ -565,4 +572,134 @@ fn a_lone_validator_that_restarts_after_its_precommit_finishes_the_same_block() 
     });
     assert!(actions.contains(&Action::Decide { round: 1, block }));
     assert_eq!(machine.decided(), Some((1, block)));
+}
+
+/// Four validators at height 7, the fourth switched off; validator 1 comes
+/// back with `said` on its record, in `round`, and says it again; 2 and 3
+/// never signed at this height and start it.
+fn restarted_together(round: u32, said: &[(u32, VoteType, Option<BlockId>)]) -> Net {
+    let mut net = Net::new(4, &[4]);
+    let ids = net.ids.clone();
+    // Validator 1 is not the machine `Net::new` started: drop what that one
+    // armed and sent.
+    net.timers.retain(|(node, _, _)| *node != 0);
+    net.wire.clear();
+    net.signed[0].clear();
+    let (machine, actions) = Bft::resume(ids[0], ids.clone(), 7, round, None, false, said);
+    net.nodes[0] = machine;
+    for (said_round, vote_type, block) in said {
+        net.signed[0].push((*said_round, *vote_type, *block));
+        for to in 1..ids.len() {
+            net.wire.push((
+                to,
+                Input::Vote {
+                    round: *said_round,
+                    vote_type: *vote_type,
+                    validator: ids[0],
+                    block: *block,
+                },
+            ));
+        }
+    }
+    net.apply(0, actions);
+    net.settle();
+    net
+}
+
+/// Fire every kind of timer, in the order of a round, until the three
+/// validators that are up have decided or `rounds` rounds have gone by.
+fn run_rounds(net: &mut Net, rounds: usize) {
+    for _ in 0..rounds {
+        for kind in [
+            TimeoutKind::Propose,
+            TimeoutKind::Prevote,
+            TimeoutKind::Precommit,
+        ] {
+            net.fire(kind);
+        }
+        if net.decided.iter().take(3).all(Option::is_some) {
+            return;
+        }
+    }
+}
+
+fn assert_the_three_decided(net: &Net) {
+    assert!(
+        net.decided.iter().take(3).all(Option::is_some),
+        "the height did not move: {:?}",
+        net.decided
+    );
+    net.assert_agreement();
+    net.assert_nobody_signed_twice();
+}
+
+#[test]
+fn a_validator_that_prevoted_and_two_that_did_not_restart_together() {
+    // TASK-254. Validator 1 had prevoted nil in round 0 (the proposer, 4,
+    // was silent) and everything stopped. One round above it would be alone
+    // there, and 2 and 3 one prevote short in round 0, for ever.
+    let mut net = restarted_together(0, &[(0, VoteType::Prevote, None)]);
+    assert_eq!(net.nodes[0].round(), 0);
+    assert_eq!(net.nodes[0].step(), Step::Prevote);
+    run_rounds(&mut net, 4);
+    assert_the_three_decided(&net);
+}
+
+#[test]
+fn a_validator_that_precommitted_and_two_that_did_not_restart_together() {
+    let said = [(0, VoteType::Prevote, None), (0, VoteType::Precommit, None)];
+    let mut net = restarted_together(0, &said);
+    assert_eq!(net.nodes[0].step(), Step::Precommit);
+    run_rounds(&mut net, 4);
+    assert_the_three_decided(&net);
+}
+
+#[test]
+fn a_validator_a_round_ahead_brings_the_others_through_the_round_it_left() {
+    // Validator 1 had gone through round 0 with validators that are now
+    // down, and prevoted in round 1. Its votes of round 0, said again, are
+    // what 2 and 3 need to leave round 0.
+    let said = [
+        (0, VoteType::Prevote, None),
+        (0, VoteType::Precommit, None),
+        (1, VoteType::Prevote, None),
+    ];
+    let mut net = restarted_together(1, &said);
+    assert_eq!(net.nodes[0].round(), 1);
+    run_rounds(&mut net, 6);
+    assert_the_three_decided(&net);
+}
+
+#[test]
+fn a_resumed_validator_does_not_vote_again_where_it_voted() {
+    let ids: Vec<ValidatorId> = (1..=4).map(id).collect();
+    let block = block_of(id(4), 0);
+    let (mut machine, actions) = Bft::resume(
+        id(1),
+        ids,
+        7,
+        0,
+        None,
+        false,
+        &[(0, VoteType::Prevote, Some(block))],
+    );
+    assert!(actions.is_empty(), "{actions:?}");
+    // The proposal of the round it prevoted in, and its timer, change
+    // nothing: the prevote is cast.
+    let mut actions = machine.step_with(Input::Proposal {
+        round: 0,
+        block: block_of(id(4), 9),
+        valid_round: None,
+        valid: true,
+    });
+    actions.extend(machine.step_with(Input::Timeout {
+        kind: TimeoutKind::Propose,
+        round: 0,
+    }));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| matches!(action, Action::Vote { .. })),
+        "{actions:?}"
+    );
 }

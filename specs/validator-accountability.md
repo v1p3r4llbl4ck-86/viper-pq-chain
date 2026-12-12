@@ -2,7 +2,7 @@
 
 **Spec ID**: SPEC-ACCOUNTABILITY-001
 **Version**: 0.2
-**Status**: Accepted (describes the rules as implemented; where this text and the code differ, the code is the rule and this text is wrong). §1–§8 describe rules versions up to 6, in force on `viper-testnet-7`; §9 describes rules version 7, implemented and **not scheduled on any network**
+**Status**: Accepted (describes the rules as implemented; where this text and the code differ, the code is the rule and this text is wrong). §1–§8 describe rules versions up to 6, in force on `viper-testnet-7`; §9 describes rules version 7, on `viper-testnet-7` from block 16 600 (v0.17.0)
 **Date**: 2026-12-10
 **Licence**: CC BY 4.0, as all of `specs/` ([LICENSE.md](../LICENSE.md))
 **Depends on**: SPEC-CONSENSUS-001 ([consensus.md](consensus.md)), SPEC-ADDRESS-001 ([address.md](address.md)), ADR-050, ADR-077, ADR-078, ADR-088, ADR-090 ([DECISIONS.md](../DECISIONS.md)), [UPGRADES.md](../UPGRADES.md)
@@ -395,10 +395,10 @@ scheduled**. On `viper-testnet-7` they stand as described here.
   voted twice. On a network where one operator runs every validator, that evidence identifies the
   operator's keys; it does not protect against the operator.
 
-## 9 From rules version 7 (ADR-090, not scheduled)
+## 9 From rules version 7 (ADR-090)
 
-Rules version 7 is implemented and is **not scheduled on any network**: no row of
-[UPGRADES.md](../UPGRADES.md), no entry of `BUILTIN_SCHEDULES`. On a network that schedules it,
+Rules version 7 is scheduled on `viper-testnet-7` at block 16 600 by v0.17.0
+([UPGRADES.md](../UPGRADES.md), `BUILTIN_SCHEDULES`). On a network that schedules it,
 everything of §1–§8 holds below its first block, and from that block the rules below replace
 the ones they name. Each is gated by `pqc_types::bonded_accountability(rules_version)`
 (`crates/pqc-types/src/upgrade.rs`), the rules version of the block that applies the

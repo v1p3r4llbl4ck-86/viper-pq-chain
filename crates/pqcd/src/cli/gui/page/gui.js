@@ -216,15 +216,33 @@
       setLang(doc.documentElement.lang === 'it' ? 'en' : 'it');
     });
   }
+  // The tabs as a screen reader and a keyboard expect them (WAI-ARIA tabs
+  // pattern): one stop of the Tab key for the whole list, the arrows, Home
+  // and End move between the tabs and open the one they land on.
   function initTabs() {
-    var buttons = doc.querySelectorAll('.tabs button');
-    Array.prototype.forEach.call(buttons, function (button) {
-      button.addEventListener('click', function () {
-        Array.prototype.forEach.call(buttons, function (other) {
-          var on = other === button;
-          other.setAttribute('aria-selected', on ? 'true' : 'false');
-          show($('tab-' + other.getAttribute('data-tab')), on);
-        });
+    var buttons = Array.prototype.slice.call(doc.querySelectorAll('.tabs button'));
+    function select(button, focus) {
+      buttons.forEach(function (other) {
+        var on = other === button;
+        other.setAttribute('aria-selected', on ? 'true' : 'false');
+        other.tabIndex = on ? 0 : -1;
+        show($('tab-' + other.getAttribute('data-tab')), on);
+      });
+      if (focus) { button.focus(); }
+    }
+    buttons.forEach(function (button, index) {
+      button.setAttribute('aria-controls', 'tab-' + button.getAttribute('data-tab'));
+      button.tabIndex = button.getAttribute('aria-selected') === 'true' ? 0 : -1;
+      button.addEventListener('click', function () { select(button, false); });
+      button.addEventListener('keydown', function (event) {
+        var to = null;
+        if (event.key === 'ArrowRight') { to = (index + 1) % buttons.length; }
+        else if (event.key === 'ArrowLeft') { to = (index + buttons.length - 1) % buttons.length; }
+        else if (event.key === 'Home') { to = 0; }
+        else if (event.key === 'End') { to = buttons.length - 1; }
+        if (to === null) { return; }
+        event.preventDefault();
+        select(buttons[to], true);
       });
     });
   }

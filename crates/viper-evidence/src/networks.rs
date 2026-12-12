@@ -21,7 +21,14 @@ pub struct KnownNetwork {
 pub const KNOWN_NETWORKS: &[KnownNetwork] = &[KnownNetwork {
     chain_id: "viper-testnet-7",
     fork_digest: [0x49, 0xa4, 0x3d, 0xb8],
-    rules_schedule: &[(2, 2_400), (3, 2_500), (4, 4_000), (5, 13_600), (6, 15_100)],
+    rules_schedule: &[
+        (2, 2_400),
+        (3, 2_500),
+        (4, 4_000),
+        (5, 13_600),
+        (6, 15_100),
+        (7, 16_600),
+    ],
 }];
 
 pub fn known_network(chain_id: &str) -> Option<&'static KnownNetwork> {

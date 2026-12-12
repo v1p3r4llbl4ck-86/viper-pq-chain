@@ -87,7 +87,7 @@ pub fn hybrid_consensus(rules_version: u16) -> bool {
 /// the slashing-verifier registry; a slash tombstones the validator's keys
 /// as well as its address; a slashed validator can unbond what is left of
 /// its bond and never validate again. Up to version 6 none of this
-/// applies. Not scheduled on any network.
+/// applies. On `viper-testnet-7` from block 16 600.
 pub const RULES_VERSION_V7: u16 = 7;
 
 /// Are the accountability rules of version 7 in force under
@@ -385,7 +385,14 @@ impl UpgradeSchedule {
 /// A network listed here ignores any schedule in the node configuration.
 pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
     "viper-testnet-7",
-    &[(2, 2_400), (3, 2_500), (4, 4_000), (5, 13_600), (6, 15_100)],
+    &[
+        (2, 2_400),
+        (3, 2_500),
+        (4, 4_000),
+        (5, 13_600),
+        (6, 15_100),
+        (7, 16_600),
+    ],
 )];
 
 /// The compiled-in schedule of `chain_id`, if it is a public network.
