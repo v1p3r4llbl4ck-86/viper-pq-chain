@@ -46,6 +46,7 @@ jobs:
         run: scripts/ci-code-changed.sh "$BASE" HEAD >> "$GITHUB_OUTPUT"
       - run: scripts/check-licenses.sh
       - run: scripts/check-links.sh
+      - run: scripts/check-release-docs.sh
 
   lint:
     name: fmt, clippy
