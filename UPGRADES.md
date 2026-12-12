@@ -147,8 +147,8 @@ the old binary, a new node syncing across both heights.
 
 ## Validator accountability: rules version 7 (ADR-090)
 
-Scheduled on `viper-testnet-7` by v0.17.0 at block 16 600 (register above, `BUILTIN_SCHEDULES`,
-`KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`). Operators do nothing but install
+In force on `viper-testnet-7` from block 16 600 (2026-12-12 14:00 UTC), scheduled by v0.17.0 (register above, `BUILTIN_SCHEDULES`,
+`KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`). Operators had nothing to do but install
 v0.17.0 before that block; a node left on v0.16.0 stops at block 16 599 and says why.
 It closes the weaknesses W-1 to W-5 of
 [SPEC-ACCOUNTABILITY-001 §8](specs/validator-accountability.md) (TASK-253):

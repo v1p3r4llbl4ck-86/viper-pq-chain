@@ -1041,11 +1041,27 @@ pub(super) async fn handle_tx_lookup(
 
     let block_height = match block_height_opt {
         None => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error": "tx not found"})),
-            )
-                .into_response();
+            // Not in a block: it may be waiting in this node's pool. The
+            // answer stays 404, because every client so far (the wallet's
+            // own `wait_for`, `rotate-peer-id`, which writes a salt on it)
+            // reads a 2xx as "in a block". The body says `pending`, so a
+            // transaction just submitted no longer reads as a lost one.
+            let pending = {
+                let guard = state.lock().await;
+                guard.mempool.get(&hash_bytes).map(|entry| {
+                    let mut view = tx_view(&hash_hex, &entry.tx, None);
+                    view["error"] = "tx not in a block yet".into();
+                    view
+                })
+            };
+            return match pending {
+                Some(view) => (StatusCode::NOT_FOUND, Json(view)).into_response(),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    Json(serde_json::json!({"error": "tx not found"})),
+                )
+                    .into_response(),
+            };
         }
         Some(h) => h,
     };
@@ -1065,19 +1081,7 @@ pub(super) async fn handle_tx_lookup(
             if compute_tx_hash(&raw) == hash_bytes {
                 return (
                     StatusCode::OK,
-                    Json(serde_json::json!({
-                        "tx_hash":      hash_hex,
-                        "block_height": stored.metadata.height,
-                        "sender":       hex::encode(tx.sender.0),
-                        "op_type":      format!("{:?}", tx.msg_type),
-                        "nonce":        tx.nonce,
-                        "fee_venom":    tx.fee.to_string(),
-                        "fee_tip":      tx.fee_tip,
-                        "alg_id":       format!("{:?}", tx.sig_alg_id),
-                        "signature":    hex::encode(&tx.signature),
-                        "op_payload":   hex::encode(&tx.payload),
-                        "status":       "finalized",
-                    })),
+                    Json(tx_view(&hash_hex, tx, Some(stored.metadata.height))),
                 )
                     .into_response();
             }
@@ -1089,4 +1093,69 @@ pub(super) async fn handle_tx_lookup(
         Json(serde_json::json!({"error": "tx not found"})),
     )
         .into_response()
+}
+
+/// The body of `GET /v1/txs/{hash}`: a transaction in a block
+/// (`block_height` set, `status` "finalized") or one waiting in this node's
+/// pool (`block_height` null, `status` "pending"). `fee_venom` is the fee
+/// the transaction offers, the most it can be charged, not what a block
+/// charged for it.
+fn tx_view(
+    hash_hex: &str,
+    tx: &pqc_types::Transaction,
+    block_height: Option<u64>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "tx_hash":      hash_hex,
+        "block_height": block_height,
+        "sender":       hex::encode(tx.sender.0),
+        "op_type":      format!("{:?}", tx.msg_type),
+        "nonce":        tx.nonce,
+        "fee_venom":    tx.fee.to_string(),
+        "fee_tip":      tx.fee_tip,
+        "alg_id":       format!("{:?}", tx.sig_alg_id),
+        "signature":    hex::encode(&tx.signature),
+        "op_payload":   hex::encode(&tx.payload),
+        "status":       if block_height.is_some() { "finalized" } else { "pending" },
+    })
+}
+
+#[cfg(test)]
+mod tx_view_tests {
+    use super::tx_view;
+    use pqc_crypto::alg::AlgId;
+    use pqc_types::{Address, MsgType, Transaction};
+
+    fn tx() -> Transaction {
+        Transaction {
+            tx_version: 1,
+            chain_id: vec![1; 32],
+            msg_type: MsgType::TokenTransfer,
+            sender: Address([0xAA; 32]),
+            nonce: 7,
+            fee: 30_000,
+            fee_tip: 0,
+            gas_limit: 100_000,
+            payload: vec![0xA0],
+            sig_alg_id: AlgId::MlDsa65,
+            sig_key_version: 1,
+            signature: vec![1, 2, 3],
+        }
+    }
+
+    #[test]
+    fn a_transaction_in_the_pool_is_pending_and_has_no_height() {
+        let view = tx_view("ab", &tx(), None);
+        assert_eq!(view["status"], "pending");
+        assert!(view["block_height"].is_null());
+        assert_eq!(view["nonce"], 7);
+        assert_eq!(view["fee_venom"], "30000");
+    }
+
+    #[test]
+    fn a_transaction_in_a_block_is_finalized_at_its_height() {
+        let view = tx_view("ab", &tx(), Some(16_600));
+        assert_eq!(view["status"], "finalized");
+        assert_eq!(view["block_height"], 16_600);
+    }
 }

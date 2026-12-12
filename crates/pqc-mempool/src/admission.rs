@@ -8,6 +8,7 @@
 //!   4. V-C cap check (counter read — before crypto)
 //!   5. Full validation pipeline: version, chain_id, sender lookup, key lookup,
 //!      signature verify, nonce, fee sufficiency, balance (SPEC-TX-001 §8)
+//!      5b. A transfer of more than the balance is refused
 //!   6. Replacement policy (SPEC-FEE-001 §11)
 //!   7. Insert into pool
 //!
@@ -108,6 +109,27 @@ pub fn try_admit(
         alg_min_fee: &|alg_id| state.alg_min_fee(alg_id),
     };
     validate_tx(&tx, &raw_bytes, &ctx)?;
+
+    // ── Step 5b: a transfer the sender cannot pay ────────────────────────────
+    // `validate_tx` checks the balance against the fee alone: the amount is
+    // in the payload, which that layer does not read. A transfer of more
+    // than the balance was admitted, answered "submitted", never included
+    // (execution refuses it and the proposer skips it) and kept the
+    // account's nonce slot until it expired. Refused here, with the figures.
+    #[cfg(feature = "token_economics")]
+    if tx.msg_type == pqc_types::MsgType::TokenTransfer {
+        if let Some(amount) = pqc_state::apply::transfer::token_transfer_amount(&tx.payload) {
+            let balance = state.get_account(&tx.sender).map_or(0, |a| a.balance);
+            let fees = u128::from(tx.fee).saturating_add(u128::from(tx.fee_tip));
+            if balance < amount.saturating_add(fees) {
+                return Err(MempoolError::TransferExceedsBalance {
+                    balance,
+                    amount,
+                    fees,
+                });
+            }
+        }
+    }
 
     // ── Step 6: Replacement policy — SPEC-FEE-001 §11 ────────────────────────
     let mut replaced_hash: Option<[u8; 32]> = None;

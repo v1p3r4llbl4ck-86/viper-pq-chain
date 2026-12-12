@@ -349,7 +349,7 @@ pub(crate) fn read_passphrase() -> Result<String> {
     if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         return Ok(p);
     }
-    rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")
+    super::prompt_secret("Enter passphrase: ").context("failed to read passphrase")
 }
 
 pub(crate) fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {

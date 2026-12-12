@@ -39,4 +39,18 @@ pub enum MempoolError {
     /// V-C (SLH-DSA) per-block admission cap reached — SPEC-FEE-001 §10.2.
     #[error("VC_CAP_REACHED: V-C algorithm per-block admission cap is full")]
     VcCapReached,
+
+    /// A transfer of more than the sender holds. Execution would refuse it
+    /// (`InsufficientFunds`), no proposer would include it, and until it
+    /// expired it would hold the sender's `(sender, nonce)` slot against
+    /// every later transaction of the account.
+    #[error(
+        "BALANCE_INSUFFICIENT: balance {balance} < amount {amount} + fee {fees} \
+         (fee and tip offered)"
+    )]
+    TransferExceedsBalance {
+        balance: u128,
+        amount: u128,
+        fees: u128,
+    },
 }

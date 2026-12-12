@@ -36,7 +36,8 @@ pub struct Mempool {
     blocks_seen: u64,
     waiting_since: HashMap<[u8; 32], u64>,
     /// Count of V-C algorithm transactions in the current block interval.
-    /// Reset by the block assembler after each block.
+    /// Starts again at every block: the assembler's own (`reset_vc_count`)
+    /// and one received from the network (`note_block`).
     vc_admitted_count: usize,
     /// Configurable cap for V-C admissions per block interval.
     pub vc_per_block_cap: usize,
@@ -134,6 +135,12 @@ impl Mempool {
         for hash in &old {
             self.evict(hash);
         }
+        // A new block interval starts on every node, not only on the one
+        // that assembled the block: a node that never proposes (a full
+        // node behind the public API) counted its V-C admissions without
+        // ever starting again, and after `vc_per_block_cap` of them it
+        // refused every later one with VC_CAP_REACHED.
+        self.vc_admitted_count = 0;
         old.len()
     }
 

@@ -830,6 +830,8 @@ Returns transaction status and result.
 
 `object_id` in `result` is the primary identifier of the object created or modified by the transaction (e.g. `attestation_id` for `attestation_create`, `anchor_id` for `proof_anchor`). It is absent for operations that do not create a new identifiable object (e.g. `token_transfer`, `vault_policy_update`).
 
+**What the node runtime returns** (`pqcd devnet-serve`, checked on v0.18.1): `tx_hash`, `block_height`, `sender`, `op_type`, `nonce`, `fee_venom`, `fee_tip`, `alg_id`, `signature`, `op_payload`, `status`. `fee_venom` is the fee the transaction offers, the most it can be charged, not the fee a block charged for it (`fee_charged` above is not returned yet). With HTTP 200 `status` is `finalized`: a 2xx always means "in a block". A transaction waiting in the pool of the node asked answers HTTP 404 with the same fields, `status: "pending"`, `block_height: null` and `error: "tx not in a block yet"` (from v0.18.1; before, the body was only `{"error":"tx not found"}`). A pool is per node: another node may answer 404 for the same hash until the transaction is in a block.
+
 **Status semantics**:
 - `pending`: in mempool, not yet finalized
 - `finalized`: included in a finalized block; state changes applied

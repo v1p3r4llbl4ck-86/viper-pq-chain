@@ -55,6 +55,11 @@ fn a_transaction_this_node_merely_cannot_take_is_dropped_without_a_penalty() {
         MempoolError::AlreadyIncluded,
         MempoolError::RateLimited,
         MempoolError::VcCapReached,
+        MempoolError::TransferExceedsBalance {
+            balance: 1,
+            amount: 2,
+            fees: 1,
+        },
     ] {
         assert_eq!(gossip_tx_verdict::<()>(&Err(err)), GossipVerdict::Ignore);
     }

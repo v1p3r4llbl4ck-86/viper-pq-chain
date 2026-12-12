@@ -227,6 +227,9 @@ pub(super) fn mempool_error_code(err: &MempoolError) -> (&'static str, StatusCod
         MempoolError::AlreadyIncluded => ("ALREADY_INCLUDED", StatusCode::CONFLICT),
         MempoolError::RateLimited => ("RATE_LIMITED", StatusCode::TOO_MANY_REQUESTS),
         MempoolError::VcCapReached => ("VC_CAP_REACHED", StatusCode::TOO_MANY_REQUESTS),
+        MempoolError::TransferExceedsBalance { .. } => {
+            ("BALANCE_INSUFFICIENT", StatusCode::BAD_REQUEST)
+        }
     }
 }
 

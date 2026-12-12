@@ -59,7 +59,7 @@ pub fn cmd_keygen(args: &[String]) -> Result<()> {
         }
     }
     if passphrase.is_empty() {
-        passphrase = rpassword::prompt_password("Keystore passphrase: ")
+        passphrase = super::wallet::prompt_secret("Keystore passphrase: ")
             .context("failed to read passphrase")?;
     }
 

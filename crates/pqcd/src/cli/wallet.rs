@@ -24,6 +24,47 @@ use pqc_crypto::alg::AlgId;
 
 use crate::resolve_chain_id_flag;
 
+/// Ask for a secret on the terminal without echo.
+///
+/// With no terminal attached (a script, a pipe, a container without a tty)
+/// the operating system error alone ("No such device or address") does not
+/// say what to do, so the error names the way out.
+pub(crate) fn prompt_secret(prompt: &str) -> Result<String> {
+    rpassword::prompt_password(prompt).map_err(|e| {
+        anyhow::anyhow!(
+            "{e}. There is no terminal to type it on: run the command from a terminal, or \
+             give the passphrase in the environment (VIPER_PASSPHRASE; VIPER_NEW_PASSPHRASE \
+             where the command asks for a new one)"
+        )
+    })
+}
+
+/// Refuse to write freshly generated secret key material on a terminal.
+///
+/// `what` names the secret, `usage` the forms of the command that put it in
+/// a file. A pipe or a redirect is a deliberate destination and is allowed.
+pub(crate) fn refuse_secret_on_terminal(what: &str, usage: &str) -> Result<()> {
+    use std::io::IsTerminal;
+    secret_destination_check(std::io::stdout().is_terminal(), what, usage)
+}
+
+/// A secret already stored in a file: `None` when standard output is a
+/// terminal, the value when it is a pipe or a file some tool reads.
+fn secret_for_output(value: String) -> Option<String> {
+    use std::io::IsTerminal;
+    (!std::io::stdout().is_terminal()).then_some(value)
+}
+
+fn secret_destination_check(stdout_is_terminal: bool, what: &str, usage: &str) -> Result<()> {
+    if stdout_is_terminal {
+        bail!(
+            "refusing to print {what} on the terminal, where it would stay in the scrollback \
+             and in session logs. Nothing was generated.\n{usage}"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) mod batch;
 pub(crate) mod hybrid;
 pub(crate) mod long_term;
@@ -104,11 +145,11 @@ pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter passphrase to encrypt keystore: ")
+        prompt_secret("Enter passphrase to encrypt keystore: ")
             .context("failed to read passphrase")?
     };
     if std::env::var("VIPER_PASSPHRASE").is_err() {
-        let confirm = rpassword::prompt_password("Confirm passphrase: ")
+        let confirm = prompt_secret("Confirm passphrase: ")
             .context("failed to read passphrase confirmation")?;
         if passphrase != confirm {
             bail!("passphrases do not match");
@@ -185,9 +226,9 @@ pub fn cmd_wallet_import_mnemonic(args: &[String]) -> Result<()> {
     let chain_id = resolve_chain_id_flag(chain_id_hex)?;
     let alg_id = parse_alg_flag(alg_name)?;
 
-    let mnemonic = rpassword::prompt_password("Enter mnemonic words (space-separated): ")
+    let mnemonic = prompt_secret("Enter mnemonic words (space-separated): ")
         .context("failed to read mnemonic")?;
-    let passphrase = rpassword::prompt_password("Enter passphrase to encrypt keystore: ")
+    let passphrase = prompt_secret("Enter passphrase to encrypt keystore: ")
         .context("failed to read passphrase")?;
 
     let ks = Keystore::create_from_mnemonic(&chain_id, alg_id, mnemonic.trim(), &passphrase)?;
@@ -270,7 +311,7 @@ pub fn cmd_wallet_import_seed(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter passphrase to encrypt keystore: ")
+        prompt_secret("Enter passphrase to encrypt keystore: ")
             .context("failed to read passphrase")?
     };
 
@@ -463,7 +504,7 @@ pub fn cmd_wallet_sign(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")?
+        prompt_secret("Enter passphrase: ").context("failed to read passphrase")?
     };
 
     let signed_cbor = ks.sign_transaction(&passphrase, &fork_digest, &unsigned_cbor)?;
@@ -538,7 +579,7 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")?
+        prompt_secret("Enter passphrase: ").context("failed to read passphrase")?
     };
 
     // Fetch sender nonce from node.
@@ -732,7 +773,7 @@ pub fn cmd_wallet_export_seed(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")?
+        prompt_secret("Enter passphrase: ").context("failed to read passphrase")?
     };
 
     let mut seed = ks.decrypt_seed(&passphrase)?;
@@ -869,8 +910,7 @@ pub async fn cmd_wallet_vault_create(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter funder passphrase: ")
-            .context("failed to read passphrase")?
+        prompt_secret("Enter funder passphrase: ").context("failed to read passphrase")?
     };
 
     let client = reqwest::Client::new();
@@ -962,7 +1002,7 @@ pub async fn cmd_wallet_vault_create(args: &[String]) -> Result<()> {
 
     if submit_resp.status().is_success() {
         let tx_hash = pqc_crypto::shake256_32(&signed_cbor);
-        println!("Vault created successfully.");
+        println!("Vault creation submitted: it exists once the transaction is in a block.");
         println!("new_address: {}", hex::encode(new_address));
         println!(
             "new_address (bech32m): {}",
@@ -1023,6 +1063,15 @@ pub fn cmd_wallet_archival_keygen(args: &[String]) -> Result<()> {
         }
     }
 
+    if output_sk_path.is_none() {
+        refuse_secret_on_terminal(
+            "the SLH-DSA archival secret key",
+            "Usage: pqcd wallet archival-keygen --output-sk <path> [--output-pk <path>]\n\
+             \x20      (secret key written to the file, mode 0600; it is then left out of the output)\n\
+             \x20      pqcd wallet archival-keygen | <command>   (JSON with both keys, to a pipe or a file)",
+        )?;
+    }
+
     let (pk_bytes, sk_bytes) = pqc_crypto::slh_dsa_shake_256s_generate()
         .map_err(|e| anyhow::anyhow!("SLH-DSA-SHAKE-256s keygen failed: {e}"))?;
 
@@ -1057,7 +1106,8 @@ pub fn cmd_wallet_archival_keygen(args: &[String]) -> Result<()> {
             "alg_id":            format!("0x{:04x}", AlgId::SlhDsaShake256s.as_u16()),
             "alg_name":          "SLH-DSA-SHAKE-256s",
             "pk_hex":             hex::encode(&pk_bytes),
-            "sk_hex":             hex::encode(&sk_bytes),
+            // Written to --output-sk: not repeated on standard output.
+            "sk_hex":             output_sk_path.as_ref().map_or_else(|| Some(hex::encode(&sk_bytes)), |_| None),
             "pk_len":             pk_bytes.len(),
             "sk_len":             sk_bytes.len(),
             "output_sk_path":     output_sk_path,
@@ -1138,7 +1188,7 @@ pub async fn cmd_wallet_archival_register(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")?
+        prompt_secret("Enter passphrase: ").context("failed to read passphrase")?
     };
 
     let client = reqwest::Client::new();
@@ -1274,7 +1324,7 @@ pub async fn cmd_wallet_submit_evidence(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter passphrase: ").context("failed to read passphrase")?
+        prompt_secret("Enter passphrase: ").context("failed to read passphrase")?
     };
 
     let client = reqwest::Client::new();
@@ -1545,8 +1595,7 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter keystore passphrase: ")
-            .context("failed to read passphrase")?
+        prompt_secret("Enter keystore passphrase: ").context("failed to read passphrase")?
     };
 
     let client = reqwest::Client::new();
@@ -1929,8 +1978,7 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter CURRENT keystore passphrase: ")
-            .context("failed to read passphrase")?
+        prompt_secret("Enter CURRENT keystore passphrase: ").context("failed to read passphrase")?
     };
 
     let client = reqwest::Client::new();
@@ -2078,7 +2126,7 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
             let new_passphrase = if let Ok(p) = std::env::var("VIPER_NEW_PASSPHRASE") {
                 p
             } else {
-                rpassword::prompt_password("Enter NEW keystore passphrase (--in-place): ")
+                prompt_secret("Enter NEW keystore passphrase (--in-place): ")
                     .context("failed to read NEW keystore passphrase")?
             };
             let mut new_seed = new_ks
@@ -2495,7 +2543,7 @@ pub async fn cmd_wallet_rotate_peer_id(args: &[String]) -> Result<()> {
     let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
         p
     } else {
-        rpassword::prompt_password("Enter validator keystore passphrase: ")
+        prompt_secret("Enter validator keystore passphrase: ")
             .context("failed to read passphrase")?
     };
 
@@ -2887,6 +2935,15 @@ pub fn cmd_wallet_kem_init(args: &[String]) -> Result<()> {
         }
     }
 
+    if node_config_path.is_none() {
+        refuse_secret_on_terminal(
+            "the ML-KEM seed salt",
+            "Usage: pqcd wallet kem-init --node-config <node.json> [--force]\n\
+             \x20      (writes the salt into the file, mode 0600)\n\
+             \x20      pqcd wallet kem-init | <command>      (JSON with the salt, to a pipe or a file)",
+        )?;
+    }
+
     // Step 1: generate 32 bytes via OS CSPRNG. `getrandom` is already a
     // workspace dependency and is the same RNG path used by
     // `cmd_wallet_create` for archival keygen and `establish_session`
@@ -3042,7 +3099,8 @@ pub fn cmd_wallet_kem_init(args: &[String]) -> Result<()> {
     println!(
         "{}",
         serde_json::json!({
-            "kem_seed_salt_hex": salt_hex,
+            // Already in the file: repeated only for a pipe, never on a terminal.
+            "kem_seed_salt_hex": secret_for_output(salt_hex),
             "node_config_path": path.display().to_string(),
             "force_overwrite": force,
             "next_steps": [
@@ -3130,6 +3188,15 @@ pub fn cmd_wallet_libp2p_init(args: &[String]) -> Result<()> {
             }
             other => bail!("unknown flag: {other}"),
         }
+    }
+
+    if node_config_path.is_none() {
+        refuse_secret_on_terminal(
+            "the libp2p seed salt",
+            "Usage: pqcd wallet libp2p-init --node-config <node.json> [--force]\n\
+             \x20      (writes the salt into the file, mode 0600)\n\
+             \x20      pqcd wallet libp2p-init | <command>   (JSON with the salt, to a pipe or a file)",
+        )?;
     }
 
     // Step 1: generate 32 bytes via OS CSPRNG. Same source as kem-init.
@@ -3260,13 +3327,14 @@ pub fn cmd_wallet_libp2p_init(args: &[String]) -> Result<()> {
     println!(
         "{}",
         serde_json::json!({
-            "libp2p_seed_salt_hex": salt_hex,
+            // Already in the file: repeated only for a pipe, never on a terminal.
+            "libp2p_seed_salt_hex": secret_for_output(salt_hex),
             "node_config_path": path.display().to_string(),
             "force_overwrite": force,
             "next_steps": [
                 "Start (or restart) pqcd — the libp2p Keypair is now salt-bound",
                 "Verify the salt-bound PeerId on this host with: \
-                 pqcd peer-id <node_id> --salt <hex>  (same hex value emitted above)",
+                 pqcd peer-id <node_id> --salt <hex>  (the value of `devnet.libp2p_seed_salt_hex` in the file)",
                 "For viper-research-1 genesis: include the salt-derived PeerId in the \
                  `libp2p.validator_peer_ids` allow-list on every peer's node.json — \
                  see deploy/ansible/playbooks/launch-viper-research-1.yml Phase 4b"
@@ -3287,3 +3355,23 @@ mod kem_init_tests;
 
 #[cfg(test)]
 mod libp2p_init_tests;
+
+#[cfg(test)]
+mod secret_output_tests {
+    use super::secret_destination_check;
+
+    #[test]
+    fn a_secret_is_refused_on_a_terminal_and_the_usage_is_shown() {
+        let err = secret_destination_check(true, "the test secret", "Usage: x --out <path>")
+            .expect_err("a terminal must be refused");
+        let text = err.to_string();
+        assert!(text.contains("the test secret"), "{text}");
+        assert!(text.contains("Usage: x --out <path>"), "{text}");
+        assert!(text.contains("Nothing was generated"), "{text}");
+    }
+
+    #[test]
+    fn a_pipe_or_a_file_is_a_chosen_destination() {
+        secret_destination_check(false, "the test secret", "Usage: x").expect("allowed");
+    }
+}

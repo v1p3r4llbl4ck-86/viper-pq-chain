@@ -89,6 +89,15 @@ pub fn apply_token_transfer(store: &mut StateStore, tx: &Transaction) -> Result<
     Ok(())
 }
 
+/// The amount a `TokenTransfer` payload moves, `None` when the payload does
+/// not decode. For admission checks that run before execution: a payload
+/// that does not decode is left to execution, which refuses it.
+pub fn token_transfer_amount(payload: &[u8]) -> Option<u128> {
+    decode_token_transfer_payload(payload)
+        .ok()
+        .map(|p| p.amount)
+}
+
 struct TokenTransferPayload {
     recipient: Address,
     amount: u128,

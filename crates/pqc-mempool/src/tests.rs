@@ -531,3 +531,78 @@ fn mempool_does_not_mutate_state() {
         "admission must not increment nonce"
     );
 }
+
+#[test]
+fn the_vc_count_starts_again_at_a_block_from_the_network() {
+    // A node that never assembles a block (a full node) learns of blocks
+    // by `note_block` only. Its V-C budget is per block there too.
+    let mut pool = Mempool::new();
+    pool.vc_per_block_cap = 1;
+    let vc_tx = |nonce: u64| Transaction {
+        tx_version: 1,
+        chain_id: CHAIN_ID.to_vec(),
+        msg_type: MsgType::TokenTransfer,
+        sender: Address([0xAA; 32]),
+        nonce,
+        fee: 0,
+        fee_tip: 0,
+        gas_limit: 100_000,
+        payload: vec![],
+        sig_alg_id: AlgId::SlhDsaSha2128s,
+        sig_key_version: 1,
+        signature: vec![nonce as u8; 7_856],
+    };
+    let state = |nonce| TestState::with_account(u128::MAX, nonce, AlgId::SlhDsaSha2128s);
+
+    admit(&mut pool, vc_tx(0), &state(0)).expect("first V-C transaction of the interval");
+    let err = admit(&mut pool, vc_tx(1), &state(1)).unwrap_err();
+    assert!(matches!(err, MempoolError::VcCapReached), "got: {err}");
+
+    pool.note_block();
+    assert_eq!(pool.vc_admitted_count(), 0);
+    admit(&mut pool, vc_tx(1), &state(1)).expect("admitted in the next block interval");
+}
+
+/// CBOR of a transfer payload: `{1: recipient (32 bytes), 2: amount}`.
+#[cfg(feature = "token_economics")]
+fn transfer_payload(amount: u32) -> Vec<u8> {
+    let mut p = vec![0xA2, 0x01, 0x58, 0x20];
+    p.extend_from_slice(&[0x11; 32]);
+    p.extend_from_slice(&[0x02, 0x1A]);
+    p.extend_from_slice(&amount.to_be_bytes());
+    p
+}
+
+#[cfg(feature = "token_economics")]
+#[test]
+fn a_transfer_of_more_than_the_balance_is_refused_at_admission() {
+    let transfer = |amount: u32| Transaction {
+        tx_version: 1,
+        chain_id: CHAIN_ID.to_vec(),
+        msg_type: MsgType::TokenTransfer,
+        sender: Address([0xAA; 32]),
+        nonce: 0,
+        fee: 0,
+        fee_tip: 0,
+        gas_limit: 100_000,
+        payload: transfer_payload(amount),
+        sig_alg_id: AlgId::MlDsa65,
+        sig_key_version: 1,
+        signature: vec![0x01; 3_309],
+    };
+    let state = TestState::with_account(1_000, 0, AlgId::MlDsa65);
+
+    let mut pool = Mempool::new();
+    let err = admit(&mut pool, transfer(1_001), &state).unwrap_err();
+    assert_eq!(
+        err,
+        MempoolError::TransferExceedsBalance {
+            balance: 1_000,
+            amount: 1_001,
+            fees: 0,
+        }
+    );
+    assert!(pool.is_empty(), "nothing holds the account's nonce slot");
+
+    admit(&mut pool, transfer(1_000), &state).expect("the whole balance can be sent");
+}
