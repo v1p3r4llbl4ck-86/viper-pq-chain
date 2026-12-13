@@ -443,6 +443,111 @@ where
     Ok(())
 }
 
+/// The latest header `node` serves to light clients with a quorum of its
+/// sync committee, above `above`, checked the way a light client would:
+/// header, committee and attestation as the node states them, the
+/// signatures verified with the library. Returns height, rules version and
+/// the algorithm of every committee member.
+async fn light_client_quorum(
+    node: &DevnetNodeHandle,
+    fork_digest: [u8; 4],
+    above: u64,
+) -> Result<(u64, u16, Vec<u16>)> {
+    use pqc_consensus::light_client::{
+        quorum_for, verify_quorum, CommitteeMember, CompactHeader, LightClientAttestation,
+    };
+    let deadline = Instant::now() + scaled(Duration::from_secs(90));
+    let served = loop {
+        match node.light_client_attestation(None).await {
+            Some(served) if served["height"].as_u64().is_some_and(|h| h > above) => break served,
+            _ => {}
+        }
+        if Instant::now() >= deadline {
+            let tip = node.snapshot().await.height;
+            let mut held = Vec::new();
+            for height in tip.saturating_sub(6)..=tip {
+                let kept = node.light_client_attestation(Some(height)).await;
+                held.push(format!(
+                    "{height}: {}",
+                    kept.map_or("nothing".to_string(), |k| k["signatures"].to_string())
+                ));
+            }
+            anyhow::bail!(
+                "no light-client quorum above block {above}; signatures held near the tip {tip}: {}",
+                held.join(", ")
+            );
+        }
+        time::sleep(Duration::from_millis(100)).await;
+    };
+    let bytes32 = |value: &serde_json::Value| -> Result<[u8; 32]> {
+        let bytes = hex::decode(value.as_str().context("a hex string")?)?;
+        bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("not 32 bytes"))
+    };
+    let stated = &served["header"];
+    let header = CompactHeader {
+        header_version: u16::try_from(stated["header_version"].as_u64().context("version")?)?,
+        height: stated["height"].as_u64().context("height")?,
+        prev_hash: bytes32(&stated["prev_hash"])?,
+        state_root: bytes32(&stated["state_root"])?,
+        tx_root: bytes32(&stated["tx_root"])?,
+        extension_root: bytes32(&stated["extension_root"])?,
+        epoch: stated["epoch"].as_u64().context("epoch")?,
+    };
+    let committee = served["committee"]
+        .as_array()
+        .context("committee")?
+        .iter()
+        .map(|member| {
+            let alg = u16::try_from(member["alg_id"].as_u64().context("alg_id")?)?;
+            Ok(CommitteeMember {
+                alg_id: AlgId::from_u16(alg).context("a known algorithm")?,
+                public_key: hex::decode(member["public_key"].as_str().context("key")?)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let attestation = LightClientAttestation::decode(&hex::decode(
+        served["attestation"].as_str().context("attestation")?,
+    )?)
+    .map_err(|reason| anyhow::anyhow!("the served attestation does not decode: {reason}"))?;
+
+    assert_eq!(served["fork_digest"], hex::encode(fork_digest));
+    assert_eq!(served["has_quorum"], true);
+    assert_eq!(
+        served["quorum"].as_u64(),
+        Some(quorum_for(committee.len()) as u64)
+    );
+    let signed = verify_quorum(&header, &committee, &attestation, fork_digest)
+        .map_err(|reason| anyhow::anyhow!("block {}: {reason}", header.height))?;
+    assert_eq!(served["signatures"].as_u64(), Some(signed as u64));
+    // The header is the node's own block, not something else well signed.
+    assert_eq!(
+        Some(header.prev_hash),
+        node.block_hash_at(header.height - 1).await,
+        "block {} of the attestation follows the node's block before it",
+        header.height
+    );
+    // The same height asked by number is the same answer or a later one
+    // with more signatures; never another header.
+    let by_height = node
+        .light_client_attestation(Some(header.height))
+        .await
+        .context("the height served as latest is kept")?;
+    assert_eq!(by_height["header_root"], served["header_root"]);
+    // One signature less is no longer a quorum; another network's digest
+    // is another header.
+    let mut short = attestation.clone();
+    short.sigs.truncate(quorum_for(committee.len()) - 1);
+    assert!(verify_quorum(&header, &committee, &short, fork_digest).is_err());
+    assert!(verify_quorum(&header, &committee, &attestation, [0; 4]).is_err());
+    Ok((
+        header.height,
+        header.header_version,
+        committee.iter().map(|m| m.alg_id.as_u16()).collect(),
+    ))
+}
+
 /// Does a block in `heights` carry a commit signature of `validator`?
 async fn signed_in(
     node: &DevnetNodeHandle,
@@ -700,6 +805,15 @@ async fn four_validators_cross_to_composite_signatures() -> Result<()> {
     }
     assert!(viper_evidence::verify(&stripped, &Default::default()).is_err());
 
+    // Light clients (SPEC-LIGHT-CLIENT-001): a validator hands out the
+    // header of a recent block with the signatures of a quorum of the sync
+    // committee, here the four validators, composite like the commits.
+    let fork = *net.fork_digest.as_bytes();
+    let (lc_height, lc_rules, lc_algs) =
+        light_client_quorum(net.node(0), fork, HYBRID_FROM).await?;
+    assert!(lc_rules >= 6, "block {lc_height} is under rules {lc_rules}");
+    assert_eq!(lc_algs, vec![AlgId::MlDsa65EcdsaP384.as_u16(); 4]);
+
     // A validator stops and starts again after the height: the three
     // others go on, and when it is back it signs composite again.
     let stopped = 3;
@@ -740,6 +854,9 @@ async fn four_validators_cross_to_composite_signatures() -> Result<()> {
         );
     }
     assert_eq!(late.hybrid_status().await["since_height"], HYBRID_FROM);
+    // This node follows over block sync alone, with no gossip: the
+    // signatures never reach it and it has nothing to hand out.
+    assert!(late.light_client_attestation(None).await.is_none());
 
     // The node without the schedule stopped before the first block of
     // rules it does not know, and says why.

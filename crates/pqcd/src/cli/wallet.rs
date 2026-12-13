@@ -584,6 +584,9 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
 
     // Fetch sender nonce from node.
     let client = reqwest::Client::new();
+    long_term::Node::new(&node)
+        .wait_until_settled(&hex::encode(sender_addr))
+        .await?;
     let account_url = format!(
         "{}/v1/accounts/{}",
         node.trim_end_matches('/'),
@@ -935,6 +938,9 @@ pub async fn cmd_wallet_vault_create(args: &[String]) -> Result<()> {
     // until after /v1/status returned it.
     let new_address = pqc_crypto::derive_address(&chain_id, new_alg_id, &new_pk);
 
+    long_term::Node::new(&node)
+        .wait_until_settled(&hex::encode(funder_addr))
+        .await?;
     let account_url = format!(
         "{}/v1/accounts/{}",
         node.trim_end_matches('/'),
@@ -1195,6 +1201,9 @@ pub async fn cmd_wallet_archival_register(args: &[String]) -> Result<()> {
     let client = reqwest::Client::new();
 
     // Fetch nonce.
+    long_term::Node::new(&node)
+        .wait_until_settled(&hex::encode(sender_addr))
+        .await?;
     let account_url = format!(
         "{}/v1/accounts/{}",
         node.trim_end_matches('/'),
@@ -1330,6 +1339,9 @@ pub async fn cmd_wallet_submit_evidence(args: &[String]) -> Result<()> {
 
     let client = reqwest::Client::new();
     let base = node.trim_end_matches('/');
+    long_term::Node::new(&node)
+        .wait_until_settled(&hex::encode(sender_addr))
+        .await?;
     let nonce = client
         .get(format!("{base}/v1/accounts/{}", hex::encode(sender_addr)))
         .send()
@@ -1624,6 +1636,9 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
     };
 
     // Fetch sender nonce.
+    long_term::Node::new(&node)
+        .wait_until_settled(&hex::encode(sender_addr))
+        .await?;
     let account_url = format!(
         "{}/v1/accounts/{}",
         node.trim_end_matches('/'),
@@ -2031,6 +2046,9 @@ pub async fn cmd_wallet_rotate_consensus_key(args: &[String]) -> Result<()> {
         );
     }
 
+    long_term::Node::new(&node)
+        .wait_until_settled(&hex::encode(cur_addr))
+        .await?;
     let account_url = format!(
         "{}/v1/accounts/{}",
         node.trim_end_matches('/'),
@@ -2588,6 +2606,9 @@ pub async fn cmd_wallet_rotate_peer_id(args: &[String]) -> Result<()> {
         .as_u64()
         .context("height missing from /v1/status")?;
 
+    long_term::Node::new(&node)
+        .wait_until_settled(&hex::encode(cur_addr))
+        .await?;
     let account_url = format!(
         "{}/v1/accounts/{}",
         node.trim_end_matches('/'),

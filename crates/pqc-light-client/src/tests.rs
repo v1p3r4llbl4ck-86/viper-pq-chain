@@ -382,3 +382,245 @@ fn reduce_u256_be_mod_u128_known_values() {
     // So u256_max mod u128::MAX = u128::MAX * (1 + 1) mod u128::MAX = 0.
     assert_eq!(reduce_u256_be_mod_u128(&[0xff; 32], u128::MAX), 0);
 }
+
+// ── Verification and collection ──────────────────────────────────────────────
+
+fn sample_header(height: u64) -> CompactHeader {
+    CompactHeader {
+        header_version: 5,
+        height,
+        prev_hash: [1; 32],
+        state_root: [2; 32],
+        tx_root: [3; 32],
+        extension_root: [4; 32],
+        epoch: 9,
+    }
+}
+
+const FORK: [u8; 4] = [0x49, 0xa4, 0x3d, 0xb8];
+
+/// A committee of `n` ML-DSA-65 members with their seeds.
+fn committee_of(n: u8) -> (Vec<[u8; 32]>, Vec<CommitteeMember>) {
+    let seeds: Vec<[u8; 32]> = (0..n).map(|i| [i + 1; 32]).collect();
+    let members = seeds
+        .iter()
+        .map(|seed| CommitteeMember {
+            alg_id: pqc_crypto::AlgId::MlDsa65,
+            public_key: pqc_crypto::ml_dsa_public_key_from_seed(pqc_crypto::AlgId::MlDsa65, seed)
+                .expect("public key"),
+        })
+        .collect();
+    (seeds, members)
+}
+
+fn signed_by(header: &CompactHeader, seeds: &[[u8; 32]], who: &[u8]) -> LightClientAttestation {
+    let preimage = header.preimage(FORK);
+    LightClientAttestation {
+        epoch: header.epoch,
+        header_root: header.header_root(FORK),
+        sigs: who
+            .iter()
+            .map(|&i| {
+                let seed = seeds.get(usize::from(i)).expect("seed");
+                (
+                    i,
+                    pqc_crypto::ml_dsa_sign_with_seed(pqc_crypto::AlgId::MlDsa65, seed, &preimage)
+                        .expect("signature"),
+                )
+            })
+            .collect(),
+        agg_proof: None,
+    }
+}
+
+#[test]
+fn quorum_follows_the_committee_size() {
+    assert_eq!(quorum_for(0), 0);
+    assert_eq!(quorum_for(1), 1);
+    assert_eq!(quorum_for(2), 2);
+    assert_eq!(quorum_for(3), 3);
+    assert_eq!(quorum_for(4), 3);
+    assert_eq!(quorum_for(7), 5);
+    assert_eq!(quorum_for(SYNC_COMMITTEE_SIZE), SYNC_COMMITTEE_QUORUM);
+}
+
+#[test]
+fn an_attestation_verifies_against_its_header_and_committee() {
+    let header = sample_header(40);
+    let (seeds, committee) = committee_of(4);
+    let attestation = signed_by(&header, &seeds, &[0, 2, 3]);
+    assert_eq!(
+        verify_attestation(&header, &committee, &attestation, FORK),
+        Ok(3)
+    );
+    assert_eq!(
+        verify_quorum(&header, &committee, &attestation, FORK),
+        Ok(3)
+    );
+
+    // Two of four: every signature is good, the quorum is not there.
+    let two = signed_by(&header, &seeds, &[0, 1]);
+    assert_eq!(verify_attestation(&header, &committee, &two, FORK), Ok(2));
+    assert_eq!(
+        verify_quorum(&header, &committee, &two, FORK),
+        Err(AttestationError::BelowQuorum { have: 2, need: 3 })
+    );
+}
+
+#[test]
+fn a_wrong_attestation_is_refused_with_the_reason() {
+    let header = sample_header(40);
+    let (seeds, committee) = committee_of(4);
+    let good = signed_by(&header, &seeds, &[0, 1, 2]);
+
+    // Another header: the root differs.
+    let other = sample_header(41);
+    assert_eq!(
+        verify_attestation(&other, &committee, &good, FORK),
+        Err(AttestationError::HeaderRoot)
+    );
+    // Another network: the same header has another root there.
+    assert_eq!(
+        verify_attestation(&header, &committee, &good, [0; 4]),
+        Err(AttestationError::HeaderRoot)
+    );
+    let mut epoch = good.clone();
+    epoch.epoch += 1;
+    assert_eq!(
+        verify_attestation(&header, &committee, &epoch, FORK),
+        Err(AttestationError::Epoch)
+    );
+    let mut proof = good.clone();
+    proof.agg_proof = Some(vec![1]);
+    assert_eq!(
+        verify_attestation(&header, &committee, &proof, FORK),
+        Err(AttestationError::AggregationProof)
+    );
+    let mut empty = good.clone();
+    empty.sigs.clear();
+    assert_eq!(
+        verify_attestation(&header, &committee, &empty, FORK),
+        Err(AttestationError::Empty)
+    );
+    // The signature of member 1 under the index of member 2.
+    let mut swapped = good.clone();
+    if let Some(pair) = swapped.sigs.get_mut(1) {
+        pair.0 = 3;
+    }
+    assert_eq!(
+        verify_attestation(&header, &committee, &swapped, FORK),
+        Err(AttestationError::Signature(3))
+    );
+    let mut repeated = good.clone();
+    let first = repeated.sigs.first().cloned().expect("a signature");
+    repeated.sigs.push(first);
+    assert_eq!(
+        verify_attestation(&header, &committee, &repeated, FORK),
+        Err(AttestationError::Repeated(0))
+    );
+    let mut outside = good.clone();
+    if let Some(pair) = outside.sigs.get_mut(0) {
+        pair.0 = 9;
+    }
+    assert_eq!(
+        verify_attestation(&header, &committee, &outside, FORK),
+        Err(AttestationError::UnknownMember(9))
+    );
+    // One flipped bit in a signature.
+    let mut flipped = good;
+    if let Some(byte) = flipped.sigs.get_mut(2).and_then(|pair| pair.1.get_mut(10)) {
+        *byte ^= 1;
+    }
+    assert_eq!(
+        verify_attestation(&header, &committee, &flipped, FORK),
+        Err(AttestationError::Signature(2))
+    );
+}
+
+#[test]
+fn the_pool_gathers_single_signatures_into_a_quorum() {
+    let header = sample_header(40);
+    let (seeds, committee) = committee_of(4);
+    let mut pool = AttestationPool::new(8);
+    assert!(pool.is_empty() && pool.latest_with_quorum().is_none());
+
+    for (count, member) in [2u8, 0, 3].into_iter().enumerate() {
+        let single = signed_by(&header, &seeds, &[member]);
+        let quorum = pool.record(&header, &committee, FORK, &single.sigs);
+        assert_eq!(quorum, count == 2, "after {} signatures", count + 1);
+    }
+    // The same signature again changes nothing.
+    let again = signed_by(&header, &seeds, &[0]);
+    assert!(pool.record(&header, &committee, FORK, &again.sigs));
+
+    let kept = pool.latest_with_quorum().expect("a quorum");
+    assert_eq!(kept.header.height, 40);
+    let attestation = kept.attestation();
+    assert_eq!(
+        attestation.sigs.iter().map(|s| s.0).collect::<Vec<_>>(),
+        vec![0, 2, 3]
+    );
+    assert_eq!(
+        verify_quorum(&header, &committee, &attestation, FORK),
+        Ok(3)
+    );
+    // What the node serves decodes back to the same attestation.
+    assert_eq!(
+        LightClientAttestation::decode(&attestation.encode()).expect("decode"),
+        attestation
+    );
+}
+
+#[test]
+fn the_pool_keeps_the_first_header_of_a_height_and_a_bounded_number_of_heights() {
+    let (seeds, committee) = committee_of(4);
+    let mut pool = AttestationPool::new(3);
+    let header = sample_header(10);
+    pool.record(
+        &header,
+        &committee,
+        FORK,
+        &signed_by(&header, &seeds, &[0]).sigs,
+    );
+
+    // Another header at the same height does not mix its signatures in.
+    let mut rival = sample_header(10);
+    rival.tx_root = [9; 32];
+    pool.record(
+        &rival,
+        &committee,
+        FORK,
+        &signed_by(&rival, &seeds, &[1, 2, 3]).sigs,
+    );
+    let kept = pool.at(10).expect("height 10");
+    assert_eq!(kept.header, header);
+    assert_eq!(kept.signatures.len(), 1);
+
+    // An index outside the committee is not kept.
+    pool.record(&header, &committee, FORK, &[(7, vec![1, 2, 3])]);
+    assert_eq!(pool.at(10).expect("height 10").signatures.len(), 1);
+
+    for height in 11..=13 {
+        let next = sample_header(height);
+        pool.record(
+            &next,
+            &committee,
+            FORK,
+            &signed_by(&next, &seeds, &[0, 1, 2]).sigs,
+        );
+    }
+    assert_eq!(pool.len(), 3);
+    assert!(pool.at(10).is_none(), "the oldest height left");
+    assert_eq!(pool.latest_with_quorum().expect("quorum").header.height, 13);
+
+    // A height older than everything kept is not taken in.
+    let old = sample_header(5);
+    assert!(!pool.record(
+        &old,
+        &committee,
+        FORK,
+        &signed_by(&old, &seeds, &[0, 1, 2]).sigs
+    ));
+    assert!(pool.at(5).is_none());
+    assert_eq!(pool.len(), 3);
+}

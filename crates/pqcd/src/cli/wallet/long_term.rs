@@ -145,6 +145,44 @@ impl Node {
         Ok((chain_id, height, fork_digest))
     }
 
+    /// Wait while the node holds a transaction of the account that has not
+    /// reached a block (`tx_pending`, nodes from v0.20.0). The next
+    /// transaction is signed with the nonce the node reports: signed while
+    /// another one waits under that nonce, it would take its place or lose
+    /// to it, and one of the two, answered as submitted, would never be in
+    /// a block (TASK-257). A node that does not say is not waited for.
+    pub(crate) async fn wait_until_settled(&self, address_hex: &str) -> Result<()> {
+        const WAIT_SECS: u64 = 90;
+        let path = format!("/v1/accounts/{address_hex}");
+        let started = std::time::Instant::now();
+        let mut said = false;
+        loop {
+            let pending = self
+                .get_json(&path)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|body| body["tx_pending"].as_bool() == Some(true));
+            if !pending {
+                return Ok(());
+            }
+            if !said {
+                eprintln!(
+                    "A transaction of this account is waiting for a block: waiting for it, \
+                     so that this one does not take its place."
+                );
+                said = true;
+            }
+            if started.elapsed() > std::time::Duration::from_secs(WAIT_SECS) {
+                bail!(
+                    "a transaction of this account has been waiting for a block for more than \
+                     {WAIT_SECS} s; try again when it is in a block or has left the node"
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        }
+    }
+
     pub(crate) async fn account(&self, address: &[u8; 32]) -> Result<Option<AccountInfo>> {
         let Some(body) = self
             .get_json(&format!("/v1/accounts/{}", hex::encode(address)))
@@ -534,6 +572,7 @@ pub(crate) async fn lt_key_add_submit(req: KeyAddRequest) -> Result<KeyAddOutcom
             bail!(msg);
         }
     }
+    node.wait_until_settled(&hex::encode(sender)).await?;
     let account = node
         .account(&sender)
         .await?
@@ -975,6 +1014,7 @@ pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAt
 
     let (chain_id, height, fork_digest) = node.status().await?;
     check_same_chain(&ks.chain_id_bytes()?, &chain_id)?;
+    node.wait_until_settled(&hex::encode(sender)).await?;
     let account = node
         .account(&sender)
         .await?
@@ -1190,6 +1230,7 @@ async fn attest_short_submit(req: AttestLtRequest) -> Result<(Node, [u8; 32])> {
     let passphrase = read_passphrase()?;
     let (chain_id, height, fork_digest) = node.status().await?;
     check_same_chain(&ks.chain_id_bytes()?, &chain_id)?;
+    node.wait_until_settled(&hex::encode(sender)).await?;
     let account = node
         .account(&sender)
         .await?

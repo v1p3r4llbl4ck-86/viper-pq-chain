@@ -34,6 +34,8 @@ tags:
     description: Account balance and key information
   - name: Validators
     description: Validator set queries
+  - name: Light client
+    description: Headers signed by the sync committee (SPEC-LIGHT-CLIENT-001)
   - name: Attestations
     description: Lookup of finalized attestations by id (the on-chain layer beneath /api/credentials)
   - name: Proofs
@@ -587,6 +589,62 @@ paths:
                       slashing_verifiers: { type: array, items: { type: object } }
                       pending_upgrades: { type: array, items: { type: object } }
                       last_changed_by: { type: object, additionalProperties: { type: string } }
+
+  /v1/light-client/attestations/latest:
+    get:
+      tags: [Light client]
+      summary: The most recent header signed by a quorum of its sync committee
+      description: >
+        SPEC-LIGHT-CLIENT-001 (since v0.20.0). The compact header of the
+        highest block for which this node holds the signatures of a quorum
+        of the sync committee, the committee keys as the node reads them in
+        its state, and the attestation in its wire format. The keys are not
+        proven: a client compares them with keys it trusts. Kept in memory
+        for the last 128 heights. Node runtime only.
+      operationId: getLatestLightClientAttestation
+      responses:
+        "200":
+          description: Header, committee and attestation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LightClientAttestation"
+        "404":
+          description: No header has a quorum yet (the node has just started)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/light-client/attestations/{height}:
+    get:
+      tags: [Light client]
+      summary: The sync-committee signatures held for the header at a height
+      description: >
+        What the node holds for the block at `height`: the signatures
+        gathered so far, a quorum or not (`has_quorum`). Only the last 128
+        heights are kept. Node runtime only.
+      operationId: getLightClientAttestation
+      parameters:
+        - name: height
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Header, committee and attestation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LightClientAttestation"
+        "404":
+          description: Nothing is kept for this height
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /v1/evidence/{attestation_id}:
     get:
@@ -1923,6 +1981,12 @@ components:
         balance:
           type: string
           description: Balance as decimal string (venom, test coins)
+        tx_pending:
+          type: boolean
+          description: >
+            True while this node holds a transaction of the account that
+            waits for a block under the account's current nonce (since
+            v0.20.0). A wallet waits for false before it signs another one.
         keys:
           type: integer
           description: Number of keys on the account; 0 means a keyless account (it can receive but not sign)
@@ -1937,6 +2001,41 @@ components:
               valid_from_height: { type: integer }
               status: { type: string, enum: [pending, active, revoked] }
               allowed_tx_types: { type: integer }
+
+    # ── Light client ───────────────────────────────────────────────────────────
+    LightClientAttestation:
+      type: object
+      properties:
+        height: { type: integer }
+        epoch: { type: integer }
+        fork_digest: { type: string, description: "4 bytes, hex" }
+        header_root: { type: string, description: "32 bytes, hex" }
+        header:
+          type: object
+          description: The compact header (SPEC-LIGHT-CLIENT-001 §3.1)
+          properties:
+            header_version: { type: integer }
+            height: { type: integer }
+            prev_hash: { type: string }
+            state_root: { type: string }
+            tx_root: { type: string }
+            extension_root: { type: string }
+            epoch: { type: integer }
+        committee:
+          type: array
+          description: The sync committee of the header, as this node reads it in its state
+          items:
+            type: object
+            properties:
+              committee_index: { type: integer }
+              alg_id: { type: integer }
+              public_key: { type: string }
+        quorum: { type: integer, description: Signatures that make the header final for this committee }
+        signatures: { type: integer, description: Signatures held }
+        has_quorum: { type: boolean }
+        attestation:
+          type: string
+          description: The attestation with every signature held, CBOR (§4.3), hex
 
     # ── Validators ─────────────────────────────────────────────────────────────
     Validator:

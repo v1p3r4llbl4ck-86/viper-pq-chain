@@ -117,6 +117,9 @@ struct LiveNodeState {
     state: StateStore,
     mempool: Mempool,
     disk: RocksDbChainStore,
+    /// Verified light-client signatures of the most recent headers, served
+    /// as one attestation per height (SPEC-LIGHT-CLIENT-001 §4.2).
+    light_client_pool: pqc_consensus::light_client::AttestationPool,
     proposer: Option<LocalProposer>,
     /// D-06: per-validator signing material, queried per-block by the
     /// producer/consensus loops against the currently-Active validator
@@ -651,6 +654,18 @@ impl DevnetNodeHandle {
         let guard = self.state.lock().await;
         let schedule = guard.config.upgrade_schedule().unwrap_or_default();
         read_api::hybrid_status(&guard, &schedule, guard.state.block_height())
+    }
+
+    /// What `GET /v1/light-client/attestations/{height}` answers, or
+    /// `.../latest` when `height` is `None`: `None` stands for the 404.
+    pub async fn light_client_attestation(&self, height: Option<u64>) -> Option<serde_json::Value> {
+        let guard = self.state.lock().await;
+        let fork_digest = *guard.state.fork_digest().as_bytes();
+        let entry = match height {
+            Some(height) => guard.light_client_pool.at(height),
+            None => guard.light_client_pool.latest_with_quorum(),
+        };
+        entry.map(|entry| read_api::light_client_attestation_json(entry, fork_digest))
     }
 
     /// `header_version` of the committed block at `height`: the rules
@@ -1962,6 +1977,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         state: recovery.replay.state,
         mempool: Mempool::new(),
         disk,
+        light_client_pool: pqc_consensus::light_client::AttestationPool::new(
+            dispatch::LIGHT_CLIENT_POOL_HEIGHTS,
+        ),
         proposer,
         keystore,
         last_sync_error: None,
@@ -2310,6 +2328,14 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
         .route("/v1/blocks/{height}", get(handle_block))
         .route("/v1/attestations/{id}", get(handle_attestation))
         .route("/v1/evidence/{attestation_id}", get(handle_evidence))
+        .route(
+            "/v1/light-client/attestations/latest",
+            get(handle_light_client_attestation_latest),
+        )
+        .route(
+            "/v1/light-client/attestations/{height}",
+            get(handle_light_client_attestation),
+        )
         // The page a printed QR opens (specs/print-qr.md): it reads
         // `/v1/evidence/{attestation_id}` from this same origin.
         .route("/v/{attestation_id}", get(handle_verify_page))
@@ -2398,8 +2424,9 @@ use read_api::{
     handle_account_attestations, handle_account_nonce, handle_algorithm_get,
     handle_algorithms_list, handle_archival_record_by_epoch, handle_archival_records_list,
     handle_attestation, handle_block, handle_block_latest, handle_evidence, handle_fee_market,
-    handle_proposal_get, handle_proposal_votes, handle_proposals_list, handle_status,
-    handle_tx_lookup, handle_validator_get, handle_validators,
+    handle_light_client_attestation, handle_light_client_attestation_latest, handle_proposal_get,
+    handle_proposal_votes, handle_proposals_list, handle_status, handle_tx_lookup,
+    handle_validator_get, handle_validators,
 };
 
 mod list_api;

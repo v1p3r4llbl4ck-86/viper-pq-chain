@@ -10,6 +10,24 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+### 0.20.0 — headers for light clients; two commands in a row no longer take each other's place (2026-12-13)
+
+No consensus rule changes; nodes on v0.18.1 and v0.19.0 keep working.
+
+**The node hands out headers signed by the sync committee** (ADR-094, SPEC-LIGHT-CLIENT-001 §4, `KNOWN-ISSUES.md` D-06). Since v0.6.0 every validator signs the compact header of each block and every node verifies those signatures before it relays them; then they were dropped. Nothing gathered them, so nobody outside could use them.
+
+- **Added**: `GET /v1/light-client/attestations/latest` and `GET /v1/light-client/attestations/{height}`: the compact header, the committee keys as the node reads them in its state, and one attestation with every signature the node verified for that header (its own included). Kept in memory for the last 128 heights; node runtime only.
+- **Added** (`pqc-light-client`): `verify_attestation` and `verify_quorum` (header, committee and attestation checked together, with the reason of a refusal), `quorum_for`, `CommitteeMember`, `AttestationPool`.
+- **Fixed** (specification): the quorum of a committee smaller than 16 was written `⌈2/3 × n⌉ + 1`, which is every member for four validators and 12 for 16, against the 11 the same document fixes. It is all members but the `f` a BFT set tolerates: 3 of 4, 11 of 16.
+- **Not done**: a client that follows the validator set from one committee to the next. The keys in the answer are not proven; a client compares them with keys it trusts. The evidence file stays the complete offline proof.
+- Tests: 6 new in `pqc-light-client` (signatures of four ML-DSA-65 members, every refusal, the pool); `hybrid_consensus` checks on a four-validator network that a validator serves a quorum of composite signatures and that the answer verifies with the library.
+
+**A transaction answered as submitted and never in a block: cause found, closed** (TASK-257). Reproduced on `viper-testnet-7` on 2026-12-13: of 8 pairs of commands sent one right after the other from the same account, 4 lost the first transaction and 1 the second, all answered as submitted. The wallet signs with the nonce the node reports, which does not count a transaction still waiting for a block: the second command signed with the same nonce and, paying more, took the place of the first in the pool, or lost to it when the first was already in a block being built.
+
+- **Added**: `tx_pending` in `GET /v1/accounts/{address}`: `true` while the node holds a transaction of the account under its current nonce.
+- **Changed**: every `pqcd wallet` command that signs a transaction first waits while `tx_pending` is `true` (it says so; 90 s at most, then it stops with an error), and only then reads the nonce. With a node older than v0.20.0 nothing changes.
+- Test: `list_api::an_account_says_when_one_of_its_transactions_waits_for_a_block`.
+
 ### 0.19.0 — verification in a browser; the interface makes the wallet at its first start; the wallet pays the fee the node asks (2026-12-13)
 
 No consensus rule changes; nodes on v0.18.1 keep working.

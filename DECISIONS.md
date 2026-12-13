@@ -4741,3 +4741,75 @@ interface is for could therefore not start alone.
 - Windows and macOS are still without a build; recipients on those systems verify in the
   browser (ADR-092).
 
+---
+
+## ADR-094 - Every Node Gathers The Sync-Committee Signatures And Serves Them Over HTTP
+
+**Date:** 2026-12-13 · **Status:** Accepted · Completes ADR-068 / SPEC-LIGHT-CLIENT-001 §4.2 · No consensus rule changes. New routes `GET /v1/light-client/attestations/latest` and `/{height}`.
+
+### Context
+
+Validators sign the compact header of every block and publish one signature each on gossip;
+every node verifies them before relaying (v0.6.0). The specification left the gathering to an
+"aggregator" that would publish a second envelope with a quorum, and nothing played that role:
+the signatures were verified and forgotten. A client outside the network had no way to get them.
+
+### Decision
+
+1. **The node is the aggregator, and it answers instead of publishing.** Where an inbound
+   attestation is accepted, and where the node signs its own, the signatures go to an
+   `AttestationPool` (by height, by committee index). Two HTTP routes hand out one attestation
+   with everything gathered. No second envelope on gossip: it would carry signatures every node
+   already has.
+2. **Bounded and in memory.** 128 heights; at a restart the pool is empty. Older blocks are
+   proven by the evidence file, which carries the commit signatures of the same validators.
+3. **The first header seen at a height stays.** Signatures for another header at that height
+   are not mixed in; the node only records signatures for blocks of its own chain.
+4. **Quorum for any committee size** is `n − ⌊(n − 1) / 3⌋`, the number of commit signatures
+   that finalizes a block under the same set. The fallback formula of the specification was wrong
+   (it asked for all four of four) and is corrected.
+5. **The answer names the committee keys but does not prove them.** `verify_quorum` proves that
+   those keys signed that header. Walking a client from one validator set to the next needs
+   state proofs of the set, which the evidence file already has; a client that follows headers
+   on its own is left for when somebody needs it.
+
+### Consequences
+
+- A full node behind a public API serves light-client headers with no validator key.
+- A node that follows over HTTP block sync only (no gossip) has nothing to serve and answers 404.
+- Memory: about 3.4 KB per composite signature, at most 16 per height, 128 heights.
+
+---
+
+## ADR-095 - The Wallet Waits For Its Own Pending Transaction
+
+**Date:** 2026-12-13 · **Status:** Accepted · Closes TASK-257 · No consensus rule changes. New field `tx_pending` in `GET /v1/accounts/{address}`.
+
+### Context
+
+A transaction is signed with the account's nonce. The node reports the nonce of the state, and a
+transaction that waits for a block has not changed it. Two wallet commands in a row therefore
+signed with the same nonce: the pool keeps one transaction per sender and nonce, lets a second
+one in when it pays 10 % more (SPEC-FEE-001 §11) and drops the first, or keeps the first when it
+is already on its way into a block. Either way one command was answered "submitted" and its
+transaction never reached a block. Measured on `viper-testnet-7`: 5 of 8 pairs.
+
+### Decision
+
+1. The node says, in the account, whether it holds a transaction under the current nonce
+   (`tx_pending`). It does not say which: `GET /v1/txs/{hash}` keeps answering 404 until the
+   transaction is in a block, because clients read a 2xx there as "included".
+2. `pqcd wallet` waits while `tx_pending` is true, at most 90 s, before it reads the nonce. It
+   prints one line when it waits. Replacement by fee stays in the protocol; the wallet no longer
+   does it by accident.
+3. Not chosen: reporting a "next nonce" that counts the pool. The pool admits only the nonce of
+   the state, so a transaction signed with the next one would be refused until the first is in
+   a block.
+
+### Consequences
+
+- Scripts that send several transactions of one account in a row now take one block per
+  transaction instead of losing some.
+- A transaction sent through another node that has not reached this node's pool yet is not
+  seen; the window is the gossip delay, well under a second.
+

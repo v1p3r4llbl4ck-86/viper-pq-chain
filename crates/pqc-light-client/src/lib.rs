@@ -475,6 +475,286 @@ impl LightClientAttestation {
     }
 }
 
+// ── Verification ─────────────────────────────────────────────────────────────
+
+/// Signatures that make an attestation final for a committee of `members`
+/// (SPEC-LIGHT-CLIENT-001 §4.1): all but `f = floor((members - 1) / 3)`.
+/// 11 for the full committee of 16, 3 for a network of four validators,
+/// every member for three or fewer.
+#[must_use]
+pub const fn quorum_for(members: usize) -> usize {
+    if members == 0 {
+        return 0;
+    }
+    members - (members - 1) / 3
+}
+
+/// A committee member as a verifier needs it: the consensus algorithm and
+/// public key, at its position in the committee.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitteeMember {
+    /// Consensus signature algorithm of the member under the header's rules.
+    pub alg_id: pqc_crypto::AlgId,
+    /// Consensus public key; empty when the member has none under those rules.
+    pub public_key: Vec<u8>,
+}
+
+/// Why an attestation was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttestationError {
+    /// It names another epoch than the header's.
+    Epoch,
+    /// Its header root is not the root of the header it is checked against.
+    HeaderRoot,
+    /// It carries an aggregation proof; none is defined yet.
+    AggregationProof,
+    /// It carries no signature.
+    Empty,
+    /// A committee index is outside the committee.
+    UnknownMember(u8),
+    /// The same committee index appears twice.
+    Repeated(u8),
+    /// The signature of this committee index does not verify.
+    Signature(u8),
+    /// Fewer valid signatures than the quorum.
+    BelowQuorum {
+        /// Valid signatures found.
+        have: usize,
+        /// Signatures needed.
+        need: usize,
+    },
+}
+
+impl core::fmt::Display for AttestationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Epoch => write!(f, "the attestation names another epoch than the header"),
+            Self::HeaderRoot => write!(f, "the attestation is about another header"),
+            Self::AggregationProof => write!(f, "the attestation carries an aggregation proof"),
+            Self::Empty => write!(f, "the attestation carries no signature"),
+            Self::UnknownMember(i) => write!(f, "committee index {i} is outside the committee"),
+            Self::Repeated(i) => write!(f, "committee index {i} appears twice"),
+            Self::Signature(i) => write!(f, "the signature of committee index {i} does not verify"),
+            Self::BelowQuorum { have, need } => {
+                write!(f, "{have} valid signatures, {need} are needed")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AttestationError {}
+
+/// Check every signature of `attestation` against `header` and the
+/// committee of that header, in committee order. Returns how many members
+/// signed; one wrong signature refuses the whole attestation.
+///
+/// The committee is the caller's: this function proves that those keys
+/// signed that header, not that they are the validators of the network.
+pub fn verify_attestation(
+    header: &CompactHeader,
+    committee: &[CommitteeMember],
+    attestation: &LightClientAttestation,
+    fork_digest: [u8; 4],
+) -> Result<usize, AttestationError> {
+    use pqc_crypto::SignatureVerifier;
+
+    if attestation.epoch != header.epoch {
+        return Err(AttestationError::Epoch);
+    }
+    if attestation.header_root != header.header_root(fork_digest) {
+        return Err(AttestationError::HeaderRoot);
+    }
+    if attestation.agg_proof.is_some() {
+        return Err(AttestationError::AggregationProof);
+    }
+    if attestation.sigs.is_empty() {
+        return Err(AttestationError::Empty);
+    }
+    let preimage = header.preimage(fork_digest);
+    let mut seen = [false; 256];
+    for (index, signature) in &attestation.sigs {
+        let Some(member) = committee.get(usize::from(*index)) else {
+            return Err(AttestationError::UnknownMember(*index));
+        };
+        let slot = seen
+            .get_mut(usize::from(*index))
+            .ok_or(AttestationError::UnknownMember(*index))?;
+        if *slot {
+            return Err(AttestationError::Repeated(*index));
+        }
+        *slot = true;
+        let public_key = pqc_crypto::PublicKey {
+            alg_id: member.alg_id,
+            bytes: member.public_key.clone(),
+        };
+        let signature = pqc_crypto::Signature {
+            alg_id: member.alg_id,
+            bytes: signature.clone(),
+        };
+        if pqc_crypto::MlDsaVerifier
+            .verify(&public_key, &preimage, &signature)
+            .is_err()
+        {
+            return Err(AttestationError::Signature(*index));
+        }
+    }
+    Ok(attestation.sigs.len())
+}
+
+/// [`verify_attestation`], and at least [`quorum_for`] the committee signed:
+/// the header is final for whoever trusts that committee.
+pub fn verify_quorum(
+    header: &CompactHeader,
+    committee: &[CommitteeMember],
+    attestation: &LightClientAttestation,
+    fork_digest: [u8; 4],
+) -> Result<usize, AttestationError> {
+    let have = verify_attestation(header, committee, attestation, fork_digest)?;
+    let need = quorum_for(committee.len());
+    if have < need {
+        return Err(AttestationError::BelowQuorum { have, need });
+    }
+    Ok(have)
+}
+
+// ── Collection ───────────────────────────────────────────────────────────────
+
+/// The signatures gathered for one header, by committee index. Whoever adds
+/// to it has already verified the signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderSignatures {
+    /// The header the signatures are about.
+    pub header: CompactHeader,
+    /// Its root under the network's fork digest.
+    pub header_root: [u8; 32],
+    /// The committee of the header, in committee order.
+    pub committee: Vec<CommitteeMember>,
+    /// Signature by committee index.
+    pub signatures: std::collections::BTreeMap<u8, Vec<u8>>,
+}
+
+impl HeaderSignatures {
+    /// Whether the signatures gathered so far reach the quorum.
+    #[must_use]
+    pub fn has_quorum(&self) -> bool {
+        !self.committee.is_empty() && self.signatures.len() >= quorum_for(self.committee.len())
+    }
+
+    /// The signatures as one attestation, in committee order.
+    #[must_use]
+    pub fn attestation(&self) -> LightClientAttestation {
+        LightClientAttestation {
+            epoch: self.header.epoch,
+            header_root: self.header_root,
+            sigs: self
+                .signatures
+                .iter()
+                .map(|(index, signature)| (*index, signature.clone()))
+                .collect(),
+            agg_proof: None,
+        }
+    }
+}
+
+/// Verified signatures of the most recent headers, by height: what a node
+/// keeps to hand a light client one attestation with a quorum instead of the
+/// single signatures that travel on gossip. Bounded: the oldest height
+/// leaves when a new one would exceed the capacity.
+#[derive(Debug, Clone)]
+pub struct AttestationPool {
+    capacity: usize,
+    by_height: std::collections::BTreeMap<u64, HeaderSignatures>,
+}
+
+impl AttestationPool {
+    /// A pool that keeps the last `capacity` heights (at least one).
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            by_height: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Add signatures already verified against `header` and `committee`.
+    /// A height that is already there under another header root is left as
+    /// it is (the first header seen at a height stays). Returns whether the
+    /// height has a quorum after the call.
+    pub fn record(
+        &mut self,
+        header: &CompactHeader,
+        committee: &[CommitteeMember],
+        fork_digest: [u8; 4],
+        signatures: &[(u8, Vec<u8>)],
+    ) -> bool {
+        let header_root = header.header_root(fork_digest);
+        if !self.by_height.contains_key(&header.height) {
+            let oldest = self.by_height.keys().next().copied();
+            if self.by_height.len() >= self.capacity {
+                match oldest {
+                    // Older than everything kept: nothing to make room for.
+                    Some(oldest) if header.height < oldest => return false,
+                    Some(oldest) => {
+                        self.by_height.remove(&oldest);
+                    }
+                    None => {}
+                }
+            }
+            self.by_height.insert(
+                header.height,
+                HeaderSignatures {
+                    header: header.clone(),
+                    header_root,
+                    committee: committee.to_vec(),
+                    signatures: std::collections::BTreeMap::new(),
+                },
+            );
+        }
+        let Some(entry) = self.by_height.get_mut(&header.height) else {
+            return false;
+        };
+        if entry.header_root != header_root {
+            return entry.has_quorum();
+        }
+        for (index, signature) in signatures {
+            if usize::from(*index) < entry.committee.len() {
+                entry
+                    .signatures
+                    .entry(*index)
+                    .or_insert_with(|| signature.clone());
+            }
+        }
+        entry.has_quorum()
+    }
+
+    /// What is kept for `height`, quorum or not.
+    #[must_use]
+    pub fn at(&self, height: u64) -> Option<&HeaderSignatures> {
+        self.by_height.get(&height)
+    }
+
+    /// The highest height whose signatures reach the quorum.
+    #[must_use]
+    pub fn latest_with_quorum(&self) -> Option<&HeaderSignatures> {
+        self.by_height
+            .values()
+            .rev()
+            .find(|entry| entry.has_quorum())
+    }
+
+    /// Heights kept.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.by_height.len()
+    }
+
+    /// Whether nothing is kept.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.by_height.is_empty()
+    }
+}
+
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]

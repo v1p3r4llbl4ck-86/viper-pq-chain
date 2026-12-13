@@ -572,6 +572,42 @@ async fn a_node_that_hides_token_state_leaks_none_through_lists_or_evidence() ->
     Ok(())
 }
 
+/// TASK-257: an account says when one of its transactions waits for a block
+/// under its current nonce, so that a wallet does not sign a second one with
+/// the same nonce (one of the two would be answered as submitted and never
+/// reach a block).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_says_when_one_of_its_transactions_waits_for_a_block() -> Result<()> {
+    let dir = TempDir::new("pending");
+    let cfg = dir.path().join("producer.json");
+    let mut config = node_config(&dir.path().join("producer"));
+    // Slow blocks: the transaction is still waiting when the account is read.
+    config.devnet.block_time_ms = 4_000;
+    write_config(&cfg, &config);
+    let (node, api) = start(&cfg).await?;
+    let path = format!("/v1/accounts/{}", hex::encode(sender_address().0));
+
+    let before = ok(&api, &path).await?;
+    assert_eq!(before["nonce"], 0);
+    assert_eq!(before["tx_pending"], false);
+
+    let (raw, id) = attestation_create_tx(0);
+    node.inject_tx(raw).await?;
+    let waiting = ok(&api, &path).await?;
+    assert_eq!(waiting["nonce"], 0, "not in a block yet");
+    assert_eq!(waiting["tx_pending"], true);
+
+    wait_until("the attestation", Duration::from_secs(30), || async {
+        node.attestation_exists(&id).await
+    })
+    .await?;
+    let after = ok(&api, &path).await?;
+    assert_eq!(after["nonce"], 1);
+    assert_eq!(after["tx_pending"], false);
+    node.shutdown().await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_lists_share_the_per_ip_limit() -> Result<()> {
     let dir = TempDir::new("limit");

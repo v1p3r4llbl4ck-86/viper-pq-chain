@@ -147,6 +147,7 @@ pub async fn cmd_wallet_register_classical_key(args: &[String]) -> Result<()> {
     seed.zeroize();
     let proof = proof.map_err(|e| anyhow::anyhow!("signing the registration proof: {e}"))?;
 
+    node.wait_until_settled(&hex::encode(operator)).await?;
     let account = node
         .account(&operator)
         .await?

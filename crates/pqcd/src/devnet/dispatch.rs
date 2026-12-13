@@ -318,6 +318,7 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
         CompactHeader,
         Vec<LocalSigner>,
         [u8; 4],
+        Vec<CommitteeKey>,
     );
     let inputs: Option<AttestationInputs> = {
         let guard = state.lock().await;
@@ -395,19 +396,29 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
             if signers.is_empty() {
                 None
             } else {
+                let members = committee_keys(
+                    &guard.state,
+                    committee
+                        .iter()
+                        .filter_map(|&i| active.get(i))
+                        .map(|v| v.operator.clone()),
+                    header.header_version,
+                );
                 Some((
                     guard.p2p_handle.clone(),
                     chain_id,
                     compact,
                     signers,
                     *guard.state.fork_digest().as_bytes(),
+                    members,
                 ))
             }
         }
     };
-    let Some((handle, chain_id, compact, signers, fork_digest)) = inputs else {
+    let Some((handle, chain_id, compact, signers, fork_digest, members)) = inputs else {
         return;
     };
+    let own_header = compact.clone();
 
     // Phase 2: ML-DSA signing on a blocking thread.
     let attestations: Vec<LightClientAttestation> =
@@ -445,11 +456,19 @@ pub(super) async fn emit_light_client_attestation_if_committee_member(
     // Phase 3: publish each attestation. Single-signer envelopes are
     // intentional: aggregator role (§4.2) collects ≥ 11 over the topic
     // and re-publishes the aggregated form (verifier SDK milestone).
-    for att in attestations {
+    for att in &attestations {
         let bytes = att.encode();
         let envelope = crate::p2p::light_client_attestation_envelope(&chain_id, bytes);
         crate::p2p::publish_if_enabled(handle.as_ref(), envelope).await;
     }
+    // Gossip does not bring a node its own messages: its signatures go to
+    // the pool here, next to the ones it verifies from the others.
+    let own: Vec<(u8, Vec<u8>)> = attestations.into_iter().flat_map(|att| att.sigs).collect();
+    state
+        .lock()
+        .await
+        .light_client_pool
+        .record(&own_header, &members, fork_digest, &own);
 }
 
 /// How far ahead of this validator's clock a proposal's timestamp may be
@@ -463,9 +482,38 @@ const LIGHT_CLIENT_ATTESTATION_LOOKBACK: u64 = 8;
 
 /// A committee member as the verifier needs it: consensus algorithm and
 /// public key, in committee order.
-pub(super) struct CommitteeKey {
-    pub(super) alg_id: pqc_crypto::AlgId,
-    pub(super) public_key: Vec<u8>,
+pub(super) type CommitteeKey = pqc_consensus::light_client::CommitteeMember;
+
+/// How many recent heights the node keeps the verified light-client
+/// signatures of, to serve them as one attestation
+/// (`GET /v1/light-client/attestations/...`).
+pub(super) const LIGHT_CLIENT_POOL_HEIGHTS: usize = 128;
+
+/// The committee of a header as keys, in committee order. The header's own
+/// rules decide (ADR-088): from version 6 the attestation is composite. A
+/// member without a key under those rules keeps its index and can verify
+/// nothing.
+fn committee_keys(
+    state: &StateStore,
+    operators: impl Iterator<Item = pqc_types::account::Address>,
+    header_version: u16,
+) -> Vec<CommitteeKey> {
+    operators
+        .map(|operator| {
+            match state
+                .consensus_verification_key(&operator, pqc_types::hybrid_consensus(header_version))
+            {
+                Ok(key) => CommitteeKey {
+                    alg_id: key.alg_id,
+                    public_key: key.bytes,
+                },
+                Err(_) => CommitteeKey {
+                    alg_id: pqc_crypto::AlgId::MlDsa65EcdsaP384,
+                    public_key: Vec::new(),
+                },
+            }
+        })
+        .collect()
 }
 
 /// Relay verdict for a gossiped light-client attestation
@@ -592,30 +640,14 @@ pub(super) async fn handle_inbound_light_client_attestation(
             if compact.header_root(fork_digest) != attestation.header_root {
                 continue;
             }
-            let committee: Vec<CommitteeKey> =
+            let committee = committee_keys(
+                &guard.state,
                 select_committee(&compact.state_root, compact.epoch, &stakes)
                     .into_iter()
                     .filter_map(|i| active.get(i))
-                    .map(|v| {
-                        // The header's own rules decide (ADR-088): from
-                        // version 6 the attestation is composite. A member
-                        // without a key under those rules keeps its index
-                        // and can verify nothing.
-                        match guard.state.consensus_verification_key(
-                            &v.operator,
-                            pqc_types::hybrid_consensus(compact.header_version),
-                        ) {
-                            Ok(key) => CommitteeKey {
-                                alg_id: key.alg_id,
-                                public_key: key.bytes,
-                            },
-                            Err(_) => CommitteeKey {
-                                alg_id: pqc_crypto::AlgId::MlDsa65EcdsaP384,
-                                public_key: Vec::new(),
-                            },
-                        }
-                    })
-                    .collect();
+                    .map(|v| v.operator.clone()),
+                compact.header_version,
+            );
             known = Some((compact, committee, height == tip));
             break;
         }
@@ -626,17 +658,34 @@ pub(super) async fn handle_inbound_light_client_attestation(
         attestation.sigs.len(),
         attestation.header_root,
     );
-    let verdict = tokio::task::spawn_blocking(move || match &known {
-        Some((compact, committee, at_tip)) => light_client_attestation_verdict(
-            &attestation,
-            Some((compact, committee)),
-            fork_digest,
-            *at_tip,
+    let (verdict, verified) = tokio::task::spawn_blocking(move || match known {
+        Some((compact, committee, at_tip)) => {
+            let verdict = light_client_attestation_verdict(
+                &attestation,
+                Some((&compact, &committee)),
+                fork_digest,
+                at_tip,
+            );
+            let verified = matches!(verdict, pqc_p2p::GossipVerdict::Accept)
+                .then(|| (compact, committee, attestation.sigs));
+            (verdict, verified)
+        }
+        None => (
+            light_client_attestation_verdict(&attestation, None, fork_digest, false),
+            None,
         ),
-        None => light_client_attestation_verdict(&attestation, None, fork_digest, false),
     })
     .await
-    .unwrap_or(pqc_p2p::GossipVerdict::Ignore);
+    .unwrap_or((pqc_p2p::GossipVerdict::Ignore, None));
+    // Every signature verified: keep them, so that the node can hand a
+    // light client one attestation with the quorum.
+    if let Some((compact, committee, sigs)) = verified {
+        state
+            .lock()
+            .await
+            .light_client_pool
+            .record(&compact, &committee, fork_digest, &sigs);
+    }
     tracing::info!(
         epoch,
         sig_count,

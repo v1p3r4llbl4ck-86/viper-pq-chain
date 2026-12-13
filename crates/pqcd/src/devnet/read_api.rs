@@ -784,6 +784,88 @@ async fn block_response(state: &SharedLiveNodeState, height: Option<u64>) -> Res
     }
 }
 
+/// GET /v1/light-client/attestations/latest — the most recent header that a
+/// quorum of its sync committee has signed, with the signatures
+/// (SPEC-LIGHT-CLIENT-001 §4.2). 404 while the node has none.
+pub(super) async fn handle_light_client_attestation_latest(
+    State(state): State<SharedLiveNodeState>,
+) -> Response {
+    let guard = state.lock().await;
+    let fork_digest = *guard.state.fork_digest().as_bytes();
+    let found = guard
+        .light_client_pool
+        .latest_with_quorum()
+        .map(|entry| light_client_attestation_json(entry, fork_digest));
+    drop(guard);
+    light_client_attestation_response(found)
+}
+
+/// GET /v1/light-client/attestations/:height — what the node holds for the
+/// header at `height`: the signatures gathered so far, and whether they are
+/// a quorum. Only recent heights are kept; older ones answer 404.
+pub(super) async fn handle_light_client_attestation(
+    AxumPath(height): AxumPath<u64>,
+    State(state): State<SharedLiveNodeState>,
+) -> Response {
+    let guard = state.lock().await;
+    let fork_digest = *guard.state.fork_digest().as_bytes();
+    let found = guard
+        .light_client_pool
+        .at(height)
+        .map(|entry| light_client_attestation_json(entry, fork_digest));
+    drop(guard);
+    light_client_attestation_response(found)
+}
+
+fn light_client_attestation_response(found: Option<serde_json::Value>) -> Response {
+    match found {
+        Some(body) => (StatusCode::OK, Json(body)).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "error": "no light-client attestation is kept for this height"
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// One header with the committee signatures the node verified. Everything a
+/// verifier needs is here but the trust in the committee: the keys listed
+/// are the ones this node read in its own state.
+pub(super) fn light_client_attestation_json(
+    entry: &pqc_consensus::light_client::HeaderSignatures,
+    fork_digest: [u8; 4],
+) -> serde_json::Value {
+    let header = &entry.header;
+    serde_json::json!({
+        "height": header.height,
+        "epoch": header.epoch,
+        "fork_digest": hex::encode(fork_digest),
+        "header_root": hex::encode(entry.header_root),
+        "header": {
+            "header_version": header.header_version,
+            "height": header.height,
+            "prev_hash": hex::encode(header.prev_hash),
+            "state_root": hex::encode(header.state_root),
+            "tx_root": hex::encode(header.tx_root),
+            "extension_root": hex::encode(header.extension_root),
+            "epoch": header.epoch,
+        },
+        "committee": entry.committee.iter().enumerate().map(|(index, member)| serde_json::json!({
+            "committee_index": index,
+            "alg_id": member.alg_id.as_u16(),
+            "public_key": hex::encode(&member.public_key),
+        })).collect::<Vec<_>>(),
+        "quorum": pqc_consensus::light_client::quorum_for(entry.committee.len()),
+        "signatures": entry.signatures.len(),
+        "has_quorum": entry.has_quorum(),
+        // The attestation as it travels (CBOR, SPEC-LIGHT-CLIENT-001 §4.3),
+        // with every signature gathered so far.
+        "attestation": hex::encode(entry.attestation().encode()),
+    })
+}
+
 /// GET /v1/attestations/:id — returns an attestation record by ID.
 /// Used by both the block explorer and the notary verify endpoint.
 pub(super) async fn handle_attestation(
@@ -969,6 +1051,13 @@ pub(super) async fn handle_account_nonce(
             Json(serde_json::json!({
                 "address": address_hex,
                 "nonce": account.nonce,
+                // A transaction of the account waits in this node's pool
+                // under the current nonce: a wallet that signs another one
+                // now would take its place or lose to it (TASK-257).
+                "tx_pending": guard
+                    .mempool
+                    .pending_for_slot(&address.0, account.nonce)
+                    .is_some(),
                 "balance": account.balance.to_string(),
                 // 0 = keyless (created by a transfer, not yet claimed with
                 // `vault_create`): it can receive but not sign.

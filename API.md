@@ -52,6 +52,8 @@ Runtime router (`pqcd devnet-serve`), always on:
 | GET | `/v1/governance/parameters` | what governance can change, at the tip (from v0.16.0) |
 | GET | `/v1/attestations/{id}` | finalized attestation record |
 | GET | `/v1/evidence/{attestation_id}` | evidence file of an attestation, verifiable offline (node runtime only; 403 on a node with `expose_token_state` off) |
+| GET | `/v1/light-client/attestations/latest` | the most recent header signed by a quorum of its sync committee, with the signatures (node runtime only; from v0.20.0) |
+| GET | `/v1/light-client/attestations/{height}` | the sync-committee signatures the node holds for the header at `height`, quorum or not (last 128 heights) |
 | GET | `/v/{attestation_id}` | HTML: the verification page a printed QR opens ([specs/print-qr.md](specs/print-qr.md)) (node runtime only) |
 | GET | `/v1/proofs/{anchor_id}` | proof anchor (`anchor_id` = tx hash hex) |
 | GET | `/v1/validators` | validator set with `peer_id_hex` |
@@ -241,6 +243,7 @@ Returns account state by address (hex-encoded 32-byte address, 64 chars).
   "address": "64-hex-chars",
   "balance": 49900,
   "nonce": 2,
+  "tx_pending": false,
   "keys": 1,
   "key_list": [
     { "alg_id": 2, "key_version": 1, "valid_from_height": 0, "status": "active", "allowed_tx_types": 4294967295 }
@@ -251,7 +254,11 @@ Returns account state by address (hex-encoded 32-byte address, 64 chars).
 `keys` is the number of keys on the account; `0` means a keyless account (it can receive
 funds but cannot sign, see ADR-073). `key_list` (since v0.4.0) describes each key — algorithm,
 version, activation height, status, permission mask — without the key material: a wallet reads
-it to pick the next free `key_version` and to find its SLH-DSA co-signing key (ADR-074). Returns `400` for malformed address, `404` if not found.
+it to pick the next free `key_version` and to find its SLH-DSA co-signing key (ADR-074). `tx_pending`
+(since v0.20.0) is `true` while this node holds a transaction of the account that waits for a block
+under the account's current nonce: a second transaction signed with the same nonce would take its
+place or lose to it, so a wallet waits until it is `false` (`pqcd wallet` does). It says nothing
+about which transaction waits. Returns `400` for malformed address, `404` if not found.
 
 ### GET /v1/evidence/{attestation_id}
 
@@ -270,6 +277,27 @@ The evidence file of an attestation (`viper-evidence-v1`, [specs/evidence.md](sp
 The state block of the file is the tip at the time of the request: the status in it is as of that block. `GET /v1/status` carries `evidence: { available, index_contiguous_from_genesis, index_height, validator_set_changes, gap_reason }`.
 
 **External anchors.** When the node has anchored the window of the attestation's block outside the chain (ADR-081), the file has an `anchors` object: `{ first_height, last_height, path, ots: [{ calendar, proof }], tsa: [{ url, token }] }` — the window, the Merkle path from the block to the window root, OpenTimestamps proofs (standard `.ots` bytes, hex) and RFC 3161 time-stamps (DER, hex). A window is anchored after its last block and an OpenTimestamps proof completes hours later, so the section appears, and improves, over time: ask again. `GET /v1/status` carries `anchors: { enabled, window_blocks, windows, last_window: { first_height, last_height } | null, ots_pending, ots_complete, tsa_tokens, last_run_unix, last_error }`; the three counts are null on a node that does not anchor. These are not the on-chain proof anchors of `/v1/proofs/{anchor_id}`.
+
+### GET /v1/light-client/attestations/latest, /v1/light-client/attestations/{height}
+
+Headers for light clients (SPEC-LIGHT-CLIENT-001, ADR-094; from v0.20.0, node runtime only). After every block each validator signs the block's compact header; the node verifies the signatures that reach it on gossip, keeps them for the last 128 heights and hands them out as one attestation. `latest` is the highest header for which it holds a quorum; `{height}` is whatever it holds for that height, which may still be short of the quorum for the newest block.
+
+```json
+{
+  "height": 17456,
+  "epoch": 174,
+  "fork_digest": "49a43db8",
+  "header_root": "64-hex-chars",
+  "header": { "header_version": 7, "height": 17456, "prev_hash": "…", "state_root": "…", "tx_root": "…", "extension_root": "…", "epoch": 174 },
+  "committee": [ { "committee_index": 0, "alg_id": 48, "public_key": "hex" } ],
+  "quorum": 3,
+  "signatures": 4,
+  "has_quorum": true,
+  "attestation": "hex of the CBOR attestation (SPEC-LIGHT-CLIENT-001 §4.3)"
+}
+```
+
+`quorum` is all the committee but the `f` a BFT set of that size tolerates (3 of 4, 11 of 16). The header, the committee and the attestation are checked together with `pqc_light_client::verify_quorum`. **The committee keys are the ones this node reads in its own state**: the check proves that those keys signed that header, so a client compares them with keys it already trusts (KNOWN-ISSUES D-06). The signatures are kept in memory: after a restart the node answers 404 until the next blocks. `404` when nothing is kept for the height, or no header has a quorum yet.
 
 ### GET /v/{attestation_id}
 

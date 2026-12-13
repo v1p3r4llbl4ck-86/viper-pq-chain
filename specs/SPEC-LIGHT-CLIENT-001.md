@@ -85,7 +85,7 @@ The selection algorithm MUST satisfy:
 - **Determinism**: any two honest nodes that observe the same `(epoch, state_root, active_validator_set)` produce byte-identical committee index lists.
 - **Stake-proportional sampling**: in the limit of many epochs, each validator appears in the committee at a frequency proportional to its voting power.
 - **Distinctness**: the 16 committee indices are pairwise distinct.
-- **Total-set fallback**: if the active set has fewer than 16 members, the committee is the entire active set in stake-sorted order; quorum (§4) becomes `⌈2/3 × |committee|⌉ + 1`.
+- **Total-set fallback**: if the active set has fewer than 16 members, the committee is the entire active set in stake-sorted order; quorum (§4.1) is all but `⌊(|committee| − 1) / 3⌋` members.
 
 ---
 
@@ -155,6 +155,14 @@ SYNC_COMMITTEE_QUORUM = 2 × floor((SYNC_COMMITTEE_SIZE - 1) / 3) + 1
 
 distinct committee members sign the same preimage. The 11-of-16 quorum (~69%) mirrors the BFT `2f + 1` threshold used in SPEC-CONSENSUS-001 §10 (where `f` is the maximum tolerated Byzantine count). A light verifier that observes < 11 signatures MUST reject the attestation.
 
+For a committee of fewer than 16 members (§2.3 total-set fallback) the threshold is the same rule written for any size `n`:
+
+```
+quorum(n) = n − floor((n − 1) / 3)        (11 for 16, 3 for 4, 5 for 7, n for n ≤ 3)
+```
+
+that is, all members but the `f` a BFT set of `n` tolerates: the number of commit signatures that finalizes a block under the same set. Earlier revisions of this document gave `⌈2/3 × n⌉ + 1` for the fallback, which is 12 for 16 and every member for 4: it disagreed with the rule above for the full committee and stopped light clients whenever one validator of four was away. Corrected in v0.20.0 (ADR-094); the function is `pqc_light_client::quorum_for`.
+
 ### 4.2 Aggregator Role
 
 For each finalized block, any committee member MAY act as **aggregator**:
@@ -162,6 +170,8 @@ For each finalized block, any committee member MAY act as **aggregator**:
 1. Listen on the gossip topic (§5) for individual signatures matching the block's compact-header preimage.
 2. Collect ≥ 11 distinct, validly-signed `(committee_index, signature)` pairs.
 3. Publish a `LightClientAttestation` envelope on the same topic.
+
+**Every node gathers (v0.20.0, ADR-094).** A node keeps, for the last 128 heights, the signatures it verified on the topic and its own, by committee index, and hands them out over HTTP as one attestation: `GET /v1/light-client/attestations/latest` (the highest header with a quorum) and `GET /v1/light-client/attestations/{height}` (what it holds for that height, quorum or not). The answer carries the compact header, the committee keys as the node reads them in its state, and the attestation in the wire format of §4.3. Nothing is re-published on gossip: the single signatures already travel there, and a second envelope with the same signatures would only add traffic. What is kept is in memory and starts empty at every restart; a height older than the last 128 is asked for through the evidence file of a transaction in it (specs/evidence.md), which carries the commit signatures of the same validators.
 
 The aggregator role is permissionless and unrewarded at launch (rewards are deferred to the SDK milestone). Multiple aggregators MAY publish for the same block; the gossip layer's IDONTWANT suppresses duplicates.
 
@@ -261,7 +271,7 @@ The active set at genesis is the genesis validator set (SPEC-VAL-001 §5.1). At 
 
 ### 7.2 Boundary Conditions at Launch
 
-- **Active set < 16 members**: §2.2 fallback applies — the committee is the full active set, quorum becomes `⌈2/3 × |committee|⌉ + 1`. This protects against unexpected validator-set contraction (mass jailing, network partition) without halting the light-client protocol.
+- **Active set < 16 members**: §2.2 fallback applies — the committee is the full active set, quorum is all but `⌊(|committee| − 1) / 3⌋` members (§4.1): 3 of 4, 5 of 7, every member for three or fewer. This protects against unexpected validator-set contraction (mass jailing, network partition) without halting the light-client protocol.
 - **No aggregator publishes for an epoch**: the gossip topic carries individual signatures only; archival nodes (SPEC-ARCHIVAL-001) MAY persist these for future SDK consumption. The protocol does not fail if no aggregated attestation is published — the per-signature stream is sufficient material for a future verifier.
 
 ### 7.3 SDK Milestone (Out of Scope for This Spec)
