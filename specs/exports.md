@@ -246,7 +246,7 @@ in the file.
     "name"?: <name>,
     "digest": { "sha-256": hex(sha256), <fingerprint_alg>: hex(fingerprint) },
     "attestation": {
-      "id": hex(attestation_id), "network": chain_id, "forkDigest": hex(fork_digest),
+      "attestationId": hex(attestation_id), "network": chain_id, "forkDigest": hex(fork_digest),
       "attester": hex(attester),
       "blockHeight": block_height, "blockHash": hex(block_hash), "blockTime": <block_time>,
       "status": "active", "statusAsOfHeight": state_height, "statusAsOfTime": <state_time>,
@@ -273,6 +273,11 @@ The first context is the one of the data model. The terms it does not define
 (`ViperAttestationCredential`, `AttestedDocument`, `digest`, `attestation`, ...) expand under the
 vocabulary of the second, inline context. That IRI is a name; this document defines the terms and
 nothing is served at that address. A JSON-LD processor needs no other context than the W3C one.
+
+The attestation is named by `attestationId`, not by `id`: under the W3C context `id` is `@id`,
+whose value must be an IRI, and a bare hex string is none. Credentials written up to v0.20.0 used
+`id` there; a JSON-LD processor in safe mode refuses them, and `pqcd export verify` still accepts
+them (step 7 rebuilds the older shape when the file has it).
 
 There is no `credentialStatus`: see "What a credential establishes".
 
@@ -476,5 +481,14 @@ pqcd export verify <dir> --package <package> [--root <dir>] [...]
 - `crates/pqcd/tests/renew_e2e.rs`: with the binary and a node, a package exported in the three
   formats (the records with a local time-stamping authority), verified, tampered with, and
   refused to another wallet.
+- Interoperability of a credential: `tools/vc-interop/run.sh` checks an exported file with
+  software of other people only. `veraison/go-cose` v1.3.0 parses the `COSE_Sign1` and the Go
+  standard library (`crypto/mldsa`, Go 1.27) verifies the ML-DSA-65 signature under algorithm
+  -49; `@digitalbazaar/vc` 7.3.0 applies the rules of the data model and `jsonld` 9.0.0 expands
+  and canonicalises the payload in safe mode. Run on 2026-12-13 against a credential of
+  `viper-testnet-7`: signature accepted, one changed byte refused, `kid` equal to the COSE Key
+  Thumbprint and `issuer` to the JWK Thumbprint computed independently. No single program of
+  other people verifies `application/vc+cose` with ML-DSA end to end today: the check is these
+  two halves.
 - Interoperability: an exported record is validated with Bouncy Castle (`ERSEvidenceRecord`):
   see ADR-083 for what was run.

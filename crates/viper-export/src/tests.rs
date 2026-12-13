@@ -311,7 +311,10 @@ fn a_credential_has_the_shape_the_standards_ask_and_verifies() {
     );
     let attestation = &subject["attestation"];
     let evidence = good();
-    assert_eq!(attestation["id"], hex::encode(&evidence.attestation_id.0));
+    assert_eq!(
+        attestation["attestationId"],
+        hex::encode(&evidence.attestation_id.0)
+    );
     assert_eq!(attestation["network"], "viper-evidence-test");
     assert_eq!(attestation["blockHeight"], INCLUSION_HEIGHT);
     assert_eq!(
@@ -392,6 +395,43 @@ fn a_credential_changed_by_one_byte_is_refused_and_the_reason_is_named() {
     longer.push(0);
     let (check, _) = check_of(vc::verify(&longer, None, &options()));
     assert_eq!(check, "cose.encoding");
+}
+
+/// `id` is `@id` under the W3C context, and a bare hex string is no IRI: a
+/// strict JSON-LD processor refuses the credential. The attestation is named
+/// by `attestationId`; a file written before that still verifies.
+#[test]
+fn the_attestation_is_named_by_a_plain_member_and_older_credentials_still_verify() {
+    let dir = TempDir::new("vc-attestation-id");
+    let source = source_of(&dir, 1);
+    let data = vc::export(&source, &attester()).unwrap();
+    let message = cose::parse_sign1(&data).unwrap();
+    let credential: serde_json::Value = serde_json::from_slice(&message.payload).unwrap();
+    let attestation = credential["credentialSubject"]["attestation"]
+        .as_object()
+        .unwrap();
+    assert!(attestation.get("id").is_none());
+    let id = attestation["attestationId"].clone();
+    assert_eq!(id, hex::encode(&good().attestation_id.0));
+
+    // The shape written up to v0.20.0.
+    let mut older = credential.clone();
+    let object = older["credentialSubject"]["attestation"]
+        .as_object_mut()
+        .unwrap();
+    object.remove("attestationId");
+    object.insert("id".into(), id.clone());
+    vc::verify(&sign_credential(&attester(), &older), None, &options()).unwrap();
+
+    // Both names at once are neither shape.
+    let mut both = credential;
+    both["credentialSubject"]["attestation"]["id"] = id;
+    let (check, _) = check_of(vc::verify(
+        &sign_credential(&attester(), &both),
+        None,
+        &options(),
+    ));
+    assert_eq!(check, "vc.claims");
 }
 
 /// A credential over `payload`, with the header `vc::export` writes.

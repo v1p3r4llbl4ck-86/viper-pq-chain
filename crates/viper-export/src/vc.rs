@@ -96,7 +96,7 @@ pub fn credential(
     evidence_bytes: &[u8],
 ) -> Value {
     let mut attestation = json!({
-        "id": facts.attestation_id,
+        "attestationId": facts.attestation_id,
         "network": facts.chain_id,
         "forkDigest": facts.fork_digest,
         "attester": facts.attester,
@@ -289,7 +289,7 @@ pub fn verify(
     let name = stated
         .pointer("/credentialSubject/name")
         .and_then(Value::as_str);
-    let shown = credential(
+    let mut shown = credential(
         facts,
         &opened.report,
         cose_alg,
@@ -297,6 +297,22 @@ pub fn verify(
         name,
         &evidence_bytes,
     );
+    // Credentials written up to v0.20.0 name the attestation `id`. That
+    // member is `@id` under the W3C context and a bare hex string is no
+    // IRI, so it became `attestationId`; the older files still verify.
+    if stated
+        .pointer("/credentialSubject/attestation/id")
+        .is_some()
+    {
+        if let Some(attestation) = shown
+            .pointer_mut("/credentialSubject/attestation")
+            .and_then(Value::as_object_mut)
+        {
+            if let Some(id) = attestation.remove("attestationId") {
+                attestation.insert("id".into(), id);
+            }
+        }
+    }
     if let Some(difference) = json_difference(&stated, &shown, "") {
         return fail(CLAIMS, difference);
     }

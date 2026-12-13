@@ -148,6 +148,30 @@ non-validating nodes first and can be admitted as validators.
 
 ---
 
+## Next — from a tool for engineers to something an archive adopts
+
+Whoever keeps signed documents for decades has three problems: signatures
+expire, the provider may disappear, and a quantum computer breaks the
+signatures of today. The chain answers the three; what follows is what
+stands between that and a person who is not an engineer. In this order:
+
+1. **Proofs other people's software accepts.** One named program of other
+   people for each exported format. Evidence record: Bouncy Castle. W3C
+   credential: `veraison/go-cose` + Go `crypto/mldsa` for the signature,
+   `@digitalbazaar/vc` + `jsonld` for the data model (TASK-262, done).
+   SCITT: no receipt yet (R-23 a).
+2. **Where the documents are.** `pqcd` for Windows and macOS in the signed
+   release, with an installer (TASK-263). Sealing from a browser comes
+   after: it needs keys and an opened account in the browser, which
+   verifying does not.
+3. **A folder that seals and renews itself** (TASK-264): renewal before a
+   signature or an algorithm weakens, the whole history in one record.
+4. **Validators of independent parties** (TASK-265). The code is there; the
+   operators are not.
+
+This layer adds to qualified preservation and time-stamps; it does not
+replace them.
+
 ## Later
 
 Open items with a reference; none is scheduled.
@@ -165,9 +189,10 @@ Open items with a reference; none is scheduled.
 - **HSM-backed consensus signing**: cloud and hardware backends for the
   `CommitSigner` trait in `pqc-hsm`; automatic key rotation follows,
   not precedes, the HSM.
-- **Light-client sync committee in production** (SPEC-LIGHT-CLIENT-001,
-  ADR-068): nodes publishing sync-committee attestations so a client
-  can verify headers without the node core.
+- **Light client that follows the validator set** (SPEC-LIGHT-CLIENT-001,
+  ADR-068, D-06): since v0.20.0 every node serves the signed headers with
+  their quorum; a client that tracks committee changes by itself is still
+  to write.
 - **Cold-sync replay gate on real history** (follow-up): run the
   replay-equivalence check against exported testnet history, not only
   the synthetic pin vector.

@@ -10,6 +10,15 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+- **A credential exported by `pqcd export vc` is now accepted by a strict JSON-LD processor**
+  (TASK-262). The attestation was named by `id`, which is `@id` under the W3C context: a bare hex
+  string there is no IRI, and `jsonld` in safe mode refused the credential. The member is now
+  `attestationId`. `pqcd export verify` accepts both shapes; a file exported before this must be
+  exported again to pass a strict processor.
+- **`tools/vc-interop/`**: an exported credential checked with software of other people only
+  (`veraison/go-cose` and Go's `crypto/mldsa` for the signature, `@digitalbazaar/vc` and `jsonld`
+  for the data model). `specs/exports.md` says what was run and what it does not show.
+
 ### 0.20.0 — headers for light clients; two commands in a row no longer take each other's place (2026-12-13)
 
 No consensus rule changes; nodes on v0.18.1 and v0.19.0 keep working.

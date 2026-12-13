@@ -1,0 +1,10 @@
+{
+  "name": "vc-interop",
+  "private": true,
+  "type": "module",
+  "description": "Checks a credential exported by pqcd with software of other people",
+  "dependencies": {
+    "@digitalbazaar/vc": "7.3.0",
+    "jsonld": "9.0.0"
+  }
+}
