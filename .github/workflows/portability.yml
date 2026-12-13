@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BUSL-1.1
+# TASK-263: does `pqcd` build outside Linux? This workflow answers with facts
+# and gates nothing: it runs when this file changes or by hand, and a red job
+# here is a finding, not a broken build. The release still ships
+# linux-x86_64 only.
+name: portability
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/portability.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: pqcd on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: 1.92.0
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - name: NASM (aws-lc on Windows)
+        if: runner.os == 'Windows'
+        run: choco install nasm -y --no-progress
+      - name: build pqcd
+        run: cargo build --locked -p pqcd --features hybrid-kem-tls
+      - name: the binary answers
+        shell: bash
+        env:
+          VIPER_AUDIT_LOG_DIR: ${{ runner.temp }}/audit
+        run: |
+          bin="${CARGO_TARGET_DIR:-target}/debug/pqcd"
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" version
+      - name: tests of the parts a desktop needs
+        run: cargo test --locked -p viper-evidence -p viper-export -p pqc-keystore
