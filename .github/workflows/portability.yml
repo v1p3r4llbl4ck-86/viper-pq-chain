@@ -38,7 +38,23 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install nasm -y --no-progress
       - name: build pqcd
-        run: cargo build --locked -p pqcd --features hybrid-kem-tls
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --locked -p pqcd --features hybrid-kem-tls 2>&1 | tee build.log
+      # The log of a job needs a login; an annotation does not. What stopped
+      # the build is said where anyone can read it.
+      - name: what stopped the build
+        if: failure()
+        shell: bash
+        run: |
+          grep -nE '^(error|warning: build failed)|panicked|could not|not found|failed to run|is not recognized' build.log \
+            | head -12 | while IFS= read -r line; do echo "::error::${line:0:900}"; done
+          n=$(grep -n -m1 -E '^error' build.log | cut -d: -f1)
+          if [ -n "$n" ]; then
+            body=$(sed -n "$((n>12?n-12:1)),$((n+40))p" build.log | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=first error with context::${body:0:6000}"
+          fi
       - name: the binary answers
         shell: bash
         env:
