@@ -10,6 +10,11 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+- **External anchors are off on `viper-testnet-7`** (2026-12-14). The public node no longer sends
+  the digest of each window of blocks to OpenTimestamps and to an RFC 3161 authority: the network
+  is presented on its own signatures. The 31 windows anchored until then stay in the evidence
+  files that cover them; the code (ADR-081) is unchanged and remains off by default.
+
 - **A credential exported by `pqcd export vc` is now accepted by a strict JSON-LD processor**
   (TASK-262). The attestation was named by `id`, which is `@id` under the W3C context: a bare hex
   string there is no IRI, and `jsonld` in safe mode refused the credential. The member is now
