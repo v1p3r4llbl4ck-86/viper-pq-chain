@@ -26,6 +26,7 @@
 //! seed is ever in an answer.
 
 mod api;
+mod first_run;
 mod guard;
 mod page;
 mod plain;
@@ -42,7 +43,7 @@ use tokio::sync::Mutex;
 use super::wallet::long_term::{flag_value, Node, PreparedAttestation};
 
 pub const GUI_USAGE: &str = "Usage:
-  pqcd gui [<keystore>] [--node <url>] [--faucet <url>] [--port <n>] [--no-open]
+  pqcd gui [<keystore>] [--node <url>] [--faucet <url>] [--port <n>] [--no-open] [--no-setup]
            [--max-upload-mib <n>] [--wait-secs <n>] [--base-url <url>]
            [--genesis <genesis.json>] [--evidence-dir <dir>]
 
@@ -52,6 +53,8 @@ this program on 127.0.0.1 only, and only while it runs: Ctrl-C stops it.
 
   <keystore>        the wallet that seals (made with `pqcd wallet create`).
                     Left out: the only keystore under ~/.viper/keystore/.
+                    With none there, and a person at the terminal, the
+                    program offers to make one before the page opens.
                     Without a wallet the page verifies and does not seal.
   --node            the node to talk to. Left out: the public node of the
                     network of the wallet, when this build knows it
@@ -59,6 +62,7 @@ this program on 127.0.0.1 only, and only while it runs: Ctrl-C stops it.
                     that network, when this build knows it
   --port            the port to listen on (default: a free one)
   --no-open         do not open the browser; the address is printed
+  --no-setup        do not offer to make a wallet when there is none
   --max-upload-mib  the largest file the page may send (default 512)
   --wait-secs       how long to wait for a block (default 120)
   --base-url        where the verification page of the network lives, for the
@@ -83,6 +87,8 @@ pub(crate) struct GuiConfig {
     pub(crate) faucet: Option<String>,
     pub(crate) port: u16,
     pub(crate) open: bool,
+    /// Offer to make a wallet when there is none.
+    pub(crate) setup: bool,
     pub(crate) max_upload: u64,
     pub(crate) wait_secs: u64,
     pub(crate) base_url: Option<String>,
@@ -98,6 +104,7 @@ impl Default for GuiConfig {
             faucet: None,
             port: 0,
             open: true,
+            setup: true,
             max_upload: DEFAULT_MAX_UPLOAD_MIB * 1024 * 1024,
             wait_secs: DEFAULT_WAIT_SECS,
             base_url: None,
@@ -116,6 +123,11 @@ pub(crate) fn parse_args(args: &[String]) -> Result<GuiConfig> {
         match arg {
             "--no-open" => {
                 config.open = false;
+                i += 1;
+                continue;
+            }
+            "--no-setup" => {
+                config.setup = false;
                 i += 1;
                 continue;
             }
@@ -505,6 +517,11 @@ pub async fn cmd_gui(args: &[String]) -> Result<()> {
     let mut config = parse_args(args)?;
     if config.keystore.is_none() {
         config.keystore = default_keystore()?;
+    }
+    // No wallet on this computer and a person at the terminal: make one
+    // with them, here, before the page opens (first_run.rs).
+    if config.keystore.is_none() && config.setup {
+        config.keystore = first_run::first_run()?;
     }
     let open = config.open;
     // Loopback only: the page is for the person at this computer.

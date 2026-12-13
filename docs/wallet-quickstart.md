@@ -125,7 +125,7 @@ and send the transaction to it (`--node http://127.0.0.1:26657`): it validates i
 to the validator and applies it when the block arrives.
 
 ```text
-DEBUG pqc_tx::validate: transaction validated tx_hash=… sender=… msg_type=TokenTransfer fee=30000
+DEBUG pqc_tx::validate: transaction validated tx_hash=… sender=… msg_type=TokenTransfer fee=7500
 DEBUG pqc_mempool::admission: tx admitted tx_hash=… sender=… pool_depth=1
 DEBUG pqc_state::apply::transfer: token_transfer applied sender=… recipient=… amount=1000000
  INFO pqcd::devnet::consensus_loops: block produced and committed height=… included=1 skipped=0

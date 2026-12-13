@@ -210,6 +210,14 @@ fn plain_attestation_verifies() {
         verify(&evidence, &with_file).unwrap_err().check,
         Check::DocumentFingerprint
     );
+    let hashed = VerifyOptions {
+        document: Some(DocumentCheck::Hashed(crate::DocumentHasher::new().finish())),
+        ..options()
+    };
+    assert_eq!(
+        verify(&evidence, &hashed).unwrap_err().check,
+        Check::DocumentFingerprint
+    );
 }
 
 #[test]
@@ -233,6 +241,28 @@ fn long_term_attestation_without_batch_matches_a_document() {
     let report = verify(&evidence, &with_file).expect("the document is the one attested");
     assert!(report.document_matched);
     assert!(report.render_text().contains("local document: matches"));
+
+    // The same document given as bytes fed in pieces, without a file system
+    // (the WebAssembly verifier), and another document.
+    let hashed = |pieces: &[&[u8]]| {
+        let mut hasher = crate::DocumentHasher::new();
+        for piece in pieces {
+            hasher.update(piece);
+        }
+        VerifyOptions {
+            document: Some(DocumentCheck::Hashed(hasher.finish())),
+            ..options()
+        }
+    };
+    assert!(
+        verify(&evidence, &hashed(&[b"", b"a"]))
+            .unwrap()
+            .document_matched
+    );
+    assert_eq!(
+        verify(&evidence, &hashed(&[b"b"])).unwrap_err().check,
+        Check::DocumentFingerprint
+    );
 
     std::fs::write(&path, b"another document").unwrap();
     assert_eq!(

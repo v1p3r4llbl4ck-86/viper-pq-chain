@@ -95,6 +95,65 @@ pub enum DocumentCheck {
     /// A file to fingerprint with the algorithm the attestation (or the
     /// batch proof) names.
     File(PathBuf),
+    /// The document's fingerprint under each of the four hash functions,
+    /// computed before the evidence was read: for a caller that has the
+    /// bytes and no file system ([`DocumentHasher`]).
+    Hashed(DocumentFingerprints),
+}
+
+/// The fingerprints of one document under the four document hash functions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentFingerprints {
+    pub sha3_384: Vec<u8>,
+    pub sha384: Vec<u8>,
+    pub sha3_512: Vec<u8>,
+    pub sha512: Vec<u8>,
+}
+
+impl DocumentFingerprints {
+    /// The fingerprint under `alg`.
+    pub fn of(&self, alg: FingerprintAlgName) -> &[u8] {
+        match alg {
+            FingerprintAlgName::Sha3_384 => &self.sha3_384,
+            FingerprintAlgName::Sha384 => &self.sha384,
+            FingerprintAlgName::Sha3_512 => &self.sha3_512,
+            FingerprintAlgName::Sha512 => &self.sha512,
+        }
+    }
+}
+
+/// Fingerprints a document fed in pieces, under the four hash functions at
+/// once: the caller does not yet know which one the evidence names.
+#[derive(Clone, Default)]
+pub struct DocumentHasher {
+    sha3_384: sha3::Sha3_384,
+    sha384: sha2::Sha384,
+    sha3_512: sha3::Sha3_512,
+    sha512: sha2::Sha512,
+}
+
+impl DocumentHasher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn update(&mut self, chunk: &[u8]) {
+        use sha2::Digest;
+        self.sha3_384.update(chunk);
+        self.sha384.update(chunk);
+        self.sha3_512.update(chunk);
+        self.sha512.update(chunk);
+    }
+
+    pub fn finish(self) -> DocumentFingerprints {
+        use sha2::Digest;
+        DocumentFingerprints {
+            sha3_384: self.sha3_384.finalize().to_vec(),
+            sha384: self.sha384.finalize().to_vec(),
+            sha3_512: self.sha3_512.finalize().to_vec(),
+            sha512: self.sha512.finalize().to_vec(),
+        }
+    }
 }
 
 /// What to check beyond the evidence file itself.
@@ -976,6 +1035,16 @@ fn supplied_fingerprint(
             fingerprint_reader(alg, file).map(Some).map_err(|err| {
                 VerifyError::new(check, format!("failed to read {}: {err}", path.display()))
             })
+        }
+        Some(DocumentCheck::Hashed(fingerprints)) => {
+            let Some(alg) = alg else {
+                return fail(
+                    check,
+                    "this attestation carries a 32-byte content hash without naming a hash \
+                     function: give the fingerprint instead of the document",
+                );
+            };
+            Ok(Some(fingerprints.of(alg).to_vec()))
         }
     }
 }

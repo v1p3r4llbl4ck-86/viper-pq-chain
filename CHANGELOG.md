@@ -10,6 +10,25 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+### 0.19.0 — verification in a browser; the interface makes the wallet at its first start; the wallet pays the fee the node asks (2026-12-13)
+
+No consensus rule changes; nodes on v0.18.1 keep working.
+
+**An evidence file verified in a browser, with nothing to install** (ADR-092, `docs/browser-verifier.md`, `KNOWN-ISSUES.md` R-25). Until now a recipient either installed `pqcd` or trusted the page of the printed QR, which says itself that it does not check the validators' signatures or the state proof.
+
+- **Added**: crate `viper-evidence-wasm` (Apache-2.0): the offline verifier of `pqcd evidence verify` built for `wasm32-unknown-unknown` behind five C-style functions (`ve_alloc`, `ve_free`, `ve_doc_new`, `ve_doc_update`, `ve_verify`), without `wasm-bindgen`. The module has no imports: it is given nothing of the page and cannot open a connection. The randomness source the signature crates name is one that always fails. `scripts/build-verifier-wasm.sh` builds it and prints its SHA-256. Tests on a real evidence file of `viper-testnet-7` (block 16 614, rules version 7): the sealed document, another document, no document, one flipped digit of a signature, what is not an evidence file, the C interface.
+- **Added**: `viper_evidence::DocumentCheck::Hashed` and `DocumentHasher`: a document given in pieces and fingerprinted under the four document hash functions at once, for a caller with the bytes and no file system.
+- **Added**: the public page <https://agwswebconsulting.it/en/viper-pq-chain/verify/> (Italian: `/it/viper-pq-chain/verifica/`) runs the module: evidence file (or the attestation identifier, fetched from the public node), optionally the document, read 1 MiB at a time and never uploaded. The page of the printed QR that a node serves (`/v/<id>`) links to it for `viper-testnet-7`, with the identifier.
+
+**`pqcd gui` makes the wallet at its first start, and has an installer with an icon** (ADR-093, amends ADR-087; `docs/gui.md`).
+
+- **Added**: with no wallet on the computer and a person at the terminal, `pqcd gui` offers to make one in its own window before the page opens: a passphrase of at least 8 characters typed twice, the 24 words in a numbered grid, one word asked back, then the screen and its scroll-back are wiped. Nothing is saved before the word is given back. The words are never in the page (the rule of ADR-087 holds). Italian when the session's locale is Italian, English otherwise. `--no-setup` turns the offer off; without a terminal nothing is offered.
+- **Added**: `scripts/install-desktop.sh`: for the current user, without root, downloads the release, verifies the Sigstore signature of `SHA256SUMS` and the tarball, installs `pqcd` under `~/.local/share/viper/` and adds the launcher "Viper — Sigilla e verifica" to the applications menu (and to the desktop folder when there is one). `--binary <path>` installs a `pqcd` built from source, `--uninstall` removes program and launchers and leaves `~/.viper` alone. It stops with the reason on a system the release binary does not run on.
+
+**`pqcd wallet send` pays the fee the node asks.**
+
+- **Fixed**: without `--fee`, `pqcd wallet send` offered a fixed 30 000 venom, several times the minimum (about 6 500 for an ML-DSA-65 transfer on `viper-testnet-7`), and a wallet holding less than 30 000 plus the amount could not send without naming a fee by hand. The default is now the fee the node's parameters give for that transaction (`/v1/fee-market`) plus the 15 % margin the other wallet commands already use, for every signature algorithm. `--fee` is unchanged. Found by the transaction campaign of 2026-12-12.
+
 ### 0.18.1 — rules version 7 in force; three node defects found by a transaction campaign; secrets kept off the terminal (2026-12-12)
 
 **Rules version 7 is in force on `viper-testnet-7` from block 16 600** (2026-12-12 14:00:32 UTC; TASK-253 closed). Blocks up to 16 599 carry version 6, 16 600 onwards version 7; four validators of four were ready on both sides, the chain did not stop. A campaign of transactions ran across the height: 449 included in blocks 16 188–16 664, every kind the wallet offers, the refusals that must be refused, 60 transfers in a row before and 20 after. Fees differ by 1 venom at most between the two versions, inclusion takes 2 to 7 seconds in both. It found the three defects below; none is a consensus rule, a node of v0.18.0 and one of v0.18.1 build and accept the same blocks.

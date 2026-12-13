@@ -31,18 +31,31 @@ sequenza di numeri da cui il contenuto non si può ricavare.
 
 ### Come si avvia
 
-Serve una volta sola l'aiuto di chi installa il programma:
+Su un computer Linux con ambiente grafico basta un comando, una volta, da chi installa:
 
-1. installare `pqcd` (vedi il [README](../README.md));
-2. creare il portafoglio: `pqcd wallet create --network viper-testnet-7`. Il programma chiede
-   una frase segreta e mostra **24 parole da scrivere su carta**: sono l'unico modo di
-   recuperare il portafoglio. Questo passo si fa nel terminale e non nella pagina, di proposito:
-   le parole non devono passare dal browser;
-3. avviare l'interfaccia: `pqcd gui`. Si apre il browser. Se non si apre, il programma scrive
-   un indirizzo che comincia con `http://127.0.0.1:` da copiare nel browser.
+```bash
+curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/install-desktop.sh | bash
+```
 
-Dal secondo giorno basta il punto 3 (chi installa può preparare un'icona che lo esegue). Per
-chiudere: `Ctrl-C` nella finestra del programma, o chiudi quella finestra.
+Lo script scarica la release firmata, ne verifica la firma, e mette nel menu delle applicazioni
+(e sulla scrivania, se c'è) l'icona **«Viper — Sigilla e verifica»**. Non serve essere
+amministratori; `--uninstall` toglie tutto tranne portafogli e prove.
+
+Da lì in poi non si scrive più nessun comando:
+
+1. si apre l'icona: compare la finestra del programma;
+2. **la prima volta** quella finestra crea il portafoglio insieme a te: chiede una frase
+   segreta (almeno 8 caratteri), mostra **24 parole da scrivere su carta** (sono l'unico modo
+   di recuperare il portafoglio), ne richiede una per controllo e poi le cancella dallo
+   schermo. Se non le scrivi, o rinunci, non viene creato nulla. Le parole compaiono solo in
+   quella finestra e non nella pagina, di proposito: non devono passare dal browser;
+3. si apre il browser sulla pagina. Se non si apre, il programma scrive un indirizzo che
+   comincia con `http://127.0.0.1:` da copiare nel browser.
+
+Chi preferisce i comandi fa come prima: `pqcd wallet create --network viper-testnet-7`, poi
+`pqcd gui` (`--no-setup` se non vuole la proposta di creare il portafoglio).
+
+Per chiudere: chiudi la finestra del programma, o `Ctrl-C` al suo interno.
 
 Su `viper-testnet-7` non serve altro: il programma conosce il nodo pubblico, il distributore di
 monete di prova e la pagina di verifica. Su un'altra rete si indicano all'avvio: `pqcd gui
@@ -118,10 +131,13 @@ fermarsi. Non affidarle l'unica prova di qualcosa che conta.
 
 ### Limiti di questa versione
 
-- Si avvia da un terminale (o da un'icona preparata da chi installa): non c'è un programma di
-  installazione né un'applicazione per Windows o macOS; i binari pubblicati sono per Linux.
-- Il portafoglio si crea e si recupera dal terminale (`pqcd wallet create`,
-  `import-mnemonic`), non dalla pagina.
+- I binari pubblicati sono per Linux (x86_64, glibc 2.35 o successiva): l'icona e
+  l'installazione (`scripts/install-desktop.sh`) esistono solo lì. Non c'è un'applicazione per
+  Windows o macOS. Chi **riceve** un documento sigillato non ha bisogno di niente di tutto
+  questo: lo verifica da qualsiasi sistema nella
+  [pagina di verifica nel browser](browser-verifier.md).
+- Il portafoglio si crea nella finestra del programma al primo avvio, non nella pagina; si
+  recupera dalle 24 parole solo dal terminale (`pqcd wallet import-mnemonic`).
 - Un file più grande di 512 MiB va sigillato dal terminale, o alzando il limite con
   `--max-upload-mib`.
 - Il rinnovo chiede il percorso della cartella scritto a mano (un browser non può indicare al
@@ -159,18 +175,31 @@ network, a string of numbers the content cannot be worked out from.
 
 ### Starting it
 
-Once, with the help of whoever installs the program:
+On a Linux computer with a desktop one command is enough, once, by whoever installs:
 
-1. install `pqcd` (see the [README](../README.md));
-2. make the wallet: `pqcd wallet create --network viper-testnet-7`. The program asks for a
-   passphrase and shows **24 words to write on paper**: they are the only way to recover the
-   wallet. This step is done in the terminal and not in the page, on purpose: the words must
-   not pass through the browser;
-3. start the interface: `pqcd gui`. The browser opens. If it does not, the program prints an
-   address starting with `http://127.0.0.1:` to copy into the browser.
+```bash
+curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/install-desktop.sh | bash
+```
 
-From the second day step 3 is enough (the installer can prepare an icon that runs it). To
-close: `Ctrl-C` in the window of the program, or close that window.
+The script downloads the signed release, verifies its signature, and puts the icon
+**"Viper — Seal and verify"** in the applications menu (and on the desktop, when there is
+one). No administrator rights; `--uninstall` removes everything but wallets and evidence.
+
+From there on no command is typed:
+
+1. open the icon: the window of the program appears;
+2. **the first time** that window makes the wallet with you: it asks for a passphrase (at
+   least 8 characters), shows **24 words to write on paper** (the only way to recover the
+   wallet), asks one of them back as a check and then wipes them from the screen. If you do
+   not write them, or give up, nothing is made. The words appear in that window only and not
+   in the page, on purpose: they must not pass through the browser;
+3. the browser opens on the page. If it does not, the program prints an address starting with
+   `http://127.0.0.1:` to copy into the browser.
+
+Whoever prefers commands does as before: `pqcd wallet create --network viper-testnet-7`, then
+`pqcd gui` (`--no-setup` to not be offered a wallet).
+
+To close: close the window of the program, or `Ctrl-C` inside it.
 
 On `viper-testnet-7` nothing else is needed: the program knows the public node, the faucet of
 test coins and the verification page. On another network they are given at start: `pqcd gui
@@ -252,10 +281,12 @@ Do not give it the only proof of something that matters.
 
 ### Limits of this version
 
-- It is started from a terminal (or from an icon the installer prepares): there is no
-  installer and no application for Windows or macOS; the published binaries are for Linux.
-- The wallet is made and recovered from the terminal (`pqcd wallet create`,
-  `import-mnemonic`), not from the page.
+- The published binaries are for Linux (x86_64, glibc 2.35 or later): the icon and the
+  installation (`scripts/install-desktop.sh`) exist only there. There is no application for
+  Windows or macOS. Whoever **receives** a sealed document needs none of this: they verify it
+  from any system on the [verification page in the browser](browser-verifier.md).
+- The wallet is made in the window of the program at the first start, not in the page; it is
+  recovered from the 24 words from the terminal only (`pqcd wallet import-mnemonic`).
 - A file larger than 512 MiB is sealed from the terminal, or by raising the limit with
   `--max-upload-mib`.
 - Renewal asks for the path of the folder typed by hand (a browser cannot point the program at

@@ -756,6 +756,13 @@
     setText('file-sub', sub);
   }
 
+  var BROWSER_VERIFIERS = {
+    'viper-testnet-7': {
+      it: 'https://agwswebconsulting.it/it/viper-pq-chain/verifica/',
+      en: 'https://agwswebconsulting.it/en/viper-pq-chain/verify/'
+    }
+  };
+
   function renderCommands() {
     var ref = state.ref;
     if (!ref || !ref.id) {
@@ -764,6 +771,14 @@
     var link = $('evidence-link');
     link.href = '/v1/evidence/' + ref.id;
     link.setAttribute('download', ref.id + '.evidence.json');
+    // The page that runs the whole verifier (signatures, state proof) in
+    // the browser, for the networks that have one. It is not this node's.
+    var verifier = state.summary && BROWSER_VERIFIERS[state.summary.chainId];
+    if (verifier) {
+      $('browser-verify-it').href = verifier.it + '#id=' + ref.id;
+      $('browser-verify-en').href = verifier.en + '#id=' + ref.id;
+      $('browser-verify').hidden = false;
+    }
     var file = t('cmdFile');
     var url = location.origin + location.pathname + location.search;
     setText(

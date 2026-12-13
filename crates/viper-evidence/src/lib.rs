@@ -64,7 +64,8 @@ pub use report::{
 };
 pub use types::*;
 pub use verify::{
-    fingerprint_reader, parse_evidence, verify, DocumentCheck, GenesisFile, VerifyOptions,
+    fingerprint_reader, parse_evidence, verify, DocumentCheck, DocumentFingerprints,
+    DocumentHasher, GenesisFile, VerifyOptions,
 };
 
 #[cfg(test)]

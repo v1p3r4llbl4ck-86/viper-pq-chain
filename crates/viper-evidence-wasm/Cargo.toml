@@ -1,0 +1,29 @@
+[package]
+name = "viper-evidence-wasm"
+description = "The offline verifier of viper-evidence-v1 files as a WebAssembly module: verification in a browser, nothing sent anywhere"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Same rule as viper-evidence: no node core, no networking.
+viper-evidence = { path = "../viper-evidence" }
+serde_json = "1"
+
+# The verifier draws no randomness, but the signature crates it links name
+# `getrandom`, which has no source on `wasm32-unknown-unknown`. The module
+# gives them one that always fails (src/no_random.rs) instead of importing
+# one from the page: a verifier that asks its host for anything is harder
+# to trust.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true }
+getrandom02 = { package = "getrandom", version = "0.2", features = ["custom"] }
+
+[lints]
+workspace = true

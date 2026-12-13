@@ -672,7 +672,7 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
         msg_type: MsgType::TokenTransfer,
         sender: Address(sender_addr),
         nonce,
-        fee: 30000,
+        fee: 0,
         fee_tip: 0,
         gas_limit: 200,
         payload,
@@ -680,19 +680,20 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
         sig_key_version,
         signature: vec![],
     };
-    // A composite signature is in the dearest verification class and is
-    // longer: the fixed fee of an ML-DSA transfer does not always cover it.
+    // Without `--fee` the wallet pays what the node asks for a transaction
+    // of this size and signature class, plus the margin. A fixed default of
+    // 30 000 was several times the minimum, and a wallet holding less than
+    // that could not send at all without naming a fee by hand.
     if let Some(fee) = fee_override {
         unsigned_tx.fee = fee;
-    } else if alg_id == pqc_crypto::AlgId::MlDsa65EcdsaP384 {
+    } else {
         let sized = pqc_tx::codec::encode_tx(&unsigned_tx)
             .map_err(|e| anyhow::anyhow!("failed to encode tx: {e}"))?;
         unsigned_tx.fee = long_term::fee_with_margin(
             &unsigned_tx,
             sized.len() + long_term::ml_dsa_signature_len(alg_id),
             &lt_node.fee_params().await?,
-        )
-        .max(30_000);
+        );
     }
 
     let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)

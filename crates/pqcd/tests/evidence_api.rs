@@ -826,7 +826,9 @@ async fn the_page_of_a_printed_qr_is_served_under_a_strict_policy() -> Result<()
             part("<style>", "</style>")
         )));
     }
-    assert!(!page.contains("https://") && !page.contains("http://"));
+    // Nothing of another origin but the two links to the browser verifier.
+    let bare = pqcd::print::page::without_outbound_links(&page);
+    assert!(!bare.contains("https://") && !bare.contains("http://"));
 
     // The language follows the browser; an upper-case id is the same id.
     let resp = client

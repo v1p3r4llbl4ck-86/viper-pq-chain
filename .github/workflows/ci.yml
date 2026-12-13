@@ -96,6 +96,24 @@ jobs:
         # pqc-hsm's softhsm feature needs libsofthsm2 on the host: it has its own job below.
         run: cargo test --workspace --exclude pqc-hsm --all-features --no-fail-fast -- --test-threads=1
 
+  verifier-wasm:
+    name: evidence verifier as WebAssembly (no imports)
+    needs: docs
+    if: needs.docs.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: wasm
+      - run: scripts/build-verifier-wasm.sh "$RUNNER_TEMP/verifier"
+      - run: node tools/verifier-wasm/check.mjs "$RUNNER_TEMP/verifier/viper-evidence.wasm"
+
   softhsm:
     name: pqc-hsm against SoftHSM
     needs: docs

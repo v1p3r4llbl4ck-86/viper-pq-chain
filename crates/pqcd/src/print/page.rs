@@ -17,6 +17,22 @@ const STYLE: &str = include_str!("page/verify.css");
 /// The script of the page. Its first half is pure functions that
 /// `tools/print-qr/test-verify-js.mjs` runs under Node.
 pub const SCRIPT: &str = include_str!("page/verify.js");
+
+/// The only addresses of another origin the page names: the pages that
+/// verify a seal in the browser. They are links the reader may follow, never
+/// something the page loads (the policy forbids every load but `'self'`).
+pub const OUTBOUND_LINKS: [&str; 2] = [
+    "https://agwswebconsulting.it/it/viper-pq-chain/verifica/",
+    "https://agwswebconsulting.it/en/viper-pq-chain/verify/",
+];
+
+/// The page with its [`OUTBOUND_LINKS`] taken out, for the checks that no
+/// other absolute address is left in it.
+pub fn without_outbound_links(page: &str) -> String {
+    OUTBOUND_LINKS
+        .iter()
+        .fold(page.to_owned(), |text, link| text.replace(link, ""))
+}
 const BODY_OK: &str = include_str!("page/body-ok.html");
 const BODY_NOT_FOUND: &str = include_str!("page/body-notfound.html");
 const BODY_BAD_ID: &str = include_str!("page/body-badid.html");
@@ -161,8 +177,15 @@ mod tests {
     #[test]
     fn the_page_loads_nothing_from_elsewhere() {
         let page = render(View::Attestation, Lang::It);
-        // No address of another origin anywhere but the XML namespace of
-        // nothing: the SVG icons are inline HTML and need none.
+        // Each outbound link is named once, in the script, and is only ever
+        // the target of a link the reader follows.
+        for link in OUTBOUND_LINKS {
+            assert_eq!(SCRIPT.matches(link).count(), 1, "{link}");
+        }
+        assert!(!SCRIPT.contains("fetch(\"http") && !SCRIPT.contains("fetch('http"));
+        let page = without_outbound_links(&page);
+        // No other address of another origin anywhere: the SVG icons are
+        // inline HTML and need no XML namespace.
         for needle in [
             "http://", "https://", "//cdn", "<link", "<img", "<iframe", "@import", "url(",
         ] {

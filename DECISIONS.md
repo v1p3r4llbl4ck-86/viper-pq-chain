@@ -4668,3 +4668,76 @@ on `viper-testnet-7` with a throwaway wallet (block 16 113, attestation
 offline: 11 of 11 objects, the five reports among them, each report read again and shown as
 that instance's answer of that day; one byte changed in a copy of a report is `CHANGED` and
 `report NOT REPRODUCED`.
+
+---
+
+## ADR-092 - The Evidence Verifier As A WebAssembly Module With No Imports
+
+**Date:** 2026-12-13 · **Status:** Accepted · Follows ADR-068 (crate boundary), ADR-070 (licence map), ADR-084/085 (printed QR) · No consensus rule changes, no change to the evidence format. New crate `viper-evidence-wasm` (Apache-2.0); `viper-evidence` gains `DocumentCheck::Hashed` and `DocumentHasher`.
+
+### Context
+
+A person who receives a sealed document could verify it in two ways: install `pqcd` and run
+`pqcd evidence verify`, or open the page of the printed QR, which compares fingerprints and
+says in its own words that it does **not** check the signatures of the validators or the state
+proof. The first asks a recipient to install a program built for Linux; the second trusts the
+node. The verifier itself (`viper-evidence`) was written to be buildable without the node
+(ADR-068) and depends on pure-Rust cryptography only.
+
+### Decision
+
+1. `viper-evidence` builds for `wasm32-unknown-unknown` behind a crate of its own,
+   `viper-evidence-wasm`, with a C-style interface of five functions and no generated glue
+   (no `wasm-bindgen`): fewer dependencies in the path a verifier has to trust.
+2. The module imports nothing. The signature crates name `getrandom`; the module registers a
+   source that always fails instead of importing one from the page. A test of the site and
+   `docs/browser-verifier.md` state the property (`WebAssembly.Module.imports` is empty).
+3. A document is fingerprinted in pieces under the four document hash functions at once
+   (`DocumentHasher`), because the caller does not know which one the evidence names before
+   the evidence is read, and must not hold a large file whole.
+4. The page that runs the module is published outside the node, on the project site; the page
+   of the printed QR links to it for the networks that have one (`BROWSER_VERIFIERS` in
+   `verify.js`). The node does not serve the module: a node that served both the facts and
+   their verifier would be verifying itself.
+
+### Consequences
+
+- Verification by a recipient needs a browser and nothing else, on any operating system.
+- The trust moved, not vanished: a page is code sent at every visit (`docs/browser-verifier.md`,
+  "Limits"). The command stays the reference.
+- The build is not yet reproducible across toolchains; the digest the page shows identifies
+  the published file, not its source. Open as R-25 in `KNOWN-ISSUES.md`.
+
+---
+
+## ADR-093 - The First Run Of `pqcd gui` Makes The Wallet In The Program's Window
+
+**Date:** 2026-12-13 · **Status:** Accepted · Amends ADR-087 (the interface) · No consensus rule changes. New flag `pqcd gui --no-setup`; new script `scripts/install-desktop.sh`.
+
+### Context
+
+ADR-087 kept the creation of the wallet out of the page, so that the 24 words never pass
+through a browser, and left it to a command typed by "whoever installs". The person the
+interface is for could therefore not start alone.
+
+### Decision
+
+1. When `pqcd gui` finds no wallet and a person is at its terminal, it offers to make one
+   there, before the page opens: a passphrase of at least 8 characters typed twice, the 24
+   words in a numbered grid, one word asked back, then the screen and its scroll-back wiped.
+   The rule of ADR-087 holds: the words are never in the page or in an answer of the API.
+2. Nothing is saved until the word is given back. A person who declines, mistypes three times
+   or closes the window has no wallet, not a wallet whose words they did not write.
+3. The messages are in Italian when the session's locale is, English otherwise.
+4. `scripts/install-desktop.sh` installs the signed release for the current user and adds a
+   launcher to the applications menu; the launcher opens a terminal window that runs
+   `pqcd gui`. Linux only, as the release is.
+
+### Consequences
+
+- From an installed icon to a first seal no command is typed.
+- One word of 24 asked back shows the person looked at what they wrote, not that they wrote
+  all of it. Recovery from the words stays a command (`pqcd wallet import-mnemonic`).
+- Windows and macOS are still without a build; recipients on those systems verify in the
+  browser (ADR-092).
+
