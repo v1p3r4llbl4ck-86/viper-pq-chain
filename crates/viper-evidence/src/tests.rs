@@ -42,7 +42,7 @@ fn long_term_attestation_with_batch_proof_verifies() {
     let evidence = good();
     let report = verify(&evidence, &options()).expect("verifies");
 
-    assert!(report.verified);
+    assert!(!report.verified, "unknown network and no genesis file");
     assert_eq!(report.network.chain_id, "viper-evidence-test");
     assert_eq!(report.network.fork_digest, hex::encode(test_fork_digest()));
     assert!(!report.network.known_network);
@@ -124,11 +124,11 @@ fn long_term_attestation_with_batch_proof_verifies() {
     assert!(report.warnings.iter().any(|w| w.contains("not compared")));
 
     let text = report.render_text();
-    assert!(text.contains("VERIFIED"));
+    assert!(text.starts_with("NOT VERIFIED: signatures consistent, network not recognised"));
     assert!(text.contains("2026-12-08T00:00:30Z"));
     assert!(text.contains("NOT compared with anything"));
     let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
-    assert_eq!(json["verified"], true);
+    assert_eq!(json["verified"], false);
     assert_eq!(json["attestation"]["status"], "active");
     assert_eq!(json["block"]["height"], INCLUSION_HEIGHT);
 }

@@ -427,6 +427,7 @@ pub(super) fn proposal_status_str(s: pqc_types::governance::ProposalStatus) -> &
         pqc_types::governance::ProposalStatus::Expired => "expired",
         pqc_types::governance::ProposalStatus::Rejected => "rejected",
         pqc_types::governance::ProposalStatus::ExecutionFailed => "execution_failed",
+        pqc_types::governance::ProposalStatus::Passed => "passed",
     }
 }
 

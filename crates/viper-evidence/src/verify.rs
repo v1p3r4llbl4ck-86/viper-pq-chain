@@ -1082,6 +1082,7 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
     let fork_digest = hashing::fork_digest(anchor.fork_version, &genesis_root);
 
     let known = known_network(&anchor.chain_id);
+    let mut effective_schedule: Vec<RulesUpgrade> = schedule.to_vec();
     match known {
         Some(network) => {
             ensure(
@@ -1104,8 +1105,14 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
                     activation_height,
                 })
                 .collect();
+            // The file and this build must agree on every upgrade both know.
+            // A file written before the latest upgrade was scheduled lists
+            // fewer of them and is still a proof: the upgrades it lacks are
+            // taken from this build, so a block at or above one of them is
+            // checked under the rules the network had there.
+            let common = schedule.len().min(compiled.len());
             ensure(
-                schedule.get(..compiled.len()) == Some(compiled.as_slice()),
+                schedule.get(..common) == compiled.get(..common),
                 Check::NetworkKnown,
                 || {
                     format!(
@@ -1121,6 +1128,9 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
                     network.chain_id
                 ));
             }
+            if compiled.len() > schedule.len() {
+                effective_schedule = compiled;
+            }
             log.passed(Check::NetworkKnown);
         }
         None => log.skipped(
@@ -1128,6 +1138,7 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
             format!("{:?} is not a network this build knows", anchor.chain_id),
         ),
     }
+    let schedule = effective_schedule.as_slice();
     let genesis_file_sha256 = match &options.genesis {
         Some(genesis) => {
             let check = Check::NetworkGenesisFile;
@@ -1657,7 +1668,10 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
 
     Ok(Report {
         format: EVIDENCE_FORMAT,
-        verified: true,
+        // Checked against something outside the file: a network this build
+        // knows, or the genesis file the caller gave. Without either, every
+        // signature was checked against validators the file itself names.
+        verified: known.is_some() || genesis_file_sha256.is_some(),
         network: NetworkReport {
             chain_id: anchor.chain_id.clone(),
             fork_version: anchor.fork_version,

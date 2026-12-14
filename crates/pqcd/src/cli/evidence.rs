@@ -315,6 +315,13 @@ fn cmd_evidence_verify(args: &[String]) -> Result<()> {
                 }
                 print!("{}", report.render_text());
             }
+            if unverified {
+                bail!(
+                    "NOT VERIFIED: {} — network {:?} is not recognised and no --genesis file was given",
+                    parsed.evidence.display(),
+                    report.network.chain_id
+                );
+            }
             Ok(())
         }
         Err(VerifyFailure::Usage(e)) => Err(e),

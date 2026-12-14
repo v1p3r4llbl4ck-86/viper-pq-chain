@@ -794,7 +794,9 @@ async fn four_validators_cross_to_composite_signatures() -> Result<()> {
     );
     let report = viper_evidence::verify(&evidence, &Default::default())
         .map_err(|e| anyhow::anyhow!("the evidence must verify: {e}"))?;
-    assert!(report.verified);
+    // Every check passes; without a genesis file a devnet is not a network
+    // the verifier can identify, and the report says so.
+    assert!(!report.verified);
     assert_eq!(report.state_block.rules_version, 6);
     // Without the classical keys the composite signatures cannot be
     // checked, and with ML-DSA keys alone the file proves nothing.

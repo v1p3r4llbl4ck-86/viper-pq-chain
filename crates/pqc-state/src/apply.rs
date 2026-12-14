@@ -106,6 +106,23 @@ pub fn apply_tx(
     let scheduled_gas = scheduled_gas_for_tx(tx)?;
     let registry_min_fee = store.alg_min_fee(tx.sig_alg_id).unwrap_or(0);
 
+    // Rules version 8: what a pool checked at admission is checked again
+    // against the state this block is applied to. Without it a block could
+    // carry a transaction that was already executed (G-08).
+    let recheck = pqc_types::execution_rechecks_tx(store.rules_version());
+    if recheck {
+        let expected = store
+            .get_account(&tx.sender)
+            .ok_or(ApplyError::InsufficientFunds)?
+            .nonce;
+        if tx.nonce != expected {
+            return Err(ApplyError::NonceMismatch {
+                expected,
+                got: tx.nonce,
+            });
+        }
+    }
+
     if tx.gas_limit < scheduled_gas {
         settle_sender(store, tx, tx.fee)?;
         return Ok(ExecutionResult {
@@ -128,6 +145,14 @@ pub fn apply_tx(
         registry_min_fee,
     )
     .total();
+    // Rules version 8: the sender never pays more than the fee it signed
+    // (G-12). The base fee may have risen since admission.
+    if recheck && actual_fee > tx.fee {
+        return Err(ApplyError::FeeExceedsSigned {
+            signed: tx.fee,
+            cost: actual_fee,
+        });
+    }
     settle_sender(&mut working, tx, actual_fee)?;
 
     *store = working;

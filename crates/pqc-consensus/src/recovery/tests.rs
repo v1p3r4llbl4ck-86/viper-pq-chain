@@ -427,3 +427,145 @@ fn remote_replay_rejects_a_block_signed_with_a_key_the_sender_does_not_have() {
         }
     ));
 }
+
+// ── Rules version 8: a block cannot carry a transaction twice (G-08) ─────
+
+/// The second block of `build_chain`, rewritten by a dishonest proposer to
+/// carry the transaction of the first block again.
+fn chain_with_a_replayed_transaction(
+    header_version: u16,
+) -> (StateStore, ChainStore, Vec<crate::StoredBlock>) {
+    let (genesis_state, chain, _) = build_chain();
+    let mut blocks: Vec<_> = chain.blocks_in_order().into_iter().cloned().collect();
+    blocks[1].included_transactions = blocks[0].included_transactions.clone();
+    blocks[1].block.tx_hashes = blocks[0].block.tx_hashes.clone();
+    blocks[1].block.header.header_version = header_version;
+    // A proposer that does this also writes roots and hash that agree with
+    // what it put in the block.
+    let tx_root = BlockHash(crate::engine::compute_tx_root(&blocks[1].block.tx_hashes));
+    blocks[1].block.header.tx_root = tx_root.clone();
+    blocks[1].metadata.tx_root = tx_root;
+    blocks[1].metadata.block_hash = crate::engine::compute_block_hash(&blocks[1].block);
+    (genesis_state, chain, blocks)
+}
+
+#[test]
+fn v8_replay_refuses_a_block_that_carries_an_executed_transaction() {
+    let (genesis_state, chain, blocks) =
+        chain_with_a_replayed_transaction(pqc_types::RULES_VERSION_V8);
+
+    let err = replay_blocks_from_genesis(
+        &genesis_state,
+        chain.anchor_prev_hash(),
+        &blocks,
+        FeeParams::default(),
+        Default::default(),
+        vec![],
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            err,
+            ReplayError::ApplyFailed {
+                height: 2,
+                tx_index: 0,
+                source: pqc_state::ApplyError::NonceMismatch {
+                    expected: 1,
+                    got: 0
+                },
+            }
+        ),
+        "got {err:?}"
+    );
+}
+
+#[test]
+fn before_v8_the_same_block_is_not_refused_for_its_nonce() {
+    // What the rule closes: up to version 7 the execution does not look at
+    // the nonce, so the transaction is applied a second time.
+    let (genesis_state, chain, blocks) =
+        chain_with_a_replayed_transaction(pqc_types::RULES_VERSION_V7);
+
+    let outcome = replay_blocks_from_genesis(
+        &genesis_state,
+        chain.anchor_prev_hash(),
+        &blocks,
+        FeeParams::default(),
+        Default::default(),
+        vec![],
+    );
+
+    assert!(
+        !matches!(
+            outcome,
+            Err(ReplayError::ApplyFailed { .. } | ReplayError::BlockHashMismatch { .. })
+        ),
+        "got {outcome:?}"
+    );
+}
+
+#[test]
+fn v8_proposer_leaves_out_a_transaction_already_executed() {
+    use pqc_types::{Upgrade, UpgradeSchedule};
+
+    const NS: u64 = 1_710_000_000 * 1_000_000_000;
+    let sender = Address([0xA1; 32]);
+    let recipient = Address([0x11; 32]);
+    let mut genesis_state = StateStore::new();
+    genesis_state.insert_account(signer_account(sender.clone(), 10_000, 0, AlgId::MlDsa65));
+
+    // Versions 2 to 8 at heights 1 to 7: block 8 is built under version 8.
+    let upgrades = UpgradeSchedule::new(
+        (2..=8u16)
+            .map(|v| Upgrade {
+                rules_version: v,
+                activation_height: u64::from(v) - 1,
+            })
+            .collect(),
+    )
+    .expect("schedule");
+    let mut proposer = LocalProposer::new(
+        [0x99; 32],
+        LocalProposerConfig {
+            assembly: AssemblyConfig {
+                upgrades,
+                ..AssemblyConfig::default()
+            },
+            initial_prev_hash: BlockHash([0x11; 32]),
+        },
+    );
+
+    let tx = transfer_tx(sender.clone(), recipient, 0, 100, 0, 0x01, AlgId::MlDsa65);
+    // The same transaction sits in a second pool, as it would on a node
+    // that admitted it before the block that executed it arrived.
+    let mut stale_pool = Mempool::new();
+    admit(&mut stale_pool, &genesis_state, &tx);
+
+    let mut state = genesis_state.clone();
+    let mut pool = Mempool::new();
+    admit(&mut pool, &state, &tx);
+    proposer
+        .run_once(&mut state, &mut pool, NS)
+        .expect("block 1 with the transfer");
+    for height in 2..=7u64 {
+        proposer
+            .run_once(&mut state, &mut pool, NS + height)
+            .expect("empty block");
+    }
+    let before = state.get_account(&sender).unwrap().clone();
+    assert_eq!(before.nonce, 1);
+
+    let block_8 = proposer
+        .run_once(&mut state, &mut stale_pool, NS + 8)
+        .expect("block 8");
+
+    assert_eq!(
+        block_8.block.header.header_version,
+        pqc_types::RULES_VERSION_V8
+    );
+    assert!(block_8.block.tx_hashes.is_empty(), "the replay is left out");
+    let after = state.get_account(&sender).unwrap();
+    assert_eq!((after.nonce, after.balance), (before.nonce, before.balance));
+    assert_eq!(stale_pool.len(), 0, "and dropped from the pool");
+}

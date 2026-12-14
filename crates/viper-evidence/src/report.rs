@@ -432,7 +432,12 @@ pub struct AnchorsReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub format: &'static str,
-    /// Always `true`: a failed verification returns an error, not a report.
+    /// `true` when every check passed **and** the network was identified: a
+    /// network this build knows, or a genesis file given by the caller. A
+    /// failed check returns an error, not a report. `false` means the file is
+    /// consistent with itself and with nothing else: its signatures were
+    /// checked against the validators the file names, and anyone can write
+    /// such a file.
     pub verified: bool,
     pub network: NetworkReport,
     pub attestation: AttestationReport,
@@ -559,7 +564,16 @@ impl Report {
         use std::fmt::Write as _;
         let mut out = String::new();
         let a = &self.attestation;
-        let _ = writeln!(out, "VERIFIED: the attestation is on the chain.");
+        if self.verified {
+            let _ = writeln!(out, "VERIFIED: the attestation is on the chain.");
+        } else {
+            let _ = writeln!(
+                out,
+                "NOT VERIFIED: signatures consistent, network not recognised. The checks below \
+                 were made against the validators written in the file itself; give the genesis \
+                 file of the network to verify."
+            );
+        }
         let _ = writeln!(out);
         let _ = writeln!(out, "network:        {}", self.network.chain_id);
         let _ = writeln!(

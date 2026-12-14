@@ -534,7 +534,10 @@ async fn a_node_anchors_its_windows_and_the_evidence_carries_them() -> Result<()
         path_arg(&cert_path),
     ])
     .await;
-    assert!(out.success, "{}", out.stderr);
+    // The test network is not one the verifier knows and no genesis file is
+    // given: the checks run and are printed, the exit says "not recognised".
+    assert!(!out.success);
+    assert!(out.stderr.contains("is not recognised"), "{}", out.stderr);
     assert!(out.stdout.contains("external anchors:"), "{}", out.stdout);
     assert!(
         out.stdout.contains("CN=Viper e2e test TSA"),

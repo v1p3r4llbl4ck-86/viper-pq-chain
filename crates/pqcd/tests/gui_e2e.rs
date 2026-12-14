@@ -751,6 +751,8 @@ async fn a_file_is_sealed_verified_and_printed_from_the_interface() -> Result<()
         text(&evidence_path),
         "--file",
         text(&original),
+        "--genesis",
+        text(&dir.path().join("genesis.json")),
     ])
     .await;
     assert!(checked.success, "{}", checked.all());
@@ -922,6 +924,8 @@ async fn a_file_is_sealed_verified_and_printed_from_the_interface() -> Result<()
             text(&evidence_path),
             "--file",
             text(&document),
+            "--genesis",
+            text(&dir.path().join("genesis.json")),
         ])
         .await;
         assert!(checked.success, "{}", checked.all());
@@ -934,6 +938,8 @@ async fn a_file_is_sealed_verified_and_printed_from_the_interface() -> Result<()
             text(&evidence_path),
             "--file",
             text(&other),
+            "--genesis",
+            text(&dir.path().join("genesis.json")),
         ])
         .await;
         assert!(!crossed.success, "{}", crossed.all());

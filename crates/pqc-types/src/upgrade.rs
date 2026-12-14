@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v8"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V7;
-/// With `test-rules-v8` the build also knows a version 8 that changes
+#[cfg(not(feature = "test-rules-v9"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V8;
+/// With `test-rules-v9` the build also knows a version 9 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v8")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 8;
+#[cfg(feature = "test-rules-v9")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 9;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -94,6 +94,23 @@ pub const RULES_VERSION_V7: u16 = 7;
 /// `rules_version` (ADR-090)?
 pub fn bonded_accountability(rules_version: u16) -> bool {
     rules_version >= RULES_VERSION_V7
+}
+
+/// Rules version 8 — a transaction is checked again when it is executed
+/// (KNOWN-ISSUES G-08 and G-12). Its nonce must equal the sender's nonce in
+/// the state the block is applied to, and the fee the execution charges
+/// must not exceed the fee the sender signed. A transaction that fails
+/// either check is not executed: a proposer leaves it out, and a block that
+/// carries one is invalid. Up to version 7 both were checked only when a
+/// transaction entered a pool, so a block could carry a transaction already
+/// executed and every node would execute it again, and a sender could be
+/// charged more than it signed when the base fee rose after admission.
+pub const RULES_VERSION_V8: u16 = 8;
+
+/// Is a transaction checked again at execution under `rules_version`
+/// (nonce and signed fee, rules version 8)?
+pub fn execution_rechecks_tx(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V8
 }
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
@@ -392,6 +409,7 @@ pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
         (5, 13_600),
         (6, 15_100),
         (7, 16_600),
+        (8, 21_000),
     ],
 )];
 
@@ -500,7 +518,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v8"))]
+    #[cfg(not(feature = "test-rules-v9"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
@@ -511,25 +529,26 @@ mod tests {
                 up(5, 400),
                 up(6, 500),
                 up(7, 600),
-                up(8, 700)
+                up(8, 700),
+                up(9, 800)
             ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 8,
-                supported: 7
+                rules_version: 9,
+                supported: 8
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v8"))]
+    #[cfg(not(feature = "test-rules-v9"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 8),
+            s.check_header(50, 9),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 8,
-                supported: 7
+                found: 9,
+                supported: 8
             })
         );
         assert_eq!(

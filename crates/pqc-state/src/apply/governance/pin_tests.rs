@@ -911,3 +911,130 @@ fn pending_upgrade_activates_when_block_timestamp_exceeds_scheduled() {
         "upgrade MUST clear once block timestamp reaches activation"
     );
 }
+
+// ── Rules version 8: thresholds, window, timelock (G-13) ─────────────────
+
+/// Four active validators, one proposal to discourage ML-DSA-65; returns
+/// the proposal id bytes.
+fn v8_proposal_with_four_validators(store: &mut StateStore) -> [u8; 32] {
+    store.set_rules_version(pqc_types::RULES_VERSION_V8);
+    let proposer = Address([0x01; 32]);
+    store.insert_account(make_account(proposer.clone()));
+    for key in [0xA1, 0xA2, 0xA3, 0xA4] {
+        insert_active_validator(store, key);
+    }
+    let payload = registry_update_payload(AlgId::MlDsa65.as_u16(), Some(1), None, 0xA1);
+    apply_governance_proposal(store, &make_proposal_tx(proposer, payload))
+        .expect("proposal must register");
+    store.pending_proposals_in_order()[0].proposal_id.0
+}
+
+fn v8_vote(store: &mut StateStore, id: [u8; 32], key: u8, yes: bool) {
+    apply_governance_vote(store, &make_vote_tx(Address([key; 32]), id, yes))
+        .expect("vote must succeed");
+}
+
+#[test]
+fn v8_windows_are_a_day_and_a_day() {
+    let mut store = StateStore::new();
+    let h = store.block_height();
+    v8_proposal_with_four_validators(&mut store);
+    let p = store.pending_proposals_in_order()[0];
+    assert_eq!(p.voting_deadline, h + GOVERNANCE_VOTING_PERIOD_V8);
+    assert_eq!(p.execute_after, p.voting_deadline + GOVERNANCE_TIMELOCK_V8);
+    assert_eq!(governance_windows(pqc_types::RULES_VERSION_V7), (5, 0));
+}
+
+/// Two yes and one no out of four passed before version 8; now it takes
+/// three in favour.
+#[test]
+fn v8_two_yes_one_no_of_four_does_not_pass() {
+    let mut store = StateStore::new();
+    let id = v8_proposal_with_four_validators(&mut store);
+    v8_vote(&mut store, id, 0xA1, true);
+    v8_vote(&mut store, id, 0xA2, true);
+    v8_vote(&mut store, id, 0xA3, false);
+    let p = store.pending_proposals_in_order()[0];
+    let (deadline, execute_after) = (p.voting_deadline, p.execute_after);
+    process_governance_tallies(&mut store, deadline + 1);
+    assert_eq!(
+        store.pending_proposals_in_order()[0].status,
+        ProposalStatus::Rejected
+    );
+    process_governance_tallies(&mut store, execute_after + 1);
+    assert_eq!(
+        store.alg_entry(AlgId::MlDsa65).unwrap().lifecycle,
+        Lifecycle::Active
+    );
+}
+
+#[test]
+fn v8_three_yes_of_four_passes_and_waits_for_the_timelock() {
+    let mut store = StateStore::new();
+    let id = v8_proposal_with_four_validators(&mut store);
+    for key in [0xA1, 0xA2, 0xA3] {
+        v8_vote(&mut store, id, key, true);
+    }
+    let p = store.pending_proposals_in_order()[0];
+    let (deadline, execute_after) = (p.voting_deadline, p.execute_after);
+
+    // Before the deadline nothing is decided.
+    process_governance_tallies(&mut store, deadline);
+    assert_eq!(
+        store.pending_proposals_in_order()[0].status,
+        ProposalStatus::Voting
+    );
+
+    // At the tally it is passed, not executed.
+    let root_before = store.state_root();
+    process_governance_tallies(&mut store, deadline + 1);
+    assert_eq!(
+        store.pending_proposals_in_order()[0].status,
+        ProposalStatus::Passed
+    );
+    assert_ne!(
+        store.state_root(),
+        root_before,
+        "the status is in the state"
+    );
+    assert_eq!(
+        store.alg_entry(AlgId::MlDsa65).unwrap().lifecycle,
+        Lifecycle::Active
+    );
+
+    // No vote can change it now.
+    let late = apply_governance_vote(&mut store, &make_vote_tx(Address([0xA4; 32]), id, false));
+    assert!(late.is_err(), "a passed proposal takes no more votes");
+
+    // Still waiting on the last block of the timelock.
+    process_governance_tallies(&mut store, execute_after);
+    assert_eq!(
+        store.pending_proposals_in_order()[0].status,
+        ProposalStatus::Passed
+    );
+
+    // In force one block later.
+    process_governance_tallies(&mut store, execute_after + 1);
+    assert_eq!(
+        store.pending_proposals_in_order()[0].status,
+        ProposalStatus::Executed
+    );
+    assert_eq!(
+        store.alg_entry(AlgId::MlDsa65).unwrap().lifecycle,
+        Lifecycle::Discouraged
+    );
+}
+
+#[test]
+fn v8_too_few_votes_expires() {
+    let mut store = StateStore::new();
+    let id = v8_proposal_with_four_validators(&mut store);
+    v8_vote(&mut store, id, 0xA1, true);
+    v8_vote(&mut store, id, 0xA2, true);
+    let deadline = store.pending_proposals_in_order()[0].voting_deadline;
+    process_governance_tallies(&mut store, deadline + 1);
+    assert_eq!(
+        store.pending_proposals_in_order()[0].status,
+        ProposalStatus::Expired
+    );
+}

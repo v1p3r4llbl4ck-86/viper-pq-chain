@@ -51,6 +51,32 @@ pub const GOVERNANCE_VOTING_PERIOD: u64 = 5;
 /// Blocks between tally and execution (0 = immediate for Phase 4).
 pub const GOVERNANCE_TIMELOCK: u64 = 0;
 
+/// Voting window from rules version 8 (KNOWN-ISSUES G-13): 1 440 blocks,
+/// a day at the one-block-a-minute pace of an idle network, less when it
+/// is busy.
+pub const GOVERNANCE_VOTING_PERIOD_V8: u64 = 1_440;
+
+/// Blocks between the tally and the effect from rules version 8: whoever
+/// disagrees with a decision has this long to see it coming.
+pub const GOVERNANCE_TIMELOCK_V8: u64 = 1_440;
+
+/// Do the governance thresholds of rules version 8 apply (G-13)? A
+/// proposal passes with two thirds of the **active validators in favour**
+/// (before: two thirds voting and more yes than no), after the longer
+/// window, and takes effect only after the timelock.
+fn strict_thresholds(rules_version: u16) -> bool {
+    rules_version >= pqc_types::RULES_VERSION_V8
+}
+
+/// `(voting period, timelock)` in blocks under `rules_version`.
+pub fn governance_windows(rules_version: u16) -> (u64, u64) {
+    if strict_thresholds(rules_version) {
+        (GOVERNANCE_VOTING_PERIOD_V8, GOVERNANCE_TIMELOCK_V8)
+    } else {
+        (GOVERNANCE_VOTING_PERIOD, GOVERNANCE_TIMELOCK)
+    }
+}
+
 /// Minimum fraction of active validators required to vote.
 ///
 /// Returns `(2 * n + 2) / 3` — ceiling of 2/3, minimum 1.
@@ -79,10 +105,9 @@ pub fn apply_governance_proposal(
 
     let payload = decode_proposal_payload(&tx.payload)?;
 
-    let voting_deadline = store
-        .block_height()
-        .saturating_add(GOVERNANCE_VOTING_PERIOD);
-    let execute_after = voting_deadline.saturating_add(GOVERNANCE_TIMELOCK);
+    let (voting_period, timelock) = governance_windows(store.rules_version());
+    let voting_deadline = store.block_height().saturating_add(voting_period);
+    let execute_after = voting_deadline.saturating_add(timelock);
 
     let proposal = PendingProposal {
         proposal_id: proposal_id.clone(),
@@ -166,7 +191,12 @@ pub fn process_governance_tallies(store: &mut StateStore, current_height: u64) {
     let ids_to_process: Vec<TxHash> = store
         .pending_proposals_in_order()
         .into_iter()
-        .filter(|p| p.status == ProposalStatus::Voting && p.voting_deadline < current_height)
+        .filter(|p| match p.status {
+            ProposalStatus::Voting => p.voting_deadline < current_height,
+            // Passed and waiting out its timelock (rules version 8).
+            ProposalStatus::Passed => p.execute_after < current_height,
+            _ => false,
+        })
         .map(|p| p.proposal_id.clone())
         .collect();
 
@@ -180,7 +210,18 @@ fn tally_one(store: &mut StateStore, id: TxHash, current_height: u64) {
     let active_count = store.active_validator_count();
     let required = quorum_required(active_count);
 
-    let (yes_count, no_count, effect_clone, proposal_type, proposer_clone, rationale_hash) = {
+    let strict = strict_thresholds(store.rules_version());
+
+    let (
+        already_passed,
+        execute_after,
+        yes_count,
+        no_count,
+        effect_clone,
+        proposal_type,
+        proposer_clone,
+        rationale_hash,
+    ) = {
         let proposal = match store.get_pending_proposal(&id) {
             Some(p) => p,
             None => return,
@@ -188,6 +229,8 @@ fn tally_one(store: &mut StateStore, id: TxHash, current_height: u64) {
         let yes = proposal.votes.values().filter(|&&v| v).count();
         let no = proposal.votes.values().filter(|&&v| !v).count();
         (
+            proposal.status == ProposalStatus::Passed,
+            proposal.execute_after,
             yes,
             no,
             proposal.effect.clone(),
@@ -198,7 +241,29 @@ fn tally_one(store: &mut StateStore, id: TxHash, current_height: u64) {
     };
 
     let total_cast = yes_count + no_count;
-    let passes = total_cast >= required && yes_count > no_count;
+    let passes = already_passed
+        || if strict {
+            yes_count >= required
+        } else {
+            total_cast >= required && yes_count > no_count
+        };
+
+    if passes && strict && !already_passed && execute_after >= current_height {
+        // Decided, not yet in force: the effect waits for the timelock.
+        if let Some(p) = store.get_pending_proposal_mut(&id) {
+            p.status = ProposalStatus::Passed;
+        }
+        tracing::info!(
+            proposal_id = %id.to_hex(),
+            yes_count,
+            no_count,
+            required,
+            execute_after,
+            "governance proposal passed, waiting for its timelock"
+        );
+        store.commit_proposal_mutation(&id);
+        return;
+    }
 
     if passes {
         // Execute the effect.

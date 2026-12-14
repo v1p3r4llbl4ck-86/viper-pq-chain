@@ -2,15 +2,18 @@
 
 Thank you for looking at Viper PQ Chain closely enough to want to change it.
 
-> **Pull requests are welcome.** Every pull request is reviewed and merged by the maintainer;
-> nothing lands without that approval and a green CI. Each commit must carry a
+> **Pull requests are welcome.** Every pull request is reviewed by the maintainer and nothing
+> lands without that approval and a green CI. A pull request is not merged with the button
+> here: see the note below on how an accepted change reaches `main`. Each commit must carry a
 > `Signed-off-by:` line (`git commit -s`), which means you accept the
 > [Contributor Licence Agreement](CLA.md); a check on the pull request enforces it. For a
 > bug, a specification question or a problem joining the test network, an **issue** is often
 > quicker. Report vulnerabilities privately ([SECURITY.md](SECURITY.md)).
 >
-> The public repository is published from the maintainer's development tree: once your pull
-> request is merged it is imported there, so later releases keep it.
+> The public repository is published from the maintainer's development tree. An accepted
+> pull request is imported into that tree with your name as its author, and appears on `main`
+> at the next publication; the pull request is then closed with a link to the commit that
+> carries it. If it is not accepted, the reason is written on the pull request.
 
 ## Ground rules
 

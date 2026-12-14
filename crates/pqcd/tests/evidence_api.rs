@@ -421,7 +421,9 @@ async fn evidence_is_built_served_and_verified_offline_across_validator_set_chan
     assert_eq!(evidence.network.genesis_validators.len(), 3);
     let report = verify(&evidence, &VerifyOptions::default())
         .map_err(|e| anyhow::anyhow!("producer evidence does not verify: {e}"))?;
-    assert!(report.verified);
+    // Every check passes; no genesis file was given, so the network is not
+    // identified and the report is not "verified".
+    assert!(!report.verified);
     assert_eq!(report.validator_set_changes.len(), 2);
     assert!(report.block.height < report.validator_set_changes[0]);
     assert!(report.state_block.height > report.validator_set_changes[1]);
@@ -510,15 +512,27 @@ async fn evidence_is_built_served_and_verified_offline_across_validator_set_chan
     // The follower is stopped from here on: the file is checked offline.
     follower.shutdown().await?;
 
-    // Without the genesis file the network is unknown: verified, and warned.
+    // Without the genesis file the network is unknown: every check is
+    // printed, the outcome is NOT VERIFIED and the exit is non-zero.
     let plain = pqcd(vec![
         "evidence".into(),
         "verify".into(),
         path_arg(&evidence_path),
     ])
     .await;
-    assert!(plain.success, "verify failed: {}", plain.stderr);
-    assert!(plain.stdout.contains("VERIFIED"));
+    assert!(!plain.success, "an unknown network must not exit 0");
+    assert!(
+        plain
+            .stdout
+            .contains("NOT VERIFIED: signatures consistent, network not recognised"),
+        "{}",
+        plain.stdout
+    );
+    assert!(
+        plain.stderr.contains("is not recognised"),
+        "{}",
+        plain.stderr
+    );
     assert!(plain.stdout.contains("NETWORK ANCHOR IS UNVERIFIED"));
     assert!(plain.stderr.contains("NETWORK ANCHOR IS UNVERIFIED"));
 

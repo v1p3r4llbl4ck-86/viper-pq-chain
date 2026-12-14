@@ -60,9 +60,10 @@ pub use proof_anchor::{claim_type_name, is_supported_claim_type, AnchorId, Proof
 pub use receipt::{compute_receipts_root, receipt_hash, Receipt};
 pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
-    bonded_accountability, builtin_schedule, hybrid_consensus, HeaderVersionError, ScheduleError,
-    Upgrade, UpgradeSchedule, MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2,
-    RULES_VERSION_V3, RULES_VERSION_V4, RULES_VERSION_V5, RULES_VERSION_V6, RULES_VERSION_V7,
+    bonded_accountability, builtin_schedule, execution_rechecks_tx, hybrid_consensus,
+    HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule, MAX_SUPPORTED_RULES_VERSION,
+    RULES_VERSION_V1, RULES_VERSION_V2, RULES_VERSION_V3, RULES_VERSION_V4, RULES_VERSION_V5,
+    RULES_VERSION_V6, RULES_VERSION_V7, RULES_VERSION_V8,
 };
 pub use validator::{
     unbonding_release_height, validator_unbonding_period, ValidatorRecord,

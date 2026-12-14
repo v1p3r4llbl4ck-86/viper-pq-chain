@@ -10,6 +10,18 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+### 0.23.0 — rules version 8: a transaction is checked again at execution; governance thresholds; an unknown network is not "verified" (2026-12-14)
+
+**Consensus rule change.** Rules version 8 is scheduled on `viper-testnet-7` at block **21 000** (`UPGRADES.md`). Every validator must run v0.23.0 before that height; a node on an older release stops following there and says so.
+
+- **The nonce is checked when a transaction is executed (G-08).** Up to version 7 it was checked only when a transaction entered a pool: a block from a dishonest proposer carrying a transaction already executed, with its valid signature, was executed again by every node. From version 8 such a block is invalid (`NONCE_MISMATCH`) and a proposer leaves the transaction out.
+- **The sender never pays more than the fee it signed (G-12).** If the base fee rose after admission the execution charged the new cost. From version 8 a transaction whose cost exceeds the signed fee is not executed (`FEE_EXCEEDS_SIGNED`) and waits in the pool.
+- **Governance thresholds (G-13).** A proposal passes with two thirds of the active validators in favour (before: two thirds voting and more yes than no), the voting window is 1 440 blocks (before: 5) and the effect waits 1 440 blocks after the tally (before: none). New proposal status `passed` (read API: `"passed"`).
+- **A proof of a network the verifier does not know is not "verified".** `pqcd evidence verify` without `--genesis` on an unknown network printed `VERIFIED` under a warning, wrote `"verified": true` and exited 0. It now prints `NOT VERIFIED: signatures consistent, network not recognised`, writes `"verified": false` and exits non-zero. Give `--genesis <file>` to verify.
+- **An evidence file older than the latest rules upgrade still verifies.** The verifier required the file to list every upgrade the build knows, so each newly scheduled upgrade would have turned every earlier evidence file of a known network into a failure (`network.known`). The file and the build must now agree on the upgrades both list; the ones the file lacks are taken from the build.
+- The test-only feature `test-rules-v8` is now `test-rules-v9`.
+- `CONTRIBUTING.md` says how an accepted pull request reaches `main` (imported with its author, not merged with the button).
+
 ### 0.22.1 — a request that stopped a node's networking; one transaction, one byte string; wallet files (2026-12-14)
 
 No consensus rule changes; nodes on v0.22.0 keep working, and should be updated: the first item can be used against any node whose P2P port is reachable.

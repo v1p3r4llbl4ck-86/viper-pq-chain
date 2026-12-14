@@ -308,6 +308,7 @@ pub(super) fn compute_proposal_leaf_hash(proposal: &PendingProposal) -> [u8; 32]
         ProposalStatus::Expired => 2,
         ProposalStatus::Rejected => 3,
         ProposalStatus::ExecutionFailed => 4,
+        ProposalStatus::Passed => 5,
     }]);
     d.push_chunk(&proposal.voting_deadline.to_be_bytes());
     d.push_chunk(&proposal.execute_after.to_be_bytes());

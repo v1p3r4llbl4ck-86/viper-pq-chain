@@ -326,6 +326,9 @@ fn vault_create_rejects_duplicate_address() {
 #[cfg(feature = "token_economics")]
 mod token_transfer;
 
+#[cfg(feature = "token_economics")]
+mod execution_recheck;
+
 #[cfg(not(feature = "token_economics"))]
 mod tokenless_invariants;
 

@@ -229,7 +229,12 @@ pub fn assemble_block(
                 }
             }
             Err(err) => {
-                pool.evict(&entry.tx_hash);
+                // A transaction whose signed fee no longer covers the cost
+                // (rules version 8) is left out of this block but stays in
+                // the pool: the base fee can come down before it expires.
+                if !matches!(err, ApplyError::FeeExceedsSigned { .. }) {
+                    pool.evict(&entry.tx_hash);
+                }
                 skipped.push(SkippedTx {
                     tx_hash: TxHash(entry.tx_hash),
                     reason: SkipReason::ApplyFailed(err),

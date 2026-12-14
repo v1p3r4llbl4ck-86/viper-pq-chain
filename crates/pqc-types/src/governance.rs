@@ -79,6 +79,10 @@ pub enum ProposalStatus {
     /// (e.g. unknown alg_id in a RegistryUpdate, invalid lifecycle transition).
     /// Serialized as 4 in all storage and leaf-hash contexts.
     ExecutionFailed,
+    /// Passed the tally and waiting for `execute_after` (rules version 8;
+    /// earlier rules execute at the tally and never store this).
+    /// Serialized as 5.
+    Passed,
 }
 
 /// The on-chain effect to apply when a proposal passes tally.

@@ -1691,6 +1691,7 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                     ProposalStatus::Expired => 2,
                     ProposalStatus::Rejected => 3,
                     ProposalStatus::ExecutionFailed => 4,
+                    ProposalStatus::Passed => 5,
                 };
                 let (
                     effect_type,
@@ -2046,6 +2047,7 @@ pub(crate) fn record_into_state(
             2 => ProposalStatus::Expired,
             3 => ProposalStatus::Rejected,
             4 => ProposalStatus::ExecutionFailed,
+            5 => ProposalStatus::Passed,
             _ => {
                 return Err(StorageError::InvalidPersistedValue(
                     "unknown pending_proposal status",

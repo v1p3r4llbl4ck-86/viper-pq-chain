@@ -24,6 +24,12 @@ pub enum ApplyError {
     SelfTransfer,
     #[error("INSUFFICIENT_FUNDS: sender balance cannot cover amount + fees")]
     InsufficientFunds,
+    #[error(
+        "NONCE_MISMATCH: transaction nonce {got} is not the sender's nonce {expected} at execution"
+    )]
+    NonceMismatch { expected: u64, got: u64 },
+    #[error("FEE_EXCEEDS_SIGNED: executing costs {cost}, the sender signed a fee of {signed}")]
+    FeeExceedsSigned { signed: u64, cost: u64 },
     #[error("INVALID_RECIPIENT: recipient address must be 32 bytes")]
     InvalidRecipient,
 
