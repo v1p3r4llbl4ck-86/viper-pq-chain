@@ -467,8 +467,7 @@ pub const TRUST_LIMITS: &[&str] = &[
      from a source you trust.",
     "A quorum of the keys of a past validator set could sign an alternative history \
      (long-range attack). Nothing outside the chain anchors this file: it carries no external \
-     anchor. The node anchors blocks in windows, some time after they are made; ask for the \
-     evidence again later.",
+     anchor, and no external anchoring is run on the public test network.",
     "The status (active or revoked) is as of the state block in the file, not as of today.",
     "The testnet is run by a single operator.",
 ];

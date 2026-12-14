@@ -336,7 +336,15 @@ fn arrivals(config: &Config, state: &State, now: u64) -> Result<Arrivals> {
             Err(_) => continue,
         };
         let modified = modified_secs(&meta);
-        let relative = relative_text(&config.folder, &path)?;
+        // One file with a name that is not text must not stop the round for
+        // every other file: it is named and left where it is.
+        let relative = match relative_text(&config.folder, &path) {
+            Ok(relative) => relative,
+            Err(e) => {
+                eprintln!("renew watch: leaving {} alone: {e:#}", path.display());
+                continue;
+            }
+        };
         let before = known.get(relative.as_str());
         if before.is_some_and(|b| b.size == meta.len() && b.modified == modified) {
             continue;
@@ -345,7 +353,15 @@ fn arrivals(config: &Config, state: &State, now: u64) -> Result<Arrivals> {
             found.waiting += 1;
             continue;
         }
-        let hashes = hash_file(&path)?;
+        let hashes = match hash_file(&path) {
+            Ok(hashes) => hashes,
+            // Unreadable, or gone since the walk: counted as still arriving.
+            Err(e) => {
+                eprintln!("renew watch: cannot read {} yet: {e:#}", path.display());
+                found.waiting += 1;
+                continue;
+            }
+        };
         let sha256 = hex::encode(hashes.sha256);
         if before.is_some_and(|b| b.sha256 == sha256) {
             // Touched, not changed.
@@ -784,13 +800,23 @@ pub(crate) async fn cmd_watch(args: &[String]) -> Result<()> {
     settle_places(&mut config)?;
     let mut state = load_state(&config)?;
     loop {
-        let done = round(&config, &mut state).await?;
-        print_round(&config, &state, &done);
-        if config.once {
-            if !done.failures.is_empty() {
-                bail!("{} thing(s) failed in this round", done.failures.len());
+        match round(&config, &mut state).await {
+            Ok(done) => {
+                print_round(&config, &state, &done);
+                if config.once {
+                    if !done.failures.is_empty() {
+                        bail!("{} thing(s) failed in this round", done.failures.len());
+                    }
+                    return Ok(());
+                }
             }
-            return Ok(());
+            Err(e) if config.once => return Err(e),
+            // A folder that lives changes under the reader: a round that could
+            // not be finished is tried again, it does not end the watch.
+            Err(e) => eprintln!(
+                "renew watch: this round could not be finished, trying again in {} s: {e:#}",
+                config.every
+            ),
         }
         tokio::select! {
             () = tokio::time::sleep(std::time::Duration::from_secs(config.every)) => {}

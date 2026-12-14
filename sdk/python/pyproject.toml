@@ -39,11 +39,11 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/v1per-pqchain/viper-pqchain"
+Homepage = "https://github.com/v1p3r4llbl4ck-86/viper-pq-chain"
 Documentation = "https://docs.viper-pqchain.io"
-Repository = "https://github.com/v1per-pqchain/viper-pqchain"
-Issues = "https://github.com/v1per-pqchain/viper-pqchain/issues"
-Changelog = "https://github.com/v1per-pqchain/viper-pqchain/blob/main/sdk/CHANGELOG.md"
+Repository = "https://github.com/v1p3r4llbl4ck-86/viper-pq-chain"
+Issues = "https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/issues"
+Changelog = "https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/blob/main/sdk/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["."]

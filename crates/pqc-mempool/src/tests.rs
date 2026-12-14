@@ -158,6 +158,47 @@ fn valid_tx_is_admitted() {
 }
 
 #[test]
+fn same_transaction_in_other_bytes_is_refused() {
+    // The canonical encoding leaves out a zero tip (key 7). The same fields
+    // with an explicit `7: 0` decode to the same transaction and the same
+    // signature covers them, but the bytes, and so the hash, differ.
+    let mut pool = Mempool::new();
+    let state = TestState::with_account(u128::MAX, 0, AlgId::MlDsa65);
+    let canonical = encode_tx(&base_tx()).expect("encode");
+    assert_eq!(canonical[0], 0xAB, "a map of eleven pairs");
+    let at = canonical
+        .windows(5)
+        .position(|w| w == [0x05, 0x00, 0x06, 0x00, 0x08])
+        .expect("nonce 0, fee 0, then the gas limit")
+        + 4;
+    let mut variant = canonical.clone();
+    variant[0] = 0xAC; // twelve pairs
+    variant.splice(at..at, [0x07, 0x00]);
+    let decoded = pqc_tx::codec::decode_tx(&variant).expect("the variant still decodes");
+    assert_eq!(encode_tx(&decoded).expect("encode"), canonical);
+
+    let verifier = StubVerifier;
+    let err = try_admit(&mut pool, variant, &state, &verifier, &FeeParams::default()).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            MempoolError::ValidationFailed(pqc_tx::TxError::EncodingInvalid)
+        ),
+        "got: {err}"
+    );
+    assert_eq!(pool.len(), 0);
+
+    try_admit(
+        &mut pool,
+        canonical,
+        &state,
+        &verifier,
+        &FeeParams::default(),
+    )
+    .expect("the canonical bytes are admitted");
+}
+
+#[test]
 fn duplicate_raw_bytes_rejected() {
     let mut pool = Mempool::new();
     let state = TestState::with_account(u128::MAX, 0, AlgId::MlDsa65);

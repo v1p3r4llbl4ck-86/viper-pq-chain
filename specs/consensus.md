@@ -95,6 +95,8 @@ The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RE
 
 ## 5. Epoch Model
 
+> **What runs on `viper-testnet-7`.** Blocks every 6 s under load (an empty chain makes one a minute), an epoch of 60 blocks (about 6 minutes), a validator set that changes at epoch boundaries. The figures below, written for a 1 s block time, are the design target, not the test network's parameters (`genesis/viper-testnet-7/genesis.json`, `WHITEPAPER.md` §12.2).
+
 ### 5.1 Duration and Floor
 
 The epoch duration is set by the governance parameter `epoch_duration_blocks`. The default value corresponds to approximately **1 hour** of block production at the target block time.

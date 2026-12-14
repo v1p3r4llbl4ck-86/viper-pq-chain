@@ -76,7 +76,11 @@ impl BlockFetchRequest {
     /// `BlockFetchRequest` is never conceptually empty: an empty-range
     /// request fails validation before it can be observed.)
     pub fn height_count(&self) -> u64 {
-        self.to_height - self.from_height + 1
+        // Saturating on both steps: the fields come off the wire, and the
+        // release profile panics on overflow (`0..=u64::MAX` spans 2^64).
+        self.to_height
+            .saturating_sub(self.from_height)
+            .saturating_add(1)
     }
 
     /// Reject requests that cannot be served by a well-behaved responder.
@@ -90,7 +94,10 @@ impl BlockFetchRequest {
                 to: self.to_height,
             });
         }
-        let len = self.to_height - self.from_height + 1;
+        // `0..=u64::MAX` spans 2^64 heights: with a plain `+ 1` that overflowed,
+        // and the release profile turns an overflow into a panic inside the
+        // swarm task. One frame from any peer was enough.
+        let len = self.height_count();
         if len > MAX_BLOCKS_PER_REQUEST {
             return Err(BlockFetchRequestError::RangeTooLarge {
                 len,
@@ -104,6 +111,29 @@ impl BlockFetchRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_refuses_the_whole_u64_range_without_overflowing() {
+        // from 0 to u64::MAX is 2^64 heights; the count must saturate and the
+        // request be refused as too large, never panic.
+        let r = BlockFetchRequest {
+            from_height: 0,
+            to_height: u64::MAX,
+        };
+        assert_eq!(r.height_count(), u64::MAX);
+        assert!(matches!(
+            r.validate().unwrap_err(),
+            BlockFetchRequestError::RangeTooLarge { .. }
+        ));
+        let r = BlockFetchRequest {
+            from_height: 1,
+            to_height: u64::MAX,
+        };
+        assert!(matches!(
+            r.validate().unwrap_err(),
+            BlockFetchRequestError::RangeTooLarge { .. }
+        ));
+    }
 
     #[test]
     fn validate_accepts_single_height() {

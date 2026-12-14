@@ -5,7 +5,7 @@ cryptographic architecture, account model, transaction format, consensus and fee
 the design as built. Two sections are framed differently from the original: §12 — the validator set
 is operator-run proof of authority; §13 — the chain's test coins sit behind the `token_economics`
 feature, which the public test network switches on and which is not an offer of anything. The public
-**test** network is `viper-testnet-7` (release v0.22.0): operator-run, test coins without value; from this
+**test** network is `viper-testnet-7` (release v0.22.1): operator-run, test coins without value; from this
 network on rules change at a block height (`UPGRADES.md`) instead of a new genesis; `viper-testnet-1`
 to `-6` ran from 2026-08-25 and are retired.
 
@@ -347,8 +347,8 @@ Explicitly excluded from Phase 1: native RWA tokenization (issuance, transfer re
 ### 12.2 Parameters (`viper-testnet-7`)
 
 - admission: by the existing validator set (proof of authority); the bond, if any, is made of test coins
-- block time: 6 s; epoch: 60 blocks; unbonding period: 120 blocks (validator exit bookkeeping only)
-- launch validator set size: **1** (the author's validator); further operators are admitted without redesign
+- block time: 6 s; epoch: 60 blocks; unbonding period: 201 600 blocks, about 14 days, from rules version 7 (120 blocks before it)
+- validator set: launched with **1** (the author's validator); **4** today, all run by the author; further operators are admitted by invitation, without redesign
 - signatures: ML-DSA-65 (FIPS 204) on every vote and block
 
 ### 12.3 Operator API
@@ -433,4 +433,4 @@ Phase 9+ (post-launch soak): final `block_time_ms` decision, follower prune scri
 
 ---
 
-*This document is the vision-and-overview reference for the design as built; `viper-testnet-7` (a test network, release v0.22.0) is the current public network. Section-level normative detail lives in the `specs/` corpus referenced inline. Forward-looking items are tagged "Forward:" or marked with a referenced ADR; sections with no such tag describe the as-built protocol.*
+*This document is the vision-and-overview reference for the design as built; `viper-testnet-7` (a test network, release v0.22.1) is the current public network. Section-level normative detail lives in the `specs/` corpus referenced inline. Forward-looking items are tagged "Forward:" or marked with a referenced ADR; sections with no such tag describe the as-built protocol.*

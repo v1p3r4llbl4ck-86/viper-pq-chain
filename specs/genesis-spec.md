@@ -118,7 +118,7 @@ Initial on-chain governed parameters:
 | `sigverify_fee_v_b` | 14,000 venom | SPEC-FEE-001 §6.4 / ADR-024 |
 | `exec_fee_per_gas` | 43 venom | SPEC-FEE-001 §6.4 / ADR-024 |
 | `max_active_set_size` | 24 | ADR-013 |
-| `unbonding_period_blocks` | 120 | `crates/pqc-consensus/src/epoch.rs` (ADR-042 / ADR-053 §T1.5) |
+| `unbonding_period_blocks` | 120 up to rules version 6; 201 600 from rules version 7 | `crates/pqc-types/src/validator.rs` (ADR-042 / ADR-053 §T1.5, ADR-090) |
 | `epoch_duration_blocks` | 60 | `crates/pqc-consensus/src/epoch.rs` |
 | `validator_churn_limit` | stake-weighted: `max(active_stake_frac_min_bps, active_stake_frac_target_bps × active_stake) / 10000` | ADR-053 §T1.5 (replaces legacy count-based `max(4, active/256)`). |
 | `block_time_ms` | 500 | TASK-186 may revise pre-public-mainnet under P-COMPAT-001. |

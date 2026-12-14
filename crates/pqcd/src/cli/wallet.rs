@@ -97,6 +97,18 @@ pub(crate) async fn fetch_fork_digest(
         .with_context(|| format!("{url} publishes no fork_digest: the node is older than v0.4.0"))
 }
 
+/// A wallet file is the only encrypted copy of a key: `create` and the two
+/// `import` commands never write over one that is already there.
+fn refuse_to_overwrite_wallet(path: &std::path::Path) -> Result<()> {
+    if path.exists() {
+        anyhow::bail!(
+            "{} already exists: refusing to write over a wallet file. Choose another --output, or move the old file away first.",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
     use pqcd::wallet::{default_keystore_path, parse_alg_flag, Keystore};
 
@@ -162,6 +174,7 @@ pub fn cmd_wallet_create(args: &[String]) -> Result<()> {
         Some(p) => std::path::PathBuf::from(p),
         None => default_keystore_path(&ks.address)?,
     };
+    refuse_to_overwrite_wallet(&path)?;
     ks.save(&path)?;
 
     println!();
@@ -237,6 +250,7 @@ pub fn cmd_wallet_import_mnemonic(args: &[String]) -> Result<()> {
         Some(p) => std::path::PathBuf::from(p),
         None => default_keystore_path(&ks.address)?,
     };
+    refuse_to_overwrite_wallet(&path)?;
     ks.save(&path)?;
 
     println!("Address (hex): {}", ks.address);
@@ -323,6 +337,7 @@ pub fn cmd_wallet_import_seed(args: &[String]) -> Result<()> {
         Some(p) => std::path::PathBuf::from(p),
         None => default_keystore_path(&ks.address)?,
     };
+    refuse_to_overwrite_wallet(&path)?;
     ks.save(&path)?;
 
     println!("Address (hex): {}", ks.address);
@@ -827,6 +842,13 @@ pub fn cmd_wallet_export_seed(args: &[String]) -> Result<()> {
                     .mode(0o600)
                     .open(&path)
                     .with_context(|| format!("failed to open {}", path.display()))?;
+                // `mode` only counts when the file is created: a file that was
+                // already there keeps its own mode, and would hold the seed.
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    f.set_permissions(std::fs::Permissions::from_mode(0o600))
+                        .with_context(|| format!("chmod 600 on {}", path.display()))?;
+                }
                 f.write_all(hex_seed.as_bytes())
                     .context("failed to write seed hex")?;
                 f.write_all(b"\n").ok();
@@ -1088,13 +1110,27 @@ pub fn cmd_wallet_archival_keygen(args: &[String]) -> Result<()> {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create parent dir for sk: {}", parent.display()))?;
         }
-        std::fs::write(&sk_path, hex::encode(&sk_bytes).as_bytes())
-            .with_context(|| format!("write archival sk to {}", sk_path.display()))?;
-        #[cfg(unix)]
+        // Owner-only from the first byte, and on a file that was already there.
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&sk_path, std::fs::Permissions::from_mode(0o600))
-                .with_context(|| format!("chmod 600 on {}", sk_path.display()))?;
+            use std::io::Write as _;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options
+                .open(&sk_path)
+                .with_context(|| format!("write archival sk to {}", sk_path.display()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                    .with_context(|| format!("chmod 600 on {}", sk_path.display()))?;
+            }
+            file.write_all(hex::encode(&sk_bytes).as_bytes())
+                .with_context(|| format!("write archival sk to {}", sk_path.display()))?;
         }
     }
     if let Some(ref path) = output_pk_path {

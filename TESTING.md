@@ -58,7 +58,7 @@ old release each two-binary rehearsal wants is in the header of its script
 **6. What is known not to hold** is in [KNOWN-ISSUES.md](KNOWN-ISSUES.md); how to report what
 you find, in [SECURITY.md](SECURITY.md).
 
-## Current stage (checked 2026-12-14, v0.22.0)
+## Current stage (checked 2026-12-14, v0.22.1)
 
 Full suite on the public-release branch:
 

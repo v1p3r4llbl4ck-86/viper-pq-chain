@@ -96,7 +96,8 @@ Image reference helper. Usage:
 */}}
 {{- define "viper-pq-chain.image" -}}
 {{- $img := .ctx.Values.image -}}
-{{- $tag := default .ctx.Chart.AppVersion (index $img.tags .binary) -}}
+{{- /* Images are published as `:vX.Y.Z` (the git tag); appVersion has no `v`. */ -}}
+{{- $tag := default (printf "v%s" .ctx.Chart.AppVersion) (index $img.tags .binary) -}}
 {{- $bin := .binary -}}
 {{- if eq $bin "archivalSidecar" }}{{ $bin = "viper-archival-sidecar" }}{{ end -}}
 {{- printf "%s/%s/%s:%s" $img.registry $img.repository $bin $tag -}}

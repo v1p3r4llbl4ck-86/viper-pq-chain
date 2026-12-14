@@ -119,6 +119,12 @@ if grep -q " ${NETWORK}-genesis.json\$" "$TMP/SHA256SUMS"; then
   FULL_TEMPLATE="$TMP/${NETWORK}-full.json"
   echo "genesis and node template covered by the release signature"
 else
+  # The network files are not in the signed list: a release older than v0.2.3,
+  # or a network name this release does not carry. The repository branch can
+  # only say the files are whole, not whose they are, and the node template
+  # names the peers the node will trust first. Not without being asked.
+  [ "${VIPER_ALLOW_UNSIGNED_NETWORK_FILES:-0}" = "1" ] \
+    || die "release ${VERSION} does not carry signed files for ${NETWORK}. Check --network and --version; to take them unsigned from the repository branch, set VIPER_ALLOW_UNSIGNED_NETWORK_FILES=1"
   curl -fsSL -o "$DIR/genesis.json" "$RAW/genesis.json"
   curl -fsSL -o "$TMP/genesis.sha256" "$RAW/genesis.sha256"
   want=$(awk '{print $1}' "$TMP/genesis.sha256")

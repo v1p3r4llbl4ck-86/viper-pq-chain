@@ -54,6 +54,16 @@ pub fn try_admit(
 ) -> Result<AdmissionResult, MempoolError> {
     // ── Step 1: Decode CBOR (structural check) ───────────────────────────────
     let tx = decode_tx(&raw_bytes)?;
+    // One transaction, one byte string. `decode_tx` reads fields by key, so the
+    // same signed transaction could arrive with its keys in another order, with
+    // an explicit zero tip or with keys nobody reads: the signature covers the
+    // fields, not these bytes, and every such variant has a different hash. A
+    // block is replayed from the canonical encoding (`encode_tx`), so a variant
+    // taken into a block would give it a transaction hash no other node
+    // recomputes. Only the canonical bytes are admitted.
+    if pqc_tx::codec::encode_tx(&tx)? != raw_bytes {
+        return Err(MempoolError::ValidationFailed(TxError::EncodingInvalid));
+    }
 
     // ── Step 2: Duplicate check (cheap hash lookup before crypto) ────────────
     let tx_hash = compute_tx_hash(&raw_bytes);

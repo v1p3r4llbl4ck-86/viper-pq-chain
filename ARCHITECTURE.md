@@ -1,7 +1,7 @@
 # Architecture
 
 > **Status (2026-11)**: the **as-built** description of the code that runs
-> `viper-testnet-7`, the current public test network (release v0.22.0;
+> `viper-testnet-7`, the current public test network (release v0.22.1;
 > `viper-testnet-1` to `-6` are retired). The protocol architecture is ADR-053 (BlockHeader v1, ForkDigest signing
 > domains, chain-id-bound addresses, hash registry, binary Merkle state tree,
 > sync-committee light client), proven on the private chains that preceded the
@@ -140,13 +140,14 @@ Reference platform: Ubuntu 22.04 LTS (Linux 6.8.0-107-generic VM), AMD Ryzen 7 7
 
 ## Consensus Strategy
 
-Viper PQ Chain runs a BFT design with a constrained validator set so PQ commit material does not overwhelm every block. The chain is **semantic PoA** (PoS-shaped data structures with hardcoded `self_bond = 1` for all validators per the 2026-05-11 pivot, see the private planning notes) — `select_epoch_proposer` is pure RANDAO modulo and unaffected by stake; on-chain validator-staking lifecycle stays compiled under the `token_economics` feature and is reactivatable if a future genesis re-introduces a token. The first implementation is Tendermint/CometBFT-like (Prevote → Precommit → Commit), normatively specified in `specs/consensus.md` (SPEC-CONSENSUS-001, ADR-027); a HotStuff-like linear-communication evolution remains the documented later optimization path (ADR-007).
+Viper PQ Chain runs a BFT design with a constrained validator set so PQ commit material does not overwhelm every block. The chain is **semantic PoA** (PoS-shaped data structures; since rules version 4 a registration locks a bond of at least 10^12 venom in test coins, see `specs/validator-accountability.md`) — `select_epoch_proposer` is pure RANDAO modulo and unaffected by stake; on-chain validator-staking lifecycle stays compiled under the `token_economics` feature and is reactivatable if a future genesis re-introduces a token. The first implementation is Tendermint/CometBFT-like (Prevote → Precommit → Commit), normatively specified in `specs/consensus.md` (SPEC-CONSENSUS-001, ADR-027); a HotStuff-like linear-communication evolution remains the documented later optimization path (ADR-007).
 
 Validator set sizing — the launch posture of `viper-testnet-4` (and `viper-testnet-5` and `-6`, same shape) and the forward growth path (ADR-013, retained for protocol-redesign discipline):
 
 | Topology | Validator count | Quorum (2/3+1) | ML-DSA-65 commit | SLH-DSA-SHAKE-192s commit |
 |-------|----------------|----------------|-----------------|---------------|
-| `viper-testnet-4` at genesis, 2026-11-16, retired; `viper-testnet-5`, `viper-testnet-6` and `viper-testnet-7` were launched the same way (author's validator; outside nodes run as full nodes, validator admission is not open yet) | 1 | 1 | ~3.3 KB | ~16 KB |
+| `viper-testnet-4` at genesis, 2026-11-16, retired; `viper-testnet-5`, `viper-testnet-6` and `viper-testnet-7` were launched the same way (author's validator; outside nodes run as full nodes) | 1 | 1 | ~3.3 KB | ~16 KB |
+| `viper-testnet-7` today: four validators, all run by the author; outside validators join by invitation (`docs/validator-invitation.md`) | 4 | 3 | ~10 KB | ~49 KB |
 | private chains 2026-04 → 2026-08 (retired) | 3 | 3 | ~10 KB | ~49 KB |
 | Forward: controlled growth | 24 | ~17 | ~56 KB | ~276 KB |
 | Forward: stress ceiling | 50 | ~34 | ~110 KB | ~552 KB |

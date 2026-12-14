@@ -10,6 +10,20 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+### 0.22.1 — a request that stopped a node's networking; one transaction, one byte string; wallet files (2026-12-14)
+
+No consensus rule changes; nodes on v0.22.0 keep working, and should be updated: the first item can be used against any node whose P2P port is reachable.
+
+Found in a review of the whole tree on 2026-12-14. What that review found and is **not** fixed here is in `KNOWN-ISSUES.md`, rows G-08 to G-13.
+
+- **A block request for the heights 0 to 2^64-1 stopped the node's networking.** `BlockFetchRequest::validate` counted the heights with `to - from + 1`; the release profile turns an overflow into a panic, and the panic ended the task that runs libp2p. The node went on answering HTTP with no gossip, votes or sync. The count saturates and the request is refused as too large.
+- **The pool admits only the canonical bytes of a transaction.** The decoder reads fields by key, so the same signed transaction could arrive with its keys in another order or with an explicit zero tip: the same signature, another hash. A proposer that took such a variant into a block gave it a transaction hash no other node recomputes. `try_admit` now refuses bytes that are not `encode_tx` of what they decode to.
+- **Wallet files.** `wallet create`, `import-mnemonic` and `import-seed` refuse to write over a file that exists (it was silently replaced). Keystores, `export-seed --output-file` and `archival-keygen --output-sk` are created owner-only from the first byte, also over a file that was already there with a wider mode. Recovery words pasted with a double space, a tab or a line break passed the check and gave another wallet: the seed is derived from the words as parsed.
+- **`renew watch` survives the folder it watches.** A file name that is not text, a file that cannot be read yet or a round that fails no longer end the watch: the file is named and left, the round is tried again.
+- **Verifier wording.** A report without external anchors said "the node anchors blocks in windows; ask for the evidence again later". No external anchoring is run on the public test network and the text now says so (CLI, JSON, browser verifier, printed-QR page).
+- **Delivery.** The Helm chart's default image tag was the chart's `appVersion` without the `v` the published images carry, so an install with default values could not pull. The Linux release build uses `--locked`. `join-testnet.sh` no longer falls back by itself to unsigned network files from the repository branch when a release does not carry them (set `VIPER_ALLOW_UNSIGNED_NETWORK_FILES=1` to ask for it). SDK and service-unit metadata named GitHub organisations that are not this project's.
+- **Documents.** `WHITEPAPER.md`, `ARCHITECTURE.md`, `specs/validator-staking.md`, `specs/genesis-spec.md` and `specs/consensus.md` gave the unbonding period, the validator count, the bond and the block time of earlier trees; `TASKS.md` listed shipped work as open.
+
 ### 0.22.0 — a guest validator in four commands; `pqcd wallet exit-validator` (2026-12-14)
 
 No consensus rule changes; nodes on v0.21.0 keep working.

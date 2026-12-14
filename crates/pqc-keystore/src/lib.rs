@@ -256,11 +256,16 @@ impl Keystore {
         use bip39::Mnemonic;
 
         // Validate mnemonic
-        let _m: Mnemonic = mnemonic
+        let parsed: Mnemonic = mnemonic
             .parse()
             .map_err(|e| anyhow::anyhow!("invalid mnemonic: {e}"))?;
+        // The parser splits on any whitespace; the seed is derived from the
+        // text. Words pasted with a double space, a tab or a line break passed
+        // the check and gave another wallet. Derive from the words as parsed.
+        let mut words = parsed.to_string();
 
-        let mut bip39_seed = bip39_seed_from_mnemonic(mnemonic, "");
+        let mut bip39_seed = bip39_seed_from_mnemonic(&words, "");
+        words.zeroize();
         let mut xi = derive_ml_dsa_seed(&bip39_seed, alg_id);
         bip39_seed.zeroize();
 
@@ -295,8 +300,23 @@ impl Keystore {
         }
         let json =
             serde_json::to_string_pretty(self).context("failed to serialize keystore to JSON")?;
-        std::fs::write(path, json.as_bytes())
-            .with_context(|| format!("failed to write keystore to {}", path.display()))?;
+        // Created owner-only from the first byte: `fs::write` followed by a
+        // chmod left the file readable under the umask in between.
+        {
+            use std::io::Write;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options
+                .open(path)
+                .with_context(|| format!("failed to write keystore to {}", path.display()))?;
+            file.write_all(json.as_bytes())
+                .with_context(|| format!("failed to write keystore to {}", path.display()))?;
+        }
         // On Unix, set file permissions to 0600. On Windows, skip (ACL is different).
         #[cfg(unix)]
         {
