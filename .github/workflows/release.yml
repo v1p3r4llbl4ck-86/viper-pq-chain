@@ -31,6 +31,11 @@ jobs:
     name: linux x86_64 binaries
     # After the desktop packages: they go under the same signed SHA256SUMS.
     needs: desktop
+    # A desktop package that could not be built (no hosted macOS runner on
+    # 2026-12-14, twice) must not hold the Linux binaries and the images,
+    # which the validators need: the release goes out with the desktop
+    # packages that exist, and the missing one is added by re-running.
+    if: ${{ !cancelled() }}
     # The oldest supported hosted image, on purpose: the binaries link the
     # glibc and libstdc++ of the build host, and ubuntu-latest's (glibc 2.38+)
     # would not start on Ubuntu 22.04 or Debian 12. Built here they need
@@ -57,7 +62,9 @@ jobs:
           set -e
           v=${GITHUB_REF_NAME}
           mkdir -p dist
-          cp "dist-desktop/pqcd-${v}-windows-x86_64.zip" "dist-desktop/pqcd-${v}-macos-arm64.tar.gz" dist/
+          for f in "dist-desktop/pqcd-${v}-windows-x86_64.zip" "dist-desktop/pqcd-${v}-macos-arm64.tar.gz"; do
+            if [ -f "$f" ]; then cp "$f" dist/; else echo "::warning::missing desktop package $(basename "$f")"; fi
+          done
           out="${CARGO_TARGET_DIR:-target}/release"
           for b in pqcd viper-archival-sidecar; do
             tar -C "$out" -czf "dist/${b}-${v}-linux-x86_64.tar.gz" "$b"
@@ -105,6 +112,7 @@ jobs:
     name: container images → ghcr.io
     # pqcd is packaged from the release binary instead of being compiled again
     needs: [binaries]
+    if: ${{ !cancelled() && needs.binaries.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -162,6 +170,7 @@ jobs:
   publish:
     name: GitHub Release
     needs: [binaries, images]
+    if: ${{ !cancelled() && needs.binaries.result == 'success' && needs.images.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
