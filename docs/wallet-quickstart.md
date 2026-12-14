@@ -10,7 +10,7 @@ block. Ten minutes, one binary, no account anywhere.
 > operator runs all four validators.
 
 You need the `pqcd` binary of release v0.4.0 or later
-([releases](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/releases), Linux x86_64; verify it
+([releases](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/releases), Linux x86_64 and, from v0.21.0, Windows x86_64 and macOS arm64; verify it
 as the release notes say) or the container image `ghcr.io/v1p3r4llbl4ck-86/pqcd`. You do **not**
 need to run a node: the wallet talks to the public API.
 

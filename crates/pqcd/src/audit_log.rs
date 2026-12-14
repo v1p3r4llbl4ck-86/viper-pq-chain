@@ -76,6 +76,16 @@ use tracing_subscriber::{layer::Context, Layer};
 /// 0750 from the deploy).
 const DEFAULT_AUDIT_DIR: &str = "/var/log/pqchain/audit";
 
+/// Where the audit log goes when `VIPER_AUDIT_LOG_DIR` does not say.
+fn default_audit_dir() -> PathBuf {
+    // Windows has no /var/log: the per-user data folder takes its place.
+    #[cfg(windows)]
+    if let Some(data) = std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty()) {
+        return PathBuf::from(data).join("Viper").join("audit");
+    }
+    PathBuf::from(DEFAULT_AUDIT_DIR)
+}
+
 /// State held across events: open file, the date of the file (so we can
 /// detect rotation) and the running hash chain head.
 struct AuditState {
@@ -89,10 +99,11 @@ struct AuditState {
 
 impl AuditState {
     fn new() -> Self {
-        let base =
-            std::env::var("VIPER_AUDIT_LOG_DIR").unwrap_or_else(|_| DEFAULT_AUDIT_DIR.to_string());
+        let base = std::env::var_os("VIPER_AUDIT_LOG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(default_audit_dir);
         AuditState {
-            base_dir: PathBuf::from(base),
+            base_dir: base,
             current_date: String::new(),
             last_hash: String::new(),
         }

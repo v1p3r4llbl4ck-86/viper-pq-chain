@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: BUSL-1.1
+# TASK-263: `pqcd` for the desktops that are not Linux. One recipe, called by
+# the release (the packages go under the signed SHA256SUMS) and by
+# `portability` (the same recipe, without a tag, to know before a release that
+# it still works). Each package is installed from a local address with the
+# installer a person would use, and the installed program must answer.
+name: desktop build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: vX.Y.Z, the name the packages carry
+        type: string
+        required: true
+      tests:
+        description: also run the tests of the parts a desktop needs
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: pqcd for ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            host: x86_64-pc-windows-msvc
+          - os: macos-latest
+            platform: macos-arm64
+            host: aarch64-apple-darwin
+    env:
+      CARGO_TERM_COLOR: always
+      VERSION: ${{ inputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      # The oldest macOS the binary is asked to start on.
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+        with:
+          toolchain: 1.92.0
+      - name: the runner is the platform the package names
+        shell: bash
+        run: |
+          rustc -vV | grep -qx "host: ${{ matrix.host }}"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: desktop-release
+      - name: NASM (aws-lc on Windows)
+        if: runner.os == 'Windows'
+        run: choco install nasm -y --no-progress
+      # The C runtime goes inside pqcd.exe: nothing to install beside it.
+      - name: static C runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      - name: build pqcd
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked -p pqcd --features hybrid-kem-tls 2>&1 | tee build.log
+      # The log of a job needs a login; an annotation does not. What stopped
+      # the build is said where anyone can read it.
+      - name: what stopped the build
+        if: failure()
+        shell: bash
+        run: |
+          [ -f build.log ] || exit 0
+          grep -nE '^(error|warning: build failed)|panicked|could not|not found|failed to run|is not recognized' build.log \
+            | head -12 | while IFS= read -r line; do echo "::error::${line:0:900}"; done
+          n=$(grep -n -m1 -E '^error' build.log | cut -d: -f1)
+          if [ -n "$n" ]; then
+            body=$(sed -n "$((n>12?n-12:1)),$((n+40))p" build.log | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=first error with context::${body:0:6000}"
+          fi
+      - name: tests of the parts a desktop needs
+        if: inputs.tests
+        run: cargo test --release --locked -p viper-evidence -p viper-export -p pqc-keystore
+      - name: package
+        shell: bash
+        run: |
+          set -e
+          out="${CARGO_TARGET_DIR:-target}/release"
+          mkdir -p dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd "$out" && 7z a -tzip "$GITHUB_WORKSPACE/dist/pqcd-${VERSION}-${PLATFORM}.zip" pqcd.exe)
+          else
+            tar -C "$out" -czf "dist/pqcd-${VERSION}-${PLATFORM}.tar.gz" pqcd
+          fi
+          ls -l dist
+      - name: install it as a person would (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -e
+          rel="$RUNNER_TEMP/rel"; mkdir -p "$rel" "$RUNNER_TEMP/home/Desktop"
+          cp dist/*.tar.gz "$rel/"
+          (cd "$rel" && shasum -a 256 *.tar.gz > SHA256SUMS)
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory "$rel" >/dev/null 2>&1 &
+          until curl -fsS -o /dev/null http://127.0.0.1:8765/SHA256SUMS; do sleep 1; done
+          export HOME="$RUNNER_TEMP/home"
+          bash scripts/install-desktop.sh --from http://127.0.0.1:8765 --version "$VERSION" --skip-signature
+          "$HOME/.local/share/viper/bin/pqcd" version
+          test -x "$HOME/Desktop/Viper - Sigilla e verifica.command"
+          # a package that was changed on the way is refused
+          echo x >> "$rel"/*.tar.gz
+          if bash scripts/install-desktop.sh --from http://127.0.0.1:8765 --version "$VERSION" --skip-signature; then
+            echo "::error::a changed package was installed"; exit 1
+          fi
+          bash scripts/install-desktop.sh --uninstall
+          test ! -e "$HOME/.local/share/viper/bin/pqcd"
+      - name: install it as a person would (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = Join-Path $env:RUNNER_TEMP "rel"
+          New-Item -ItemType Directory -Force -Path $rel | Out-Null
+          Copy-Item dist\*.zip $rel
+          $zip = Get-ChildItem $rel -Filter *.zip | Select-Object -First 1
+          $hash = (Get-FileHash -Algorithm SHA256 $zip.FullName).Hash.ToLower()
+          Set-Content -Encoding ASCII -Path (Join-Path $rel "SHA256SUMS") -Value "$hash  $($zip.Name)"
+          $srv = Start-Process python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1","--directory",$rel -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 4
+          powershell -ExecutionPolicy Bypass -File scripts\install-desktop.ps1 -From http://127.0.0.1:8765 -Version $env:VERSION -SkipSignature
+          if ($LASTEXITCODE -ne 0) { throw "the installer failed" }
+          $exe = Join-Path $env:LOCALAPPDATA "Viper\bin\pqcd.exe"
+          & $exe version
+          if ($LASTEXITCODE -ne 0) { throw "the installed program does not answer" }
+          $link = Join-Path ([Environment]::GetFolderPath("Programs")) "Viper - Sigilla e verifica.lnk"
+          if (-not (Test-Path -LiteralPath $link)) { throw "no icon in the Start menu" }
+          # a package that was changed on the way is refused
+          Add-Content -Path $zip.FullName -Value "x"
+          powershell -ExecutionPolicy Bypass -File scripts\install-desktop.ps1 -From http://127.0.0.1:8765 -Version $env:VERSION -SkipSignature
+          if ($LASTEXITCODE -eq 0) { throw "a changed package was installed" }
+          powershell -ExecutionPolicy Bypass -File scripts\install-desktop.ps1 -Uninstall
+          if (Test-Path -LiteralPath $exe) { throw "uninstall left the program" }
+          Stop-Process -Id $srv.Id -Force
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist

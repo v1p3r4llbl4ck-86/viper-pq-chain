@@ -91,7 +91,11 @@ pub(crate) fn default_cache_dir() -> PathBuf {
             .join(".cache")
             .join("viper")
             .join("eu-trust"),
-        None => PathBuf::from(".viper-eu-trust"),
+        // Windows has no HOME: the per-user data folder takes its place.
+        None => match std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty()) {
+            Some(data) => PathBuf::from(data).join("viper").join("eu-trust"),
+            None => PathBuf::from(".viper-eu-trust"),
+        },
     }
 }
 

@@ -10,6 +10,20 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+- **`pqcd` for Windows (x86_64) and macOS (arm64) in the signed release** (TASK-263). The release
+  workflow builds both with one recipe (`.github/workflows/desktop-build.yml`), installs each
+  package with the installer a person would use and asks the installed program to answer; the
+  packages go under the same signed `SHA256SUMS` as the Linux ones. `scripts/install-desktop.sh`
+  now also serves macOS (an icon on the desktop); `scripts/install-desktop.ps1` is new and does
+  the same on Windows (Start menu and desktop, no administrator rights). Both refuse a package
+  whose checksum does not match and both take `--from` / `-From` for a mirror.
+- **Fixed** (Windows): the node identity's salt file was written with a Unix file mode and `pqcd`
+  did not build; the audit log and the cache of the EU trust lists pointed to Unix-only folders
+  and now go under `%LOCALAPPDATA%\Viper` (or `viper`) when nothing else is said.
+- **Not done**: no code-signing certificate of Microsoft or Apple (the Sigstore signature of the
+  release is the proof of origin); making a wallet and sealing from the window are tried by hand
+  on Linux only.
+
 - **External anchors are off on `viper-testnet-7`** (2026-12-14). The public node no longer sends
   the digest of each window of blocks to OpenTimestamps and to an RFC 3161 authority: the network
   is presented on its own signatures. The 31 windows anchored until then stay in the evidence

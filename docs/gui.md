@@ -31,11 +31,17 @@ sequenza di numeri da cui il contenuto non si può ricavare.
 
 ### Come si avvia
 
-Su un computer Linux con ambiente grafico basta un comando, una volta, da chi installa:
+Su un computer Linux con ambiente grafico, o su un Mac con processore Apple (dalla 0.21.0), basta
+un comando, una volta, da chi installa:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/install-desktop.sh | bash
 ```
+
+Su Windows a 64 bit (dalla 0.21.0) lo stesso lavoro lo fa `scripts/install-desktop.ps1`: si salva
+il file e, da PowerShell, `powershell -ExecutionPolicy Bypass -File install-desktop.ps1`. Mette il
+programma in `%LOCALAPPDATA%\Viper` e l'icona «Viper - Sigilla e verifica» nel menu Start e sul
+desktop, senza diritti di amministratore. Sul Mac l'icona è un file sul desktop con lo stesso nome.
 
 Lo script scarica la release firmata, ne verifica la firma, e mette nel menu delle applicazioni
 (e sulla scrivania, se c'è) l'icona **«Viper — Sigilla e verifica»**. Non serve essere
@@ -131,9 +137,14 @@ fermarsi. Non affidarle l'unica prova di qualcosa che conta.
 
 ### Limiti di questa versione
 
-- I binari pubblicati sono per Linux (x86_64, glibc 2.35 o successiva): l'icona e
-  l'installazione (`scripts/install-desktop.sh`) esistono solo lì. Non c'è un'applicazione per
-  Windows o macOS. Chi **riceve** un documento sigillato non ha bisogno di niente di tutto
+- I binari pubblicati sono per Linux (x86_64, glibc 2.35 o successiva) e, dalla 0.21.0, per
+  Windows (x86_64) e macOS (arm64, dalla versione 12). Su Windows e macOS il programma non è
+  firmato con un certificato del produttore del sistema: la sua autenticità è la firma Sigstore
+  della release, che l'installazione verifica; aperto a mano, il sistema può chiedere conferma.
+  Su Windows i file delle chiavi non hanno un permesso loro: li protegge la cartella del profilo
+  utente in cui stanno (e la passphrase che li cifra). Su questi due sistemi è provato a ogni
+  release che il programma si compila, si installa e risponde; la creazione del portafoglio e il
+  sigillo dalla finestra sono provati a mano solo su Linux. Chi **riceve** un documento sigillato non ha bisogno di niente di tutto
   questo: lo verifica da qualsiasi sistema nella
   [pagina di verifica nel browser](browser-verifier.md).
 - Il portafoglio si crea nella finestra del programma al primo avvio, non nella pagina; si
@@ -175,11 +186,18 @@ network, a string of numbers the content cannot be worked out from.
 
 ### Starting it
 
-On a Linux computer with a desktop one command is enough, once, by whoever installs:
+On a Linux computer with a desktop, or on a Mac with an Apple processor (from 0.21.0), one command
+is enough, once, by whoever installs:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/install-desktop.sh | bash
 ```
+
+On 64-bit Windows (from 0.21.0) the same job is done by `scripts/install-desktop.ps1`: save the
+file and, in PowerShell, `powershell -ExecutionPolicy Bypass -File install-desktop.ps1`. It puts
+the program in `%LOCALAPPDATA%\Viper` and the icon "Viper - Sigilla e verifica" in the Start menu
+and on the desktop, with no administrator rights. On the Mac the icon is a file on the desktop
+with the same name.
 
 The script downloads the signed release, verifies its signature, and puts the icon
 **"Viper — Seal and verify"** in the applications menu (and on the desktop, when there is
@@ -281,9 +299,14 @@ Do not give it the only proof of something that matters.
 
 ### Limits of this version
 
-- The published binaries are for Linux (x86_64, glibc 2.35 or later): the icon and the
-  installation (`scripts/install-desktop.sh`) exist only there. There is no application for
-  Windows or macOS. Whoever **receives** a sealed document needs none of this: they verify it
+- The published binaries are for Linux (x86_64, glibc 2.35 or later) and, from 0.21.0, for
+  Windows (x86_64) and macOS (arm64, version 12 or later). On Windows and macOS the program is
+  not signed with a certificate of the maker of the system: its authenticity is the Sigstore
+  signature of the release, which the installation verifies; opened by hand, the system may ask
+  for confirmation. On Windows the key files have no permission of their own: the folder of the
+  user profile they are in protects them (and the passphrase that encrypts them). On these two
+  systems every release proves that the program builds, installs and answers; making the wallet
+  and sealing from the window are tried by hand on Linux only. Whoever **receives** a sealed document needs none of this: they verify it
   from any system on the [verification page in the browser](browser-verifier.md).
 - The wallet is made in the window of the program at the first start, not in the page; it is
   recovered from the 24 words from the terminal only (`pqcd wallet import-mnemonic`).

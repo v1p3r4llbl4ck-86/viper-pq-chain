@@ -1,6 +1,7 @@
 name: release
 
-# Tag vX.Y.Z → release binaries (linux x86_64), container images on ghcr.io
+# Tag vX.Y.Z → release binaries (linux x86_64; `pqcd` also for Windows x86_64
+# and macOS arm64, built by desktop-build.yml), container images on ghcr.io
 # signed with cosign (keyless), SBOMs, checksums, and a GitHub Release that
 # carries all of it. The release build is the public test-network build: test
 # coins on (the default feature set), hybrid post-quantum TLS on. The feature
@@ -20,8 +21,16 @@ env:
   RELEASE_FEATURES: --features hybrid-kem-tls
 
 jobs:
+  desktop:
+    name: desktop
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      version: ${{ github.ref_name }}
+
   binaries:
     name: linux x86_64 binaries
+    # After the desktop packages: they go under the same signed SHA256SUMS.
+    needs: desktop
     # The oldest supported hosted image, on purpose: the binaries link the
     # glibc and libstdc++ of the build host, and ubuntu-latest's (glibc 2.38+)
     # would not start on Ubuntu 22.04 or Debian 12. Built here they need
@@ -38,11 +47,17 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - name: build
         run: cargo build --release $RELEASE_FEATURES -p pqcd -p viper-archival-sidecar
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist-desktop
       - name: package
         run: |
           set -e
           v=${GITHUB_REF_NAME}
           mkdir -p dist
+          cp "dist-desktop/pqcd-${v}-windows-x86_64.zip" "dist-desktop/pqcd-${v}-macos-arm64.tar.gz" dist/
           out="${CARGO_TARGET_DIR:-target}/release"
           for b in pqcd viper-archival-sidecar; do
             tar -C "$out" -czf "dist/${b}-${v}-linux-x86_64.tar.gz" "$b"
@@ -63,7 +78,7 @@ jobs:
             cp "$d/genesis.json" "dist/${n}-genesis.json"
             cp "$d/full.json" "dist/${n}-full.json"
           done
-          (cd dist && sha256sum *.tar.gz viper-testnet-*-genesis.json viper-testnet-*-full.json > SHA256SUMS)
+          (cd dist && sha256sum *.tar.gz *.zip viper-testnet-*-genesis.json viper-testnet-*-full.json > SHA256SUMS)
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
       - name: sign SHA256SUMS and the tarballs (keyless, Sigstore)
         # `scripts/join-testnet.sh` is meant to be piped from curl: it verifies
@@ -72,7 +87,7 @@ jobs:
         run: |
           set -e
           cd dist
-          for f in SHA256SUMS *.tar.gz; do
+          for f in SHA256SUMS *.tar.gz *.zip; do
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
           done
       - name: SBOM (CycloneDX) of the workspace
@@ -161,5 +176,5 @@ jobs:
           generate_release_notes: true
           body: |
             Release build of Viper PQ Chain (`--features hybrid-kem-tls`: default feature set — test coins on — and hybrid post-quantum TLS). Test network software: the coins of a test network have no value, cannot be bought or sold and are wiped at every reset.
-            Binaries for Linux x86_64 with `SHA256SUMS`; `SHA256SUMS` and every tarball are signed keyless with Sigstore (`*.sigstore.json`, verify with `cosign verify-blob --bundle … --certificate-identity-regexp '^https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/.github/workflows/release.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com`); container images `ghcr.io/${{ github.repository_owner }}/pqcd` and `…/viper-archival-sidecar` tagged `${{ github.ref_name }}`, signed with cosign (keyless); CycloneDX SBOM attached.
+            Binaries for Linux x86_64, and `pqcd` for Windows x86_64 (`.zip`) and macOS arm64, with `SHA256SUMS`; `SHA256SUMS` and every package are signed keyless with Sigstore (`*.sigstore.json`, verify with `cosign verify-blob --bundle … --certificate-identity-regexp '^https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/.github/workflows/release.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com`); container images `ghcr.io/${{ github.repository_owner }}/pqcd` and `…/viper-archival-sidecar` tagged `${{ github.ref_name }}`, signed with cosign (keyless); CycloneDX SBOM attached.
             Licences: LICENSE.md (Apache-2.0 verification path, BUSL-1.1 node, CC BY 4.0 documents).

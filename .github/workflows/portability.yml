@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: BUSL-1.1
-# TASK-263: does `pqcd` build outside Linux? This workflow answers with facts
-# and gates nothing: it runs when this file changes or by hand, and a red job
-# here is a finding, not a broken build. The release still ships
-# linux-x86_64 only.
+# TASK-263: does `pqcd` still build, start and install outside Linux? The same
+# recipe the release uses (desktop-build.yml), without a tag: it runs when the
+# recipe, an installer or this file changes, or by hand. It gates nothing on
+# main; the release does depend on the recipe.
 #
-# 2026-12-14: macOS builds, starts and passes the tests below. Windows stopped
-# at one place, the salt file of the node identity written with a Unix mode.
+# 2026-12-14: macOS built at the first try. Windows stopped at one place, the
+# salt file of the node identity written with a Unix mode; fixed the same day.
 name: portability
 
 on:
@@ -14,6 +14,9 @@ on:
     branches: [main]
     paths:
       - .github/workflows/portability.yml
+      - .github/workflows/desktop-build.yml
+      - scripts/install-desktop.sh
+      - scripts/install-desktop.ps1
 
 permissions:
   contents: read
@@ -23,48 +26,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: pqcd on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: 1.92.0
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-      - name: NASM (aws-lc on Windows)
-        if: runner.os == 'Windows'
-        run: choco install nasm -y --no-progress
-      - name: build pqcd
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo build --locked -p pqcd --features hybrid-kem-tls 2>&1 | tee build.log
-      # The log of a job needs a login; an annotation does not. What stopped
-      # the build is said where anyone can read it.
-      - name: what stopped the build
-        if: failure()
-        shell: bash
-        run: |
-          grep -nE '^(error|warning: build failed)|panicked|could not|not found|failed to run|is not recognized' build.log \
-            | head -12 | while IFS= read -r line; do echo "::error::${line:0:900}"; done
-          n=$(grep -n -m1 -E '^error' build.log | cut -d: -f1)
-          if [ -n "$n" ]; then
-            body=$(sed -n "$((n>12?n-12:1)),$((n+40))p" build.log | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-            echo "::error title=first error with context::${body:0:6000}"
-          fi
-      - name: the binary answers
-        shell: bash
-        env:
-          VIPER_AUDIT_LOG_DIR: ${{ runner.temp }}/audit
-        run: |
-          bin="${CARGO_TARGET_DIR:-target}/debug/pqcd"
-          [ -f "$bin.exe" ] && bin="$bin.exe"
-          "$bin" version
-      - name: tests of the parts a desktop needs
-        run: cargo test --locked -p viper-evidence -p viper-export -p pqc-keystore
+  desktop:
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      version: v0.0.0
+      tests: true
