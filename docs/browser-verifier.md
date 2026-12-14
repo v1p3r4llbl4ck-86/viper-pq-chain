@@ -16,8 +16,7 @@ Public page for `viper-testnet-7`:
 Exactly what `pqcd evidence verify` checks, because it is the same code: the signatures of the
 validators on every block of the file (ML-DSA, and the composite ML-DSA + ECDSA P-384 from
 rules version 6), the chain of validator-set changes back to the genesis, the transaction in
-its block, the state witnesses, the signatures of the attester, the batch proof, the external
-anchors. The genesis of the networks the build knows is compiled in: a file cannot claim to be
+its block, the state witnesses, the signatures of the attester, the batch proof. The genesis of the networks the build knows is compiled in: a file cannot claim to be
 from `viper-testnet-7` with other validators. The result is the report of
 `pqcd evidence verify --json`.
 
@@ -68,8 +67,6 @@ The JSON is `{"ok":true,"report":…}` or
 - A web page is code the site sends at every visit: the person trusts the site not to send
   another page tomorrow. The module having no imports limits what a changed *module* could do;
   it does not limit a changed *page*. Whoever needs more runs `pqcd evidence verify`.
-- Time-stamp trust (`--tsa-cert`), Bitcoin headers (`--bitcoin-header`) and a genesis file for
-  a network the build does not know are not offered by the page: those checks are reported as
-  skipped, as the command does without the flags.
+- A genesis file for a network the build does not know is not offered by the page.
 - Tested with real evidence of `viper-testnet-7` in Chromium (Playwright) and under Node; not
   yet by real users, nor on Safari and Firefox by hand.

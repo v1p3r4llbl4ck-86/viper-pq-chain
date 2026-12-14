@@ -2,7 +2,7 @@
 # validate-onboarding.sh — TASK-185 external operator onboarding validation harness
 #
 # End-to-end check that a fresh pqcd node went from "boots" to "elected proposer"
-# on the live `viper-pq-1` chain without manual-intervention gaps. Runs on the
+# on a chain (written for the retired `viper-pq-1`; set EXPECTED_CHAIN_ID for another) without manual-intervention gaps. Runs on the
 # operator's own machine after the launch playbook completes; exits non-zero on
 # any failed step.
 #

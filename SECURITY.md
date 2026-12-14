@@ -36,7 +36,8 @@ There is **no bug bounty** and no paid programme.
 ## Scope
 
 In scope: the Rust workspace in `crates/`, `vendor/` patches, the Helm chart,
-`deploy/`, `docker/`, `scripts/join-testnet.sh` and the release artefacts.
+`deploy/`, `docker/`, `scripts/join-testnet.sh`, `scripts/join-validator.sh`, `scripts/install-desktop.sh`,
+`scripts/install-desktop.ps1` and the release artefacts.
 Findings against the test network itself (`boot1.pqchain.agwswebconsulting.it`,
 `pqchain.agwswebconsulting.it`) are welcome as reports; please do not degrade
 the network for others to demonstrate them — no load or denial-of-service

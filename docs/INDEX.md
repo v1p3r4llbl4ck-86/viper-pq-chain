@@ -9,6 +9,11 @@ an integrator or an auditor needs beyond that.
 
 | You are | Start with |
 |---|---|
+| trying it for the first time | the table "What you can do here" in [../README.md](../README.md) |
+| checking a proof | <https://agwswebconsulting.it/en/viper-pq-chain/verify/>, [browser-verifier.md](browser-verifier.md) |
+| sealing documents without a terminal | [gui.md](gui.md) (IT + EN) |
+| using the command line | [wallet-quickstart.md](wallet-quickstart.md) |
+| invited to run a validator | [validator-invitation.md](validator-invitation.md) (IT + EN) |
 | running a node | [operators/RUNBOOK.md](operators/RUNBOOK.md) → [validator-onboarding.md](validator-onboarding.md) → [observability.md](observability.md) |
 | integrating a client | [../API.md](../API.md), [openapi.yaml](openapi.yaml), the SDKs under `../sdk/`, [use-cases.md](use-cases.md) |
 | auditing | [../audit/README.md](../audit/README.md) → [../specs/audit-scope.md](../specs/audit-scope.md), [../specs/threat-model.md](../specs/threat-model.md), [../specs/validator-accountability.md](../specs/validator-accountability.md), [../KNOWN-ISSUES.md](../KNOWN-ISSUES.md) |
@@ -23,6 +28,8 @@ an integrator or an auditor needs beyond that.
 | [operators/RUNBOOK.md](operators/RUNBOOK.md) | build, configure, run, join, troubleshoot a node; `pqcd` command reference |
 | [operators/GENESIS.md](operators/GENESIS.md) | how a network is born: ceremony, install, verification, publication, first external node |
 | [validator-onboarding.md](validator-onboarding.md) | joining `viper-testnet-7` as a full/rpc/archive node; how validators are admitted |
+| [validator-invitation.md](validator-invitation.md) | for an organisation invited to run a validator: what it takes, what happens when the machine is off, how to leave (Italian and English) |
+| [wallet-quickstart.md](wallet-quickstart.md) | the command line from zero: wallet, test coins, transfer, attestation, batches, renewal of signed documents, `renew watch`, exports |
 | [observability.md](observability.md) | metrics, logs, tracing, alert expressions |
 | [public-sector.md](public-sector.md) | for public bodies, archives and cybersecurity authorities (IT + EN): the problem, what the chain does today, what it is not, a possible pilot |
 | [gui.md](gui.md) | `pqcd gui`, the graphical interface on this computer: seal, verify, renew without a terminal; what a seal proves and what it does not (Italian and English) |

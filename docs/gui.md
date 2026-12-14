@@ -103,10 +103,8 @@ prova per ciascun documento.
 - **Che il contenuto sia vero**, o che il documento abbia **valore legale**. Un sigillo non è
   una firma elettronica qualificata né una marca temporale qualificata ai sensi di eIDAS, e non
   sostituisce un atto notarile.
-- **L'ora esatta.** L'ora del blocco la dichiara chi ha prodotto il blocco. Quando la prova
-  contiene ancoraggi esterni (marche temporali RFC 3161, OpenTimestamps) la pagina mostra «
-  esisteva di certo prima del…»; il file della prova li contiene se lo scarichi di nuovo
-  qualche ora dopo.
+- **L'ora esatta.** L'ora del blocco la dichiara chi ha prodotto il blocco e la firmano i
+  validatori: vale quanto vale la rete, che oggi è di prova e ha un solo gestore.
 - **Nulla su un foglio stampato.** Il QR lega un testo a un originale digitale sigillato: un
   foglio con il QR può essere una fotocopia, e un QR può essere stampato su un altro testo.
   Vedi [print-qr.md](print-qr.md).
@@ -259,10 +257,9 @@ each document.
 - **That the content is true**, or that the document has **legal value**. A seal is neither a
   qualified electronic signature nor a qualified time-stamp under eIDAS, and it does not
   replace a notarial deed.
-- **The exact time.** The time of a block is stated by whoever made the block. When the
-  evidence carries external anchors (RFC 3161 time-stamps, OpenTimestamps) the page shows "it
-  certainly existed before…"; the evidence file has them if you download it again some hours
-  later.
+- **The exact time.** The time of a block is stated by whoever made the block and signed by
+  the validators: it is worth what the network is worth, and today that is a test network
+  with one operator.
 - **Anything about a printed sheet.** The QR ties a text to a sealed digital original: a sheet
   with the QR may be a photocopy, and a QR can be printed on another text. See
   [print-qr.md](print-qr.md).

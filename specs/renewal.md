@@ -793,9 +793,8 @@ The same files give the same `batch_root` and the same `objects`; only `scanned_
    more external anchors than the one on disk. Files are replaced by rename.
 
 Run again, the command goes on from where it stopped. On an anchored package it needs no wallet
-and makes one request: this is how a package picks up the external anchors of its block
-(`specs/evidence.md`, "External anchors"), which a node has only after its window closes and
-Bitcoin confirms.
+and makes one request: it fetches the evidence file again. (The evidence format can carry
+external anchors of a block, `specs/evidence.md`; no public network runs them.)
 
 `--resubmit` sends a new attestation when one was sent and never landed. If the first lands
 after all, two attestations hold the same root: both are true, and the package names the second.

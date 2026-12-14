@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.21.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.22.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -78,10 +78,11 @@ state root and cannot follow `viper-testnet-7`.
 | `validator` | operators admitted to the validator set | Signs votes and proposes blocks. Private API; sentries front it. |
 | `single_node` | local development only | One-process chain, no P2P. Never use it on the public network. |
 
-The validator set is **operator-run**: the author runs the only
-validator, its sentries and the bootnode. Anyone can run `full`, `rpc`
-and `archive` nodes without asking. Validator admission is not open;
-§7 documents how the mechanism would work. The old role names `producer` and
+The validator set is **operator-run**: the author runs all four
+validators, the sentry and the bootnode. Anyone can run `full`, `rpc`
+and `archive` nodes without asking. Validators join by invitation of the
+network's operator ([validator-invitation.md](validator-invitation.md));
+§7 documents the mechanism. The old role names `producer` and
 `follower` are still read as aliases of `validator` and `full` but are
 never written; do not use them in new configs.
 
@@ -134,7 +135,7 @@ pqcd version
    keeps them consistent with the binary.
 2. **Fill the chain constants from the published genesis.** The genesis
    publication for `viper-testnet-7` gives you `chain_id_hex`
-   (`76697065722d746573746e65742d36`, the hex of the ASCII chain id),
+   (`76697065722d746573746e65742d37`, the hex of the ASCII chain id),
    `anchor_prev_hash_hex`, `fee_params`, `devnet.block_time_ms`,
    `devnet.epoch_duration`, `devnet.unbonding_period` and the
    `devnet.validators[]` list (the genesis validator set: `node_id`,
@@ -335,6 +336,14 @@ admission procedure with the genesis, run a `full` or `rpc` node first:
 it is the same binary, and the operator will want to see it in sync
 before admitting you.
 
+An operator who has been invited does all of this with
+`scripts/join-validator.sh` (request, register, status, leave) on the
+directory `scripts/join-testnet.sh` made; the plain-language version is
+[validator-invitation.md](validator-invitation.md). That path puts the
+validator behind the network's own sentry, dialling out only, without
+sentries of its own: enough for a guest on a test network, not the
+layout below.
+
 Once admitted:
 
 1. Switch to `configs/roles/validator.json`, keep `bootstrap_peers`
@@ -425,16 +434,19 @@ whole network is in [`UPGRADES.md`](../UPGRADES.md), "Hybrid signatures".
   back; delete it otherwise. A `bootnode` listed in the genesis
   publication should be announced before it goes away.
 - `validator`: tell the operator first, because a missing validator
-  degrades liveness until the set is changed. The protocol transaction
-  is `ValidatorExit` (`MsgType 0x0401`, empty payload; there is no
-  dedicated wallet subcommand yet, the transaction is assembled with
-  `pqcd wallet sign`). It moves you to `Unbonding` immediately and to
-  `Exited` after `VALIDATOR_UNBONDING_PERIOD` blocks (120, a compile-time
-  constant; the `devnet.unbonding_period` field is not consulted). The
-  transaction is rejected if it would empty the active set. Only after
-  you are `Exited` should you stop signing and destroy the node
-  keystore; until then keep the validator online so it does not miss
-  its turns as proposer.
+  leaves the network one less to spare until another joins. Then
+  `pqcd wallet exit-validator <operator-keystore> --node <url>` (from
+  v0.22.0; `scripts/join-validator.sh leave` does the same). The
+  transaction is `ValidatorExit` (`MsgType 0x0401`, empty payload). It
+  moves you to `Unbonding` in the block that includes it, and an
+  unbonding validator is out of the active set at once: the node may be
+  stopped. The bond stays locked, and can still be slashed for a double
+  vote signed earlier, until the record becomes `Exited`: 201 602 blocks
+  after the exit under rules version 7 (120 up to version 6; compile-time
+  constants, the `devnet.unbonding_period` field is not consulted). It is
+  then credited to the operator account. The transaction is rejected if
+  it would empty the active set. Destroy the node keystore only after
+  the node has been stopped for good.
 
 ## 9. Troubleshooting
 

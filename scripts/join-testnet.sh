@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
     --systemd) SYSTEMD=1; shift ;;
     --api-public) API_BIND="0.0.0.0"; shift ;;
     --skip-signature) SKIP_SIG=1; shift ;;
-    -h|--help) sed -n '3,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,30p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done

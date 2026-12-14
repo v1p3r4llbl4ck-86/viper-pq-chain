@@ -10,7 +10,7 @@ hash, and the attestation of the original says nothing about it.
 But most paper that matters is **printed from a file**: a contract, a certificate, a medical
 report. For that paper there is an honest bridge. The printed sheet carries a QR that points at
 the attestation of its digital original. Whoever holds the sheet scans it with a phone and
-sees when the original was attested, by whom, in which block, with which external anchors, and
+sees when the original was attested, by whom, in which block, and
 can check a digital copy against it.
 
 The QR is a pointer, not a proof. A post-quantum signature does not fit in a QR symbol (one
@@ -119,7 +119,7 @@ VERDICT: OK - the document sha3-384 36206b96779c...802bc9fc was attested on vipe
 ```
 
 The command fetches the evidence of the attestation, verifies it offline (signatures of the
-validators, state proof, the attester's ML-DSA and SLH-DSA signatures, external anchors),
+validators, state proof, the attester's ML-DSA and SLH-DSA signatures),
 checks that the digest in the QR belongs to the attestation, and compares your file. A copy
 with one byte changed ends in `VERDICT: FAIL` and a non-zero exit code.
 
@@ -138,15 +138,14 @@ It shows:
 
 - whether the digest in the QR belongs to the attestation (or to a document of its batch);
 - the network, the block and its time, the attester, the status (revoked is shown in red), the
-  number of validator signatures on the block, and the external anchors: the Bitcoin block of
-  each OpenTimestamps proof and the time of each RFC 3161 time-stamp;
+  number of validator signatures on the block;
 - a file picker: choose or drop a digital copy and the page says whether it is the attested
   original. **The file is not uploaded.** Its digest is computed in the browser and compared
   there;
 - a link to download the evidence file, and the commands that verify it.
 
 Be clear about what the page is. It **compares hashes in your browser**. It does **not** verify
-the post-quantum signatures: the block, the time, the attester, the signatures and the anchors
+the post-quantum signatures: the block, the time, the attester and the signatures
 are shown as the node that serves the page states them. That is enough to notice a wrong
 document; it is not a proof against a dishonest server. For that, download the evidence and run
 `pqcd print check` or `pqcd evidence verify`: they trust the genesis of the network and

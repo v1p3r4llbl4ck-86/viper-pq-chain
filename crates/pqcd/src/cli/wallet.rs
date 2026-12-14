@@ -4,7 +4,7 @@
 //! Extracted from `main.rs` 2026-05-10. Centralises the operator-
 //! facing wallet operations (create, import-mnemonic, import-seed,
 //! address, public-key, sign, send, export-seed, vault-create,
-//! archival-keygen, archival-register, register-validator, rotate-
+//! archival-keygen, archival-register, register-validator, exit-validator, rotate-
 //! consensus-key, kem-init) plus the two private helpers used by the
 //! in-place keystore-rotation path.
 //!
@@ -1791,6 +1791,236 @@ pub async fn cmd_wallet_register_validator(args: &[String]) -> Result<()> {
         })
     );
     Ok(())
+}
+
+/// `pqcd wallet exit-validator <keystore-path> --node <url> [--fee <venom>] [--gas-limit <N>]`
+///
+/// Submits a `ValidatorExit` (MsgType `0x0401`, empty payload) signed with
+/// the operator keystore. The validator moves to `Unbonding` in the block
+/// that includes it and is out of the active set at once: from then on its
+/// node votes on nothing and may be stopped. The bond stays locked, and
+/// can still be slashed for a double vote signed earlier, until the record
+/// becomes `Exited`: 120 blocks later up to rules version 6, 201 602 blocks
+/// later from version 7 (`pqc_types::unbonding_release_height`). It is
+/// then credited to the operator's account.
+///
+/// The command refuses, before signing anything, an account that is not a
+/// validator and a validator that is already leaving: the node would
+/// accept the transaction into its pool and drop it at execution, and the
+/// operator would wait for something that never happens.
+pub async fn cmd_wallet_exit_validator(args: &[String]) -> Result<()> {
+    use pqc_state::encode_empty_validator_payload;
+    use pqc_types::{
+        account::Address,
+        transaction::{MsgType, Transaction},
+    };
+    use pqcd::wallet::Keystore;
+
+    const USAGE: &str = "Usage: pqcd wallet exit-validator <keystore-path> --node <url> \
+                         [--fee <venom>] [--gas-limit <N>]";
+    let ks_path = args.get(3).context(USAGE)?;
+    let mut node_url: Option<String> = None;
+    let mut fee: u64 = 30_000;
+    let mut gas_limit: u64 = 200;
+    let mut i = 4;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--node" => {
+                node_url = Some(args.get(i + 1).context("--node requires a URL")?.clone());
+                i += 2;
+            }
+            "--fee" => {
+                fee = args
+                    .get(i + 1)
+                    .context("--fee requires a value")?
+                    .parse::<u64>()
+                    .context("--fee must be a valid u64 integer")?;
+                i += 2;
+            }
+            "--gas-limit" => {
+                gas_limit = args
+                    .get(i + 1)
+                    .context("--gas-limit requires a value")?
+                    .parse::<u64>()
+                    .context("--gas-limit must be a valid u64 integer")?;
+                i += 2;
+            }
+            _ => bail!("unknown flag: {}\n{USAGE}", args[i]),
+        }
+    }
+    let node = node_url.context("--node <url> is required")?;
+    let base = node.trim_end_matches('/').to_string();
+
+    let ks = Keystore::load(std::path::Path::new(ks_path))?;
+    let sender_addr = ks.address()?;
+    let sender_hex = hex::encode(sender_addr);
+    let alg_id = ks.parsed_alg_id()?;
+    let client = reqwest::Client::new();
+
+    let record_url = format!("{base}/v1/validators/{sender_hex}");
+    let resp = client
+        .get(&record_url)
+        .send()
+        .await
+        .with_context(|| format!("failed to reach node at {record_url}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        bail!("{sender_hex} is not a validator on this network: there is nothing to leave");
+    }
+    if !resp.status().is_success() {
+        bail!("{record_url}: HTTP {}", resp.status());
+    }
+    let record: serde_json::Value = resp
+        .json()
+        .await
+        .context("failed to parse the validator record")?;
+    let status_before = exit_status_word(&record);
+    if !exit_allowed_from(&status_before) {
+        bail!(
+            "the validator is `{status_before}`: only an active validator (or a jailed one, \
+             to unbond what is left of its bond) can leave"
+        );
+    }
+
+    let passphrase = if let Ok(p) = std::env::var("VIPER_PASSPHRASE") {
+        p
+    } else {
+        prompt_secret("Enter keystore passphrase: ").context("failed to read passphrase")?
+    };
+
+    let status_url = format!("{base}/v1/status");
+    let status_json: serde_json::Value = client
+        .get(&status_url)
+        .send()
+        .await
+        .with_context(|| format!("failed to reach node at {status_url}"))?
+        .json()
+        .await
+        .context("failed to parse node /v1/status response")?;
+    let chain_id = status_json["chain_id"]
+        .as_str()
+        .context("chain_id missing from node /v1/status")?
+        .as_bytes()
+        .to_vec();
+
+    long_term::Node::new(&node)
+        .wait_until_settled(&sender_hex)
+        .await?;
+    let account: serde_json::Value = client
+        .get(format!("{base}/v1/accounts/{sender_hex}"))
+        .send()
+        .await
+        .context("failed to read the operator account")?
+        .json()
+        .await
+        .context("failed to parse the operator account")?;
+    let nonce = account
+        .get("nonce")
+        .and_then(|x| x.as_u64())
+        .context("the operator account has no nonce")?;
+
+    let unsigned_tx = Transaction {
+        tx_version: 1,
+        chain_id,
+        msg_type: MsgType::ValidatorExit,
+        sender: Address(sender_addr),
+        nonce,
+        fee,
+        fee_tip: 0,
+        gas_limit,
+        payload: encode_empty_validator_payload(),
+        sig_alg_id: alg_id,
+        sig_key_version: 1,
+        signature: vec![],
+    };
+    let unsigned_cbor = pqc_tx::codec::encode_tx(&unsigned_tx)
+        .map_err(|e| anyhow::anyhow!("failed to encode the exit transaction: {e}"))?;
+    let signed_cbor = ks.sign_transaction(
+        &passphrase,
+        &fetch_fork_digest(&client, &node).await?,
+        &unsigned_cbor,
+    )?;
+    let tx_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &signed_cbor);
+    let submit = client
+        .post(format!("{base}/v1/txs"))
+        .json(&serde_json::json!({ "encoding": "cbor-base64", "tx_bytes": tx_b64 }))
+        .send()
+        .await
+        .context("failed to submit ValidatorExit")?;
+    if !submit.status().is_success() {
+        let status = submit.status();
+        let body = submit.text().await.unwrap_or_default();
+        bail!("ValidatorExit rejected by node (HTTP {status}): {body}");
+    }
+    println!(
+        "{}",
+        serde_json::json!({
+            "status":         "submitted",
+            "msg_type":       "ValidatorExit",
+            "msg_type_id":    "0x0401",
+            "sender_address": sender_hex,
+            "status_before":  status_before,
+            "nonce":          nonce,
+            "fee":            fee,
+            "gas_limit":      gas_limit,
+            "tx_hash":        hex::encode(pqc_crypto::shake256_32(&signed_cbor)),
+            "node":           node,
+            "next_step":      "when GET /v1/validators/<address> says `unbonding` the validator is out of the set and its node may be stopped; the bond is credited to the operator's account when the status becomes `exited`",
+        })
+    );
+    Ok(())
+}
+
+/// The status of a validator record as one lowercase word. `GET
+/// /v1/validators/<address>` answers `{"data": {..., "status": "active"}}`;
+/// the record is also read without the envelope, and with the status as
+/// an object whose only key is its name.
+fn exit_status_word(record: &serde_json::Value) -> String {
+    match record.get("data").unwrap_or(record).get("status") {
+        Some(serde_json::Value::String(s)) => s.to_lowercase(),
+        Some(serde_json::Value::Object(m)) => m
+            .keys()
+            .next()
+            .map(|k| k.to_lowercase())
+            .unwrap_or_else(|| "unknown".into()),
+        _ => "unknown".into(),
+    }
+}
+
+/// `apply_validator_exit` takes an active validator and, from rules
+/// version 7, a jailed one.
+fn exit_allowed_from(status: &str) -> bool {
+    matches!(status, "active" | "jailed")
+}
+
+#[cfg(test)]
+mod exit_validator_tests {
+    use super::{exit_allowed_from, exit_status_word};
+
+    #[test]
+    fn the_status_is_read_in_both_shapes() {
+        assert_eq!(
+            exit_status_word(&serde_json::json!({"status": "Active"})),
+            "active"
+        );
+        assert_eq!(
+            exit_status_word(&serde_json::json!({"status": {"unbonding": {"start_height": 7}}})),
+            "unbonding"
+        );
+        assert_eq!(
+            exit_status_word(&serde_json::json!({"data": {"status": "active"}})),
+            "active"
+        );
+        assert_eq!(exit_status_word(&serde_json::json!({})), "unknown");
+    }
+
+    #[test]
+    fn only_an_active_or_jailed_validator_can_leave() {
+        assert!(exit_allowed_from("active"));
+        assert!(exit_allowed_from("jailed"));
+        for s in ["candidate", "unbonding", "exited", "unknown"] {
+            assert!(!exit_allowed_from(s), "{s}");
+        }
+    }
 }
 
 /// `pqcd wallet rotate-consensus-key <current-keystore> --new-keystore <path>

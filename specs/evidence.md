@@ -391,7 +391,9 @@ and keys are never removed from an account.)
 
 ## External anchors
 
-Optional. They answer one question the chain cannot answer about itself:
+Optional, and **not run on any public network**: `viper-testnet-7` has them switched off
+(`anchors.enabled: false` in `GET /v1/status`), so its evidence files carry none. The format
+and the verifier keep them. They answer one question the chain cannot answer about itself:
 *when, at the latest, did block `H` exist?* A block hash is committed to two
 kinds of outside witness that do not depend on the validators' keys: the
 Bitcoin chain, through OpenTimestamps, and time-stamping authorities

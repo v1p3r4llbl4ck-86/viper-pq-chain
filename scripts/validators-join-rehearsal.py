@@ -19,11 +19,15 @@ register-validator`. Each is a candidate until the next activation height
   * with four validators, one joined validator down does not stop it;
   * with four validators, the first validator down does not stop it either:
     the joined ones agree among themselves through the sentry;
+  * the third operator joins and leaves with scripts/join-validator.sh, as
+    an invited operator would: after the exit it is out of the set at
+    once, its node can be stopped, and the bond is back on its account at
+    the end of the unbonding period;
   * every node ends on the same block and state root.
 
   PQCD=target/release/pqcd scripts/validators-join-rehearsal.py <empty work dir>
 
-Ports 46656-46699 on 127.0.0.1 must be free. Takes about eight minutes.
+Ports 46656-46699 on 127.0.0.1 must be free. Takes about twelve minutes.
 """
 import json, os, re, signal, subprocess, sys, time, urllib.request
 if len(sys.argv) != 2 or not os.environ.get("PQCD"):
@@ -36,6 +40,7 @@ CHAIN = "viper-jointest-1"
 UP = [{"rules_version": 2, "activation_height": 2}, {"rules_version": 3, "activation_height": 3},
       {"rules_version": 4, "activation_height": 4}]
 BOND = 1_000_000_000_000  # VALIDATOR_MIN_SELF_BOND, rules version 4 (ADR-078)
+GUEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "join-validator.sh")
 EPOCH = 60
 os.environ["VIPER_AUDIT_LOG_DIR"] = f"{D}/audit"; os.environ["VIPER_PASSPHRASE"] = "test-only-local"
 
@@ -144,6 +149,65 @@ try:
     joined = []
     for k in (1, 2, 3):
         tag = f"joiner-{k}"; ks = f"op{k}.json"
+        if k == 3:
+            # The third operator does it the way an invited one would: with
+            # scripts/join-validator.sh on a directory laid out like the one
+            # scripts/join-testnet.sh makes.
+            say("\n== 4. operator 3: the same with scripts/join-validator.sh")
+            gd = f"{D}/guest"; os.makedirs(f"{gd}/bin"); os.symlink(BIN, f"{gd}/bin/pqcd")
+            api = 46670 + 4 * k + 1
+            n = node_json("full")
+            n["node_id"] = tag; n["data_dir"] = f"{gd}/data"; n["api_listen_addr"] = f"127.0.0.1:{api}"
+            n["libp2p"]["public_listen"] = f"127.0.0.1:{46670 + 4 * k}"
+            n["libp2p"]["tcp_tls_fallback"] = False; n["libp2p"]["quic_enabled"] = True
+            n["libp2p"]["bootstrap_peers"] = TO_SENTRY; n["devnet"]["upgrades"] = UP
+            json.dump(n, open(f"{gd}/node.json", "w"), indent=2); os.chmod(f"{gd}/node.json", 0o600)
+            guest = [GUEST, "--dir", gd, "--node", f"http://127.0.0.1:{A_FULL}",
+                     "--faucet", f"http://127.0.0.1:{A_FAUCET}/faucet"]
+            r = sh(GUEST, "register", *guest[1:])
+            if r.returncode == 0: fail("join-validator.sh register worked before request")
+            r = sh(GUEST, "request", *guest[1:], "--name", "guest-three")
+            if r.returncode: fail(f"join-validator.sh request: {(r.stderr or r.stdout)[-400:]}")
+            req = dict(l.split(":", 1) for l in open(f"{gd}/validator-request.txt").read().splitlines())
+            addr_hex = req["address"].strip()
+            c = json.load(open(f"{gd}/node.json"))
+            if (c["devnet"]["role"], c["devnet"]["proposer_address_hex"], c["libp2p"]["public_listen"]) != ("validator", addr_hex, None):
+                fail(f"request left the config as {c['devnet'].get('role')}, {c['libp2p']}")
+            if not re.fullmatch(r"[0-9a-f]{64}", addr_hex) or len(req["public key"].strip()) < 64 or "unknown" in req["peer id"]:
+                fail(f"the request is incomplete: {req}")
+            if os.stat(f"{gd}/validator-keystore.json").st_mode & 0o077:
+                fail("validator-keystore.json is readable by others")
+            say("   request:", ", ".join(f"{a} {b.strip()[:16]}" for a, b in req.items()))
+            launch(tag, json.load(open(f"{gd}/node.json")),
+                   {"VIPER_NODE_ID": tag, "VIPER_LIBP2P_SEED_SALT_HEX": os.urandom(32).hex(),
+                    "VIPER_KEM_SEED_SALT_HEX": os.urandom(32).hex()})
+            if not wait_height(api, height(A_FULL) - 1, 90): fail(f"{tag} does not reach the tip (at {height(api)})")
+            r = sh(GUEST, "register", *guest[1:])
+            if r.returncode == 0 or "bond" not in r.stderr: fail(f"register before the bond: {r.returncode} {r.stderr[-300:]}")
+            r = sh(BIN, "wallet", "send", "faucet.json", "--to", addr_hex, "--amount", str(BOND + 10_000_000),
+                   "--node", f"http://127.0.0.1:{A_FULL}")
+            if r.returncode: fail(f"sending the bond: {(r.stderr or r.stdout)[-300:]}")
+            end = time.time() + 30
+            while time.time() < end and int((get(A_FULL, f"/v1/accounts/{addr_hex}") or {}).get("balance", 0)) < BOND:
+                time.sleep(1)
+            r = sh(GUEST, "register", *guest[1:])
+            if r.returncode:
+                tx = (re.search(r"transaction ([0-9a-f]{64})", r.stderr) or [None, ""])[1]
+                fail(f"join-validator.sh register: {(r.stderr or r.stdout)[-400:]}\n   account {get(A_FULL, f'/v1/accounts/{addr_hex}')}"
+                     f"\n   tx {get(A_FULL, f'/v1/txs/{tx}')}\n   validators {validators()}")
+            registered_at = height(A_FULL)
+            say("   " + r.stdout.strip().splitlines()[-2])
+            end = time.time() + (EPOCH + 30) * 2
+            while time.time() < end and addr_hex not in active(): time.sleep(2)
+            if addr_hex not in active(): fail(f"the guest is not active {EPOCH + 30} blocks after {registered_at}: {validators()}")
+            mine = [x for x in validators() if x["address"] == addr_hex][0]
+            if mine["node_id"] != "guest-three": fail(f"the validator list names it {mine['node_id']}")
+            joined.append((tag, api, addr_hex))
+            h = goes_on(3 * len(active()), 240, "four validators")
+            r = sh(GUEST, "status", *guest[1:])
+            if r.returncode or "validator: active" not in r.stdout: fail(f"join-validator.sh status: {r.stdout[-300:]} {r.stderr[-200:]}")
+            say("   " + " | ".join(r.stdout.strip().splitlines()[2:]))
+            continue
         say(f"\n== {k + 1}. operator {k}: wallet, faucet, a node behind the sentry, register-validator")
         sh(BIN, "wallet", "create", "--network", CHAIN, "--output", ks)
         addr_hex = next(t for l in sh(BIN, "wallet", "address", ks).stdout.splitlines() for t in l.split()
@@ -238,6 +302,26 @@ try:
     if len(set(hashes.values())) != 1 or None in hashes.values(): fail(f"nodes disagree at block {h}: {hashes}")
     evid = [p for t in apis for p in ([f"{D}/data-{t}/equivocation-evidence"] if os.path.isdir(f"{D}/data-{t}/equivocation-evidence") else [])]
     if evid: fail(f"evidence of a double vote where nobody voted twice: {evid}")
+
+    say("\n== 7. the guest leaves with scripts/join-validator.sh")
+    tag, api, addr_hex = joined[2]
+    before = int(get(A_FULL, f"/v1/accounts/{addr_hex}")["balance"])
+    r = sh(GUEST, "leave", *guest[1:])
+    if r.returncode: fail(f"join-validator.sh leave: {(r.stderr or r.stdout)[-400:]}")
+    left_at = height(A_FULL)
+    if addr_hex in active() or len(active()) != 3: fail(f"after the exit the active set is {active()}")
+    r = sh(GUEST, "leave", *guest[1:])
+    if r.returncode == 0: fail("a second exit was accepted")
+    stop(tag); h = goes_on(6, 120, "the guest gone and its node off")
+    say(f"   out of the set at block {left_at}, node stopped: three validators went on to block {h}")
+    if not wait_height(A_FULL, left_at + 125, 400): fail("the chain did not reach the end of the unbonding period")
+    mine = [x for x in validators() if x["address"] == addr_hex][0]
+    after = int(get(A_FULL, f"/v1/accounts/{addr_hex}")["balance"])
+    # The exit paid its fee out of the same account.
+    if mine["status"] != "exited" or not BOND - 1_000_000 <= after - before <= BOND:
+        fail(f"after the unbonding period: {mine['status']}, balance {before} -> {after}")
+    r = sh(GUEST, "status", *guest[1:])
+    say(f"   exited by block {height(A_FULL)}, the bond of {BOND} is back | " + r.stdout.strip().splitlines()[-2])
     say("\nREHEARSAL PASSED")
     exit_code = 0
 finally:

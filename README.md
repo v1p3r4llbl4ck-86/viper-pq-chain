@@ -26,7 +26,22 @@ chain can retire an algorithm without retiring its accounts.
 > height, written in [UPGRADES.md](UPGRADES.md) before they ship. No guarantees beyond that: it is
 > run by one operator, who runs all four of its validators, and it can stop. Run a node, break it, open issues.
 
-**Try it — one command, Linux x86_64 with glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+):**
+### What you can do here, and how to try it
+
+| You want to | Do this | Time | Read |
+|---|---|---|---|
+| **check a proof someone gave you** | open <https://agwswebconsulting.it/en/viper-pq-chain/verify/> and drop the evidence file and the document: nothing is uploaded, the check runs in your browser. Or `pqcd evidence verify <evidence.json> --file <document>`, with no network | 1 min | [docs/browser-verifier.md](docs/browser-verifier.md) |
+| **seal a document without a terminal** | install `pqcd` with an icon — Linux and macOS (Apple silicon): [`scripts/install-desktop.sh`](scripts/install-desktop.sh); Windows 64-bit: [`scripts/install-desktop.ps1`](scripts/install-desktop.ps1) — open "Viper", make the wallet in the window, take free test coins, choose a PDF | 10 min | [docs/gui.md](docs/gui.md) (IT + EN) |
+| **use the command line or the API** | wallet, faucet, transfer, attestation, batch of documents, renewal of signed documents, a folder that seals and renews itself (`pqcd renew watch`), QR on a printed sheet, exports (RFC 4998, W3C VC, SCITT) | 15 min | [docs/wallet-quickstart.md](docs/wallet-quickstart.md), [API.md](API.md), `sdk/` |
+| **run a node of the public network** | the one command below (Linux x86_64) or the container image | 10 min | [docs/validator-onboarding.md](docs/validator-onboarding.md) |
+| **run a validator** (by invitation) | `scripts/join-testnet.sh`, then `scripts/join-validator.sh request` and send the four lines it prints | an afternoon | [docs/validator-invitation.md](docs/validator-invitation.md) (IT + EN) |
+| **run a network of your own on one machine** | `scripts/setup_local_devnet.sh` and `scripts/run_local_devnet.sh` (see [Quick start](#quick-start)) | 20 min, builds from source | [TESTING.md](TESTING.md) |
+| **review the security** | scope, threat model, what is known not to hold | — | [audit/README.md](audit/README.md), [KNOWN-ISSUES.md](KNOWN-ISSUES.md), [SECURITY.md](SECURITY.md) |
+
+Everything above runs against `viper-testnet-7` with free test coins: nothing to buy, no account
+to open with anyone.
+
+**Run a node — one command, Linux x86_64 with glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh | bash
@@ -52,8 +67,10 @@ The PeerId and the genesis digest are in [genesis/README.md](genesis/README.md).
 negotiate **X25519MLKEM768** (hybrid ML-KEM-768 + X25519, FIPS 203) on every handshake when the
 binary is built with `hybrid-kem-tls` — the release binaries and images are.
 
-The author runs the validator and the public seed. Anyone can run a `full`, `rpc` or `archive`
-node without asking; validators are not open to outside operators yet (§7 of the onboarding guide describes the mechanism).
+The author runs all four validators and the public seed. Anyone can run a `full`, `rpc` or
+`archive` node without asking. Validators join by invitation: what an invited organisation is
+asked for, in plain words, is in [docs/validator-invitation.md](docs/validator-invitation.md);
+the mechanism is §7 of the onboarding guide.
 
 Earlier networks — `viper-pq-1`, `viper-research-1`, an internal lab, `viper-testnet-1` and
 `viper-testnet-2` (2026-08-25 → 2026-09-23), `viper-testnet-3` (2026-11-16, reset the
@@ -72,7 +89,7 @@ see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 | `crates/pqc-crypto` | FIPS 203/204/205 primitives, algorithm registry, verifiers | Apache-2.0 |
 | `crates/pqc-types`, `pqc-tx` | protocol types, transaction envelope, deterministic CBOR, validation | Apache-2.0 |
 | `crates/pqc-light-client` | sync-committee light client (SPEC-LIGHT-CLIENT-001) — verify headers without a node | Apache-2.0 |
-| `crates/viper-evidence` | offline verifier of evidence files (`viper-evidence-v1`, [specs/evidence.md](specs/evidence.md)): an attestation checked against the genesis validators with no node; external anchors of the chain (OpenTimestamps proofs, RFC 3161 time-stamps) checked offline | Apache-2.0 |
+| `crates/viper-evidence` | offline verifier of evidence files (`viper-evidence-v1`, [specs/evidence.md](specs/evidence.md)): an attestation checked against the genesis validators with no node | Apache-2.0 |
 | `crates/viper-evidence-wasm` | the same verifier as a WebAssembly module with no imports, for verification in a browser ([docs/browser-verifier.md](docs/browser-verifier.md)); `scripts/build-verifier-wasm.sh` builds it. Public page for `viper-testnet-7`: <https://agwswebconsulting.it/en/viper-pq-chain/verify/> |
 | `crates/viper-export` | an evidence file written in formats other systems read ([specs/exports.md](specs/exports.md)): RFC 4998 evidence record, W3C verifiable credential (`application/vc+cose`, ML-DSA), IETF SCITT signed statement; and their offline verification | Apache-2.0 |
 | `crates/viper-trustlist` | EU trusted lists (ETSI TS 119 612) read and verified offline: the list of the lists and the national lists (XML signature, exclusive canonicalisation), the path from a signer certificate to a listed trust service and its status at a given time, OCSP and CRL answers ([specs/renewal.md](specs/renewal.md), ADR-086). Used by `pqcd renew --eu-trust`; no network code | Apache-2.0 |
@@ -125,9 +142,13 @@ For sealing and verifying documents there is a page in the browser, served by th
 this computer only (`127.0.0.1`), from v0.16.0:
 
 ```sh
-pqcd wallet create --network viper-testnet-7   # once: asks a passphrase, shows 24 words to write down
-pqcd gui                                       # opens the browser
+pqcd gui      # opens the browser; the first time the program's window makes the wallet with you
 ```
+
+To get `pqcd` with an icon in the applications menu, signature of the release checked:
+`scripts/install-desktop.sh` on Linux and on a Mac with an Apple processor,
+`scripts/install-desktop.ps1` on 64-bit Windows (from v0.21.0; how to run them is in
+[docs/gui.md](docs/gui.md)).
 
 In the page: choose a PDF, see the cost, confirm with the passphrase, download the evidence
 file, the PDF with the QR and the QR image; verify a file against its evidence; renew a folder
@@ -172,6 +193,7 @@ test map, load-test baselines and fuzz harnesses.
 | [docs/operators/RUNBOOK.md](docs/operators/RUNBOOK.md), [docs/validator-onboarding.md](docs/validator-onboarding.md) | run and join |
 | [KNOWN-ISSUES.md](KNOWN-ISSUES.md), [ROADMAP.md](ROADMAP.md) | what is open, what is next |
 | [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md) | disclosure, contributions |
+| [docs/validator-invitation.md](docs/validator-invitation.md) | for an organisation invited to run a validator: what it takes, what happens when the machine is off, how to leave |
 | [docs/gui.md](docs/gui.md) | the graphical interface (`pqcd gui`), for people who do not use a terminal |
 | [docs/INDEX.md](docs/INDEX.md) | the full map of `docs/` |
 

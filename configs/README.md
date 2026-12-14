@@ -49,7 +49,7 @@ Per-operation gas costs are in `pqc-state::gas_schedule`.
 ## Validator set (devnet only)
 
 The producer and follower configs share a static 3-validator commit set.
-Commit quorum = 2 out of 3 (default ⌈2/3⌉ + 1 of 3).
+Commit quorum = 3 out of 3 (default ⌊2N/3⌋ + 1): with three validators none can be missing.
 
 | Validator | `address_hex` | `sig_alg_id` | Seed (producer only) | Derived address |
 |-----------|--------------|-------------|----------------------|----------------|
@@ -120,7 +120,7 @@ PQCD=/opt/pqchain/bin/pqcd \
 
 | Path | Purpose |
 |------|---------|
-| `/usr/local/bin/pqcd` | Node binary (installed by you; no install script is shipped) |
+| `/usr/local/bin/pqcd` | Node binary (installed by you; `scripts/install_vm.sh` builds it on Ubuntu) |
 | `/etc/pqchain/*.json` | Config files (installed by setup scripts) |
 | `/var/lib/pqchain/<node>/` | Per-node chain data (blocks, checkpoints, indexes) |
 | `/tmp/pqchain-<node>.log` | Log file when started via `run_local_devnet.sh` |
@@ -186,8 +186,8 @@ Operator manual path: `pqcd snapshot-export <config> <output-file>` and `pqcd sn
 
 ### Known provisional behaviors (Phase 3)
 
-- **Fee distribution**: 100% of collected fees go to the block proposer. Validator pool split is deferred (ADR-019). The token-dependent fee distribution is reserved and not active on the public network.
-- **Validator lifecycle**: static config only; no on-chain staking or bonding.
+- **Fee distribution**: 100% of collected fees go to the block proposer. Validator pool split is deferred (ADR-019). The split among validators is not implemented.
+- **Validator lifecycle**: the set starts from the config and changes on chain from rules version 4: registration with a bond, activation every 60 blocks, exit and unbonding (`docs/validator-onboarding.md` §7 and §8).
 - **`pqcd validate-tx`**: debug diagnostic tool; uses stub verifier. Not a production admission check.
 
 See `docs/operators/RUNBOOK.md` §11 for the full external operator bootstrap guide.

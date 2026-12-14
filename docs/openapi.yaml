@@ -1,13 +1,13 @@
 openapi: "3.0.3"
 info:
   title: Viper Chain API
-  version: "0.15.0"
+  version: "0.22.0"
   description: >
     API for interacting with Viper PQ Chain — a post-quantum digital trust
-    L1. The current public network is `viper-testnet-7` (release v0.15.0,
-    replacing the retired `viper-testnet-5`; a test network that may be
+    L1. The current public network is `viper-testnet-7` (release v0.22.0,
+    replacing the retired `viper-testnet-6`; a test network that is not
     reset, with test coins that have no monetary value). `chain_id_hex` is
-    the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d36`. Not every documented route is served on
+    the hex of the ASCII chain id, e.g. `76697065722d746573746e65742d37`. Not every documented route is served on
     every node: see the server descriptions below. Use these
     endpoints to query chain state, submit transactions, look up
     attestations / proofs / governance receipts, manage verifiable
@@ -1505,7 +1505,7 @@ components:
       type: object
       description: >
         Returned by GET /v1/network. `chain_id` is the hex-encoded chain id
-        bytes (e.g. `viper-testnet-7` is `76697065722d746573746e65742d36`).
+        bytes (e.g. `viper-testnet-7` is `76697065722d746573746e65742d37`).
       properties:
         chain_id:
           type: string

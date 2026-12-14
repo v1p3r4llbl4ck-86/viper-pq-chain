@@ -28,7 +28,7 @@ OCI image labels follow the `org.opencontainers.image.*` spec — `revision`,
 
 | Trigger | Tags applied |
 |---|---|
-| Git tag `vX.Y.Z` | `:X.Y.Z`, `:X.Y`, `:X`, `:latest` |
+| Git tag `vX.Y.Z` | `:vX.Y.Z`, `:latest` |
 
 ## Local build (manual, for testing)
 
@@ -62,7 +62,7 @@ docker buildx build \
 
 ## Running
 
-For joining `viper-testnet-7` with the image see the container recipe in [docs/validator-onboarding.md](../docs/validator-onboarding.md) (pin `ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.21.0`).
+For joining `viper-testnet-7` with the image see the container recipe in [docs/validator-onboarding.md](../docs/validator-onboarding.md) (pin `ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.22.0`).
 
 ```bash
 # pqcd — typically as a StatefulSet via the helm chart, but for a local

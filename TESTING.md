@@ -1,12 +1,70 @@
 # Testing Strategy
 
-## Current stage (checked 2026-12-03, v0.9.0)
+## Try it yourself
+
+From the least to the most effort. None of it needs anyone's permission.
+
+**1. Against the public test network, no build.** Take `pqcd` from the
+[latest release](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/releases) (Linux x86_64 with
+glibc 2.35 or later, Windows x86_64, macOS arm64; `SHA256SUMS` is signed with Sigstore) and
+follow [docs/wallet-quickstart.md](docs/wallet-quickstart.md): a wallet, free test coins from the
+faucet, a transfer, an attestation, the evidence file, its verification with no network
+(`pqcd evidence verify`). The same evidence file verifies in a browser at
+<https://agwswebconsulting.it/en/viper-pq-chain/verify/>. Change one byte of the document or of
+the evidence and the check must fail: try it.
+
+**2. A node of your own that re-checks the whole chain.** `scripts/join-testnet.sh`
+(README, "Run a node"). Compare `curl -s http://127.0.0.1:26657/v1/status` with
+`https://pqchain.agwswebconsulting.it/v1/status`: same height, same block hash at any height
+(`/v1/blocks/<n>`).
+
+**3. The test suite.** Rust 1.92.0 (pinned in `rust-toolchain.toml`).
+
+```sh
+cargo test --workspace --all-features        # everything; about two hours on 2 cores, wants 10 GB of memory
+cargo test -p viper-evidence -p viper-export # the offline verifiers alone, a few minutes
+cargo test -p pqcd -- --test-threads=1       # the multi-node tests, serially on a small machine
+```
+
+**4. A network on one machine.**
+
+```sh
+cargo build --release -p pqcd --features hybrid-kem-tls
+export PQCD=$PWD/target/release/pqcd
+scripts/setup_local_devnet.sh    # configs to /etc/pqchain, data to /var/lib/pqchain;
+                                 # PQCHAIN_CONFIG_DIR and PQCHAIN_BASE_DATA choose other places
+scripts/run_local_devnet.sh      # one validator and two full nodes; logs in /tmp
+scripts/check_devnet_convergence.sh
+scripts/stop_local_devnet.sh
+```
+
+**5. The rehearsals.** Each starts a private network on `127.0.0.1` (ports 46656-46699 must be
+free), does one thing a real network has to survive and ends with `REHEARSAL PASSED` or the
+reason it failed. They take an empty work directory and about ten minutes each.
+
+```sh
+PQCD=$PWD/target/release/pqcd python3 scripts/validators-join-rehearsal.py /tmp/join
+PQCD=$PWD/target/release/pqcd python3 scripts/key-rotation-rehearsal.py   /tmp/rotate
+# two binaries: an older release (download it from the releases page) and the current build
+PQCD_OLD=/path/to/older/pqcd PQCD_NEW=$PWD/target/release/pqcd python3 scripts/upgrade-rehearsal.py /tmp/upgrade
+```
+
+`validators-join-rehearsal.py` is the one to read first: three operators join a network of one
+validator, the third with `scripts/join-validator.sh` as an invited operator would, one
+validator is switched off and the chain goes on, the guest leaves and its bond comes back. Which
+old release each two-binary rehearsal wants is in the header of its script
+(`hybrid-rehearsal.py`, `hybrid-halt-rehearsal.py`, `upgrade-rehearsal.py`).
+
+**6. What is known not to hold** is in [KNOWN-ISSUES.md](KNOWN-ISSUES.md); how to report what
+you find, in [SECURITY.md](SECURITY.md).
+
+## Current stage (checked 2026-12-14, v0.22.0)
 
 Full suite on the public-release branch:
 
 ```text
 cargo test --workspace --all-features
-# all tests pass; 7 are ignored on purpose (the counts change with the tree)
+# 1500 passed, 0 failed, 11 ignored on purpose (the counts change with the tree)
 ```
 
 Notes that matter when you run it:

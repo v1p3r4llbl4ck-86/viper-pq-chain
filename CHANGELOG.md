@@ -10,6 +10,36 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+### 0.22.0 — a guest validator in four commands; `pqcd wallet exit-validator` (2026-12-14)
+
+No consensus rule changes; nodes on v0.21.0 keep working.
+
+- **A guest validator in four commands** (TASK-265). `scripts/join-validator.sh` on the
+  directory `scripts/join-testnet.sh` made: `request` makes the operator wallet, the key the
+  node signs with and the four lines the network's operator needs (name, address, public key,
+  PeerId), and switches the node's config to the validator role; `register` checks the node is
+  at the tip and the bond has arrived, then registers; `status`; `leave`. New
+  `pqcd wallet exit-validator <keystore> --node <url>`: until now a `ValidatorExit` had to be
+  assembled by hand. `docs/validator-invitation.md` (Italian and English) says in plain words
+  what an invited organisation is asked for, what happens when its machine is off (nothing to
+  it; the network goes on with one of five missing, stops with two) and what one outside
+  validator changes and does not (the author's four still make a block alone; with two outside
+  validators no block exists without one of them). `docs/validator-onboarding.md` §8 said an
+  exiting validator had to stay online for 120 blocks: under rules version 7 it is out of the
+  set at once and the bond is released 201 602 blocks later. Rehearsed on a local network
+  (`scripts/validators-join-rehearsal.py`, steps 4 and 7). **Not done**: no outside validator
+  has joined `viper-testnet-7`; whom to invite is the author's decision.
+- **Documentation re-read for someone arriving from outside.** `README.md` opens with "What
+  you can do here, and how to try it" (check a proof, seal without a terminal, CLI and API, run
+  a node, run a validator by invitation, a local network, security review), each row with its
+  command or page; `TESTING.md` has "Try it yourself" in six steps; `scripts/README.md` says
+  which scripts are for a visitor, which are rehearsals and which are repository checks;
+  `docs/INDEX.md` lists the wallet quickstart and the invitation. External anchors (OpenTimestamps,
+  RFC 3161) are described as optional and switched off on `viper-testnet-7` wherever a guide
+  still presented them as a step. `docs/openapi.yaml` named release v0.15.0 and an example
+  `chain_id_hex` of the previous network; `docs/operators/RUNBOOK.md` and `configs/README.md`
+  had the quorum and the validator lifecycle of an older tree.
+
 ### 0.21.0 — a folder that seals and renews itself; `pqcd` for Windows and macOS; credentials a strict JSON-LD processor accepts (2026-12-14)
 
 No consensus rule changes; nodes on v0.20.0 keep working.

@@ -40,8 +40,8 @@ Hardware for a local devnet or a full node: 2 CPU cores, 4 GiB RAM (the build is
 RAM-hungry), 40 GiB disk. A validator on a real network needs far more disk: at
 the 500 ms block time of the reference configs every block carries ~3.3 KB of
 ML-DSA-65 commit signature per validator, so even an empty chain grows by several
-GB a day (`viper-testnet-7` uses 6000 ms blocks and one validator: roughly 50 MB
-a day of commit signatures). Size validator and
+GB a day (`viper-testnet-7` uses 6000 ms blocks under load and one block a minute when idle; its
+four validators had written 211 MB in all by block 19 142). Size validator and
 archive storage for indefinite retention; full and rpc nodes prune (§15).
 
 Toolchain: Rust as pinned in `rust-toolchain.toml` (1.92.0); `rustup` selects it
@@ -65,7 +65,7 @@ included). The feature set is consensus-relevant: a node built with `--no-defaul
 (the tokenless build, still supported for private or research deployments) computes a different
 state root and cannot follow `viper-testnet-7`.
 
-A VM install script is not shipped in this repository; create the `pqchain` system user and copy the binary to `/usr/local/bin/pqcd` yourself.
+`scripts/install_vm.sh` installs the system packages and the Rust toolchain and builds `pqcd` on Ubuntu; creating the `pqchain` system user and copying the binary to `/usr/local/bin/pqcd` is left to you (`scripts/join-testnet.sh --systemd` does both for a node of the public network, from the signed release).
 
 Reproducibility: a release is a git tag; rebuild from the tag with the pinned
 toolchain and compare `sha256sum target/release/pqcd` with the value in the
@@ -146,7 +146,7 @@ Top level:
 | `sync_interval_ms` | Catch-up poll interval for non-validators; 100 ms on a LAN, 500–1000 ms across the internet. |
 | `proposer_address_hex` | Fee recipient / proposer identity. |
 | `validators[]` | Static validator set: `node_id`, `address_hex`, `sig_alg_id` (2 = ML-DSA-65), `public_key_hex`, optional `commit_seed_hex` (local devnet validator only) and `archival_sk_hex`. Same set and order on every node. |
-| `quorum_threshold` | Commit quorum; defaults to ⌈2N/3⌉ + 1. Do not lower it. |
+| `quorum_threshold` | Commit quorum; defaults to ⌊2N/3⌋ + 1 (3 of 4, 4 of 5, 5 of 6). Do not lower it. |
 | `keystore_path` | Validator only: JSON file with the operator's own signing seed (§11.4). Re-read once per block (mtime-gated), so entries can be added without a restart. |
 | `distributed_signing` | `true` on every validator of a multi-operator network: each node signs precommits only with its own seed and the proposer waits `distributed_signing_quorum_wait_ms` (default 1500 = 3 × block time) for a quorum. All validators must agree on this flag. `pqcd ceremony` sets it. |
 | `epoch_duration`, `unbonding_period` | In blocks (60 / 120 in the examples). |
@@ -178,6 +178,8 @@ Secrets in `node.json` (`commit_seed_hex`, `archival_sk_hex`, the salts): mode
 `0600`, owned by the service user, never committed.
 
 ### External anchors (`anchors`, optional, off by default)
+
+Switched off on `viper-testnet-7`. What follows describes the option for a private network.
 
 A node can commit its block hashes outside the chain, window by window: to the
 Bitcoin chain through the public OpenTimestamps calendars and to RFC 3161
@@ -320,7 +322,7 @@ quorum itself. That is the single-operator devnet shortcut; a real network uses
 
 ```sh
 BASE=http://127.0.0.1:26657
-scripts/check_api.sh                                  # or by hand:
+scripts/check_api.sh                                  # needs /v1/network: after `api-serve` only; or by hand:
 curl -s $BASE/v1/status | jq .
 # { "height": 128, "chain_id": "pqchain-devnet-01", "state_root": "…", "tip_hash": "…",
 #   "node_id": "producer", "syncing": false, "base_fee": 500, "epoch_number": 2, "epoch_length_blocks": 60 }
@@ -979,7 +981,11 @@ cargo bench -p pqc-consensus                                # fee calibration (f
 | `pqcd cold-storage-import <node.json> <dir> [--insecure-no-verify] [--require-tsa]` | Restore an archive into an empty store. |
 | `pqcd migrate-store <node.json>` | Convert a legacy file store to RocksDB. |
 | `pqcd ceremony [--chain-id S] [--validators N] [--block-time-ms M] [--idle-block-interval-ms M] [--genesis-balance B] [--image-repository R] [--image-tag T] [--namespace NS] [--release-name R] [--deploy-token user:pass@registry] [--output FILE] [--secrets-output FILE]` | Generate genesis, keys, per-role `node.json` and Helm values for a new chain. |
-| `pqcd peer-id <node_id> [--salt <hex64>]` | Deterministic libp2p PeerId of a node identity. |
+| `pqcd peer-id <node_id> [--salt <hex64>] [--alg ed25519\|ml-dsa-65]`, `pqcd peer-id --node-config <node.json>` | Deterministic libp2p PeerId of a node identity. |
+| `pqcd wallet register-validator <keystore> --node <url> --node-id <name> --self-bond <venom>`, `pqcd wallet exit-validator <keystore> --node <url>` | Enter and leave the validator set (onboarding guide §7 and §8; `exit-validator` from v0.22.0). |
+| `pqcd faucet-serve <keystore> --node <url> --listen <addr>` | The faucet of a test network. |
+| `pqcd fork-digest <node.json>` | The 4-byte signing domain of the chain. |
+| `pqcd gui`, `pqcd evidence`, `pqcd batch`, `pqcd renew`, `pqcd print`, `pqcd export` | The user-side commands: [gui.md](../gui.md), [wallet-quickstart.md](../wallet-quickstart.md), [print-qr.md](../print-qr.md). |
 | `pqcd keygen [--alg ml-dsa-65] [--seed <hex>] [--passphrase …] [--chain-id <hex>] [--output FILE]` | Create a keystore non-interactively. |
 | `pqcd keystore verify <keystore.json>` | Parse a keystore with the production loader. |
 | `pqcd validate-tx <hex>` | Decode and pretty-print a transaction envelope (diagnostic only). |
