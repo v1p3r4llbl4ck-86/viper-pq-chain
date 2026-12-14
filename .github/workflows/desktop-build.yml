@@ -50,7 +50,9 @@ jobs:
       - name: the runner is the platform the package names
         shell: bash
         run: |
-          rustc -vV | grep -qx "host: ${{ matrix.host }}"
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          echo "host: $host"
+          [ "$host" = "${{ matrix.host }}" ]
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           key: desktop-release
