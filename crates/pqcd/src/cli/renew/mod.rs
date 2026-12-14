@@ -24,6 +24,8 @@
 //! - `pqcd renew scan <previous-pkg> --out <pkg>` renews a package: its
 //!   documents, its manifest and its evidence files become objects of the
 //!   new one.
+//! - `pqcd renew watch <folder> --archive <dir>` does all of it without a
+//!   hand, round after round (`watch.rs`).
 
 mod detect;
 mod dss;
@@ -35,6 +37,7 @@ mod tests;
 mod trust;
 #[cfg(test)]
 mod trust_tests;
+mod watch;
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -135,7 +138,8 @@ pub async fn cmd_renew(args: &[String]) -> Result<()> {
         Some("scan") => cmd_scan(args).await,
         Some("anchor") => cmd_anchor(args).await,
         Some("verify") => cmd_verify(args),
-        _ => bail!("{RENEW_USAGE}"),
+        Some("watch") => watch::cmd_watch(args).await,
+        _ => bail!("{RENEW_USAGE}\n\n{}", watch::WATCH_USAGE),
     }
 }
 

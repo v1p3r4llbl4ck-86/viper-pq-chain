@@ -323,6 +323,19 @@ pqcd renew anchor ./renewal-2041 --wallet wallet.json --node <a node of that day
 The new package holds the documents again plus the manifest and the evidence files of the old
 one, and `verify` follows the generations back to the first block.
 
+To leave all of this to a service (from v0.21.0): `pqcd renew watch` seals what arrives in a
+folder and renews each package when the network no longer lists its algorithms as active, or by
+calendar:
+
+```bash
+export VIPER_PASSPHRASE=...   # the passphrase of the wallet
+pqcd renew watch ./archive --archive ./proofs --wallet wallet.json \
+  --node https://pqchain.agwswebconsulting.it --renew-every 365d
+```
+
+`./proofs/report.json` says, batch by batch, which package proves which files and what its
+signatures rest on. `--once` runs one round and exits (for cron or a systemd timer).
+
 What it does not do: it does not say the classical signature was *valid* (no trust lists, no
 revocation check: keep certificates and revocation data in the archive, they are renewed with
 it), and it proves existence from the day of the anchoring, not from the day of signing. Format,

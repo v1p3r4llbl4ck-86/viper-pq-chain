@@ -916,7 +916,62 @@ in a note and states the time of the oldest generation it can verify.
 
 When to renew: before the algorithms of the current generation are deprecated, and not later
 than the horizon a preservation policy sets (ETSI TS 119 511 and BSI TR-03125 speak of renewal
-when the algorithm catalogue changes). The chain does not remind anyone.
+when the algorithm catalogue changes). The chain does not remind anyone; `renew watch` (below)
+asks the network at every round.
+
+## A folder that renews itself (`renew watch`)
+
+```
+pqcd renew watch <folder> --archive <dir> --node <url> --wallet <keystore>
+                 [--once] [--every <span>] [--settle <span>] [--renew-every <span>]
+                 [--genesis <genesis.json>] [--no-copy] [--wait-secs <n>] [--fee <venom>]
+```
+
+The three commands above, run without a hand. The passphrase of the wallet is read from
+`VIPER_PASSPHRASE`. At every round (every `--every`, default 5 minutes; `--once` runs one and
+exits, non-zero when something failed):
+
+1. **Unfinished work.** A package that an earlier round scanned and could not anchor (the node
+   was away) is anchored now: `anchor` goes on from where it stopped.
+2. **Arrivals.** The files of `<folder>` that are new, or whose bytes changed, and that nobody
+   wrote to for `--settle` (default 30 seconds), are sealed together: one package `bNNNN-g1` in
+   the archive, one attestation, and a copy of the files inside the package. A file is known by its path and SHA-256; one that was only
+   touched is not sealed again; a changed one is sealed as it is now, and the package of its
+   earlier content stays. Hidden files, symbolic links and the names programs use while they
+   write (`.tmp`, `.part`, `.crdownload`, `~$…`) are left alone.
+3. **Renewals.** The newest package of a batch is renewed (`bNNNN-g2`, then `-g3`, as in the
+   section above) when:
+   - the algorithm registry of the node (`GET /v1/algorithms`, ADR-043) lists an algorithm its
+     attestation was signed with in a state other than `active` (`discouraged`, `deprecated`,
+     `banned`); or
+   - `--renew-every` has passed since it was anchored.
+   A package renewed for the first reason whose new attestation is again signed with an
+   algorithm that is not `active` is **not** renewed at every round: the wallet needs another
+   key, and the round says so and fails.
+4. **Check.** Every package the round anchored is verified offline, as `renew verify` does
+   (against `--genesis` when given), before it is counted.
+
+The archive holds the packages, `watch.json` (format `viper-watch-v1`: the batches, their files
+and their generations; written beside and renamed, so that a round that dies leaves the earlier
+state) and `report.json` (`viper-watch-report-v1`): for every batch its files, the package to
+hand out, when it was anchored, the algorithms it rests on with the state the network gives
+them, the date of the next renewal by calendar when there is one, and what failed. One archive
+serves one folder; the archive may be inside the folder and is then not watched.
+
+What it does not do:
+
+- It gives **no date** until which a document is provable. The registry holds a state, not a
+  calendar: the report says what each proof rests on and what the network says of it today.
+- It does not put the history of a document in **one** evidence record (RFC 4998 section 5):
+  every renewal is a package that holds the one before, and `verify` walks them. An Evidence
+  Record that was itself renewed is still refused at verification (`KNOWN-ISSUES.md` R-23 b).
+- The archive holds a copy of every document it sealed, so that a document corrected or moved
+  afterwards does not stop the renewal of what was sealed: the archive grows as the folder
+  does. With `--no-copy` the documents stay only where they are, and one that is moved or
+  changed stops the renewal of its batch (the round names it) until it is put back.
+- It trusts the node it is given for the registry. A node that lies about a state can delay a
+  renewal or cause one; it cannot forge a package, which is checked offline.
+- Two `watch` on one archive at the same time are not guarded against.
 
 ## What a renewal does not give
 

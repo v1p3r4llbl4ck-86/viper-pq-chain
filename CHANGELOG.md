@@ -10,6 +10,19 @@ KNOWN-ISSUES.md.
 
 ### Unreleased
 
+### 0.21.0 — a folder that seals and renews itself; `pqcd` for Windows and macOS; credentials a strict JSON-LD processor accepts (2026-12-14)
+
+No consensus rule changes; nodes on v0.20.0 keep working.
+
+- **`pqcd renew watch`: a folder that seals and renews itself** (TASK-264, `specs/renewal.md`).
+  Round after round it seals the files that arrived or changed in a folder (one package, one
+  attestation, a copy of the files in the archive), renews the newest package of every batch
+  when the node's algorithm registry no longer lists as `active` an algorithm its attestation was
+  signed with, or by calendar (`--renew-every`), checks offline every package it made and writes
+  `report.json`: which package proves which files and what it rests on. `--once` for cron or a
+  systemd timer. **Not done**: no date "provable until" (the registry gives a state, not a
+  calendar); the history of a document is a chain of packages, not one RFC 4998 record.
+
 - **`pqcd` for Windows (x86_64) and macOS (arm64) in the signed release** (TASK-263). The release
   workflow builds both with one recipe (`.github/workflows/desktop-build.yml`), installs each
   package with the installer a person would use and asks the installed program to answer; the
