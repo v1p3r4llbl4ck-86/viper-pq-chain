@@ -3,6 +3,9 @@
 # and gates nothing: it runs when this file changes or by hand, and a red job
 # here is a finding, not a broken build. The release still ships
 # linux-x86_64 only.
+#
+# 2026-12-14: macOS builds, starts and passes the tests below. Windows stopped
+# at one place, the salt file of the node identity written with a Unix mode.
 name: portability
 
 on:
