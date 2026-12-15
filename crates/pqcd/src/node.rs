@@ -1297,6 +1297,17 @@ impl NodeConfig {
         if let Some(schedule) = pqc_types::builtin_schedule(&chain_id) {
             return Ok(schedule);
         }
+        // A public network whose compiled-in schedule this build cannot
+        // apply must not fall back to "no upgrades": it would run rules
+        // version 1 and refuse every block of the network.
+        if pqc_types::upgrade::BUILTIN_SCHEDULES
+            .iter()
+            .any(|(id, _)| *id == chain_id)
+        {
+            anyhow::bail!(
+                "this build cannot apply the upgrade schedule of {chain_id}: it is not a release build of this version"
+            );
+        }
         let upgrades = self
             .devnet
             .upgrades

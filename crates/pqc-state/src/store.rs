@@ -435,6 +435,9 @@ pub struct StateStore {
     // Updated on every mutation so `state_root()` only needs to hash N × 32 bytes.
     account_leaf_hashes: HashMap<[u8; 32], [u8; 32]>,
     attestation_leaf_hashes: HashMap<AttestationId, [u8; 32]>,
+    /// Target of a link to the attestations that point at it. Derived from
+    /// the records (their `relations.links`), not part of the state root.
+    attestation_linkers: HashMap<AttestationId, Vec<AttestationId>>,
     proof_anchor_leaf_hashes: HashMap<AnchorId, [u8; 32]>,
     consensus_rotation_leaf_hashes: HashMap<[u8; 32], [u8; 32]>,
     receipt_leaf_hashes: HashMap<TxHash, [u8; 32]>,
@@ -659,6 +662,7 @@ impl StateStore {
             storage_fund_leaf_hash,
             account_leaf_hashes: HashMap::new(),
             attestation_leaf_hashes: HashMap::new(),
+            attestation_linkers: HashMap::new(),
             proof_anchor_leaf_hashes: HashMap::new(),
             consensus_rotation_leaf_hashes: HashMap::new(),
             receipt_leaf_hashes: HashMap::new(),
@@ -764,13 +768,7 @@ impl StateStore {
             store.accounts.insert(account.address.0, account);
         }
         for attestation in attestations {
-            let leaf = compute_attestation_leaf_hash(&attestation);
-            store
-                .attestation_leaf_hashes
-                .insert(attestation.attestation_id, leaf);
-            store
-                .attestations
-                .insert(attestation.attestation_id, attestation);
+            store.insert_attestation(attestation);
         }
         for anchor in proof_anchors {
             let leaf = compute_proof_anchor_leaf_hash(&anchor);
@@ -875,8 +873,45 @@ impl StateStore {
         self.attestations.get(id)
     }
 
+    /// The attestations that link to `target`, oldest first (by anchor
+    /// height, then by id). Read from an index derived from the records.
+    pub fn linked_by(&self, target: &AttestationId) -> Vec<AttestationId> {
+        let mut ids = self
+            .attestation_linkers
+            .get(target)
+            .cloned()
+            .unwrap_or_default();
+        ids.sort_by_key(|id| (self.attestations.get(id).map(|a| a.anchor_height), *id));
+        ids
+    }
+
+    /// The last version of the object `id` is a version of: the record
+    /// reached by following `successor` from it.
+    pub fn head_of(&self, id: &AttestationId) -> Option<&Attestation> {
+        let mut at = self.attestations.get(id)?;
+        while let Some(next) = at
+            .relations
+            .successor
+            .as_ref()
+            .and_then(|successor| self.attestations.get(successor))
+        {
+            at = next;
+        }
+        Some(at)
+    }
+
     pub fn insert_attestation(&mut self, attestation: Attestation) {
         let leaf = compute_attestation_leaf_hash(&attestation);
+        // The links of a record never change after it is written: index them
+        // the first time the record is seen.
+        if !self.attestations.contains_key(&attestation.attestation_id) {
+            for (_, target) in &attestation.relations.links {
+                let linkers = self.attestation_linkers.entry(*target).or_default();
+                if !linkers.contains(&attestation.attestation_id) {
+                    linkers.push(attestation.attestation_id);
+                }
+            }
+        }
         self.attestation_leaf_hashes
             .insert(attestation.attestation_id, leaf);
         self.attestations

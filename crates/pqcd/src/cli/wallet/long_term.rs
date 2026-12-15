@@ -38,7 +38,8 @@ const ATTEST_LT_USAGE: &str = "Usage: pqcd wallet attest-lt <keystore-path> --no
 (--file <path> | --fingerprint <hex> | --batch <batch.json> | --object <path>) \
 [--hash sha3-384|sha-384|sha3-512|sha-512] \
 [--type <name|0xNNNN>] [--subject <hex32>] [--schema <hex32>] [--metadata-hash <hex32>] \
-[--expires-at <height>] [--fee <venom>] [--wait-secs <n>]";
+[--expires-at <height>] [--previous <attestation id>] [--link <relation>:<attestation id>]... \
+[--fee <venom>] [--wait-secs <n>]";
 
 const SHORT_HASH_FLAG: &str = "--short-hash";
 
@@ -46,12 +47,18 @@ const ATTEST_USAGE: &str = "Usage: pqcd wallet attest <keystore-path> --node <ur
 (--file <path> | --fingerprint <hex> | --batch <batch.json> | --object <path>) \
 [--hash sha3-384|sha-384|sha3-512|sha-512] \
 [--type <name|0xNNNN>] [--subject <hex32>] [--schema <hex32>] [--metadata-hash <hex32>] \
-[--expires-at <height>] [--fee <venom>] [--wait-secs <n>] [--short-hash]
+[--expires-at <height>] [--previous <attestation id>] [--link <relation>:<attestation id>]... \
+[--fee <venom>] [--wait-secs <n>] [--short-hash]
 
 Anchors an attestation in the long-lived profile (the same as `attest-lt`): a
 384-bit or 512-bit fingerprint, signed with the wallet's ML-DSA key and
 co-signed with its SLH-DSA key (`pqcd wallet lt-key-add` once, before).
 
+  --previous    the attestation this one is the next version of: yours, active,
+                not yet followed by another (rules version 9)
+  --link        <relation>:<attestation id>, repeatable up to 16 times: what this
+                object refers to. Relations: derived_from, produced_by, trained_on,
+                part_of, about, built_from, or a number (rules version 9)
   --object      anchor the imprint of a file or of a whole folder (`pqcd
                 imprint`): one part of it, a file or one chunk of a large
                 file, can later be proved alone. Not with --file,
@@ -233,6 +240,16 @@ impl Node {
             .unwrap_or(false))
     }
 
+    /// Does the network accept `previous` and `links` in a long-lived
+    /// attestation (rules version 9)?
+    pub(crate) async fn object_relations_active(&self) -> Result<bool> {
+        Ok(self
+            .get_json("/v1/status")
+            .await?
+            .and_then(|body| body["rules_version"].as_u64())
+            .is_some_and(|version| version >= u64::from(pqc_types::RULES_VERSION_V9)))
+    }
+
     /// The node's fee parameters (`fee_params` of `/v1/fee-market`), with the
     /// current adaptive base fee filled in.
     pub(crate) async fn fee_params(&self) -> Result<FeeParams> {
@@ -399,6 +416,26 @@ pub(crate) fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result
     args.get(i + 1)
         .map(String::as_str)
         .with_context(|| format!("{flag} requires a value"))
+}
+
+/// `--link <relation>:<attestation id>`: the relation by name
+/// (`derived_from`, `produced_by`, `trained_on`, `part_of`, `about`,
+/// `built_from`) or by number.
+pub(crate) fn parse_link(value: &str) -> Result<(u16, [u8; 32])> {
+    let (relation, target) = value
+        .split_once(':')
+        .context("--link takes <relation>:<attestation id>, for example trained_on:9f2c…")?;
+    let number = pqc_types::attestation_lt::relation_from_text(relation).with_context(|| {
+        format!(
+            "unknown relation {relation:?}: use {} or a number from 1 to 65535",
+            pqc_types::attestation_lt::RELATION_NAMES
+                .iter()
+                .map(|(_, name)| *name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })?;
+    Ok((number, parse_hex32(target, "--link")?))
 }
 
 pub(crate) fn parse_hex32(value: &str, flag: &str) -> Result<[u8; 32]> {
@@ -967,6 +1004,8 @@ pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAt
         fingerprint_hex,
         batch_path,
         object_path,
+        previous,
+        mut links,
         hash_set,
         schema_set,
         hash_name,
@@ -1087,7 +1126,67 @@ pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAt
         // Placeholder of the final length, so the fee can be computed before
         // the wallet spends a second or two producing the real one.
         cosignature: vec![0u8; 16_224],
+        previous,
+        links: {
+            // One encoding: ascending by (relation, target), no duplicates.
+            links.sort_unstable();
+            links.dedup();
+            if links.len() > pqc_types::attestation_lt::MAX_LINKS {
+                bail!(
+                    "an attestation carries at most {} links",
+                    pqc_types::attestation_lt::MAX_LINKS
+                );
+            }
+            links
+        },
     };
+    if payload.has_relations() && !node.object_relations_active().await? {
+        bail!(
+            "this network does not accept --previous and --link yet: they come with rules \
+             version 9 (see `rules_version` and `next_upgrade` in /v1/status)"
+        );
+    }
+    // A transaction the chain refuses at execution is dropped without a
+    // word: say here what it would refuse.
+    if let Some(previous) = payload.previous {
+        let id = hex::encode(previous);
+        let found = node
+            .get_json(&format!("/v1/attestations/{id}"))
+            .await?
+            .with_context(|| format!("--previous: attestation {id} is not on this chain"))?;
+        if found["long_term"].is_null() {
+            bail!("--previous: attestation {id} is not a long-lived attestation");
+        }
+        if found["issuer"].as_str() != Some(hex::encode(sender).as_str()) {
+            bail!("--previous: attestation {id} belongs to another account; only its author publishes its next version");
+        }
+        if !found["revoked_at_height"].is_null() {
+            bail!("--previous: attestation {id} is revoked: the object ends there");
+        }
+        if found["expires_at_height"]
+            .as_u64()
+            .is_some_and(|expires| expires <= height.saturating_add(1))
+        {
+            bail!("--previous: attestation {id} has expired");
+        }
+        if let Some(successor) = found["successor"].as_str() {
+            bail!(
+                "--previous: attestation {id} already has a next version, {successor}; the last \
+                 version of the object is {}",
+                found["head"].as_str().unwrap_or(successor)
+            );
+        }
+    }
+    for (_, target) in &payload.links {
+        let id = hex::encode(target);
+        let found = node
+            .get_json(&format!("/v1/attestations/{id}"))
+            .await?
+            .with_context(|| format!("--link: attestation {id} is not on this chain"))?;
+        if !found["revoked_at_height"].is_null() {
+            bail!("--link: attestation {id} is revoked");
+        }
+    }
     let mut tx = Transaction {
         tx_version: 1,
         chain_id,
@@ -1162,6 +1261,10 @@ pub(crate) struct AttestLtRequest {
     pub(crate) batch_path: Option<String>,
     /// A file or a folder to anchor by its imprint.
     pub(crate) object_path: Option<String>,
+    /// The attestation this one is the next version of (rules version 9).
+    pub(crate) previous: Option<[u8; 32]>,
+    /// `(relation, target)`: what this object refers to (rules version 9).
+    pub(crate) links: Vec<(u16, [u8; 32])>,
     pub(crate) hash_set: bool,
     pub(crate) schema_set: bool,
     pub(crate) hash_name: String,
@@ -1185,6 +1288,8 @@ impl AttestLtRequest {
             fingerprint_hex: None,
             batch_path: None,
             object_path: None,
+            previous: None,
+            links: Vec::new(),
             hash_set: false,
             schema_set: false,
             hash_name: "sha3-384".to_string(),
@@ -1340,6 +1445,8 @@ fn parse_attest_args(args: &[String], usage: &str) -> Result<(AttestLtRequest, u
             "--fingerprint" => req.fingerprint_hex = Some(value.to_string()),
             "--batch" => req.batch_path = Some(value.to_string()),
             "--object" => req.object_path = Some(value.to_string()),
+            "--previous" => req.previous = Some(parse_hex32(value, "--previous")?),
+            "--link" => req.links.push(parse_link(value)?),
             "--hash" => {
                 req.hash_set = true;
                 req.hash_name = value.to_string();

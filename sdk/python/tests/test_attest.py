@@ -113,6 +113,39 @@ def test_optional_fields_and_512_bits():
     )
 
 
+def test_versions_and_links():
+    """Rules version 9: the same vector as ``sdk_vectors_match_the_rust_encoder``."""
+    fields = _fields(previous=b"\x66" * 32, links=[(2, b"\x44" * 32), (1, "77" * 32)])
+    payload = encode_attestation_payload(cosignature=b"\xab" * 5, **fields)
+    assert len(payload) == 253
+    assert (
+        hashlib.sha256(payload).hexdigest()
+        == "15caeca40d034b21b35ebf0385e3d619ee16ad70406c937953ba2c02ac465296"
+    )
+    preimage = attestation_cosig_preimage(
+        fork_digest="01020304", sender=b"\x33" * 32, nonce=7, **fields
+    )
+    assert len(preimage) == 304
+    assert (
+        hashlib.sha256(preimage).hexdigest()
+        == "f48494d56b5fd83f36d54d9d9e554408cf9a50c509ee19bb410c1dc0eebc07dd"
+    )
+    # Without them nothing changes: the bytes of every earlier attestation.
+    assert encode_attestation_payload(cosignature=b"\xab" * 5, **_fields()).hex() == PAYLOAD
+    with pytest.raises(ValueError):
+        encode_attestation_payload(cosignature=b"\xab", **_fields(links=[(0, b"\x44" * 32)]))
+    with pytest.raises(ValueError):
+        encode_attestation_payload(
+            cosignature=b"\xab", **_fields(links=[(1, b"\x44" * 32), (1, b"\x44" * 32)])
+        )
+    with pytest.raises(ValueError):
+        encode_attestation_payload(
+            cosignature=b"\xab", **_fields(links=[(1, bytes([i]) * 32) for i in range(17)])
+        )
+    with pytest.raises(ValueError):
+        encode_attestation_payload(cosignature=b"\xab", **_fields(previous=b"\x66" * 31))
+
+
 def test_a_32_byte_hash_is_refused_by_the_default_encoder():
     with pytest.raises(ValueError, match="exactly 48 bytes"):
         encode_attestation_payload(

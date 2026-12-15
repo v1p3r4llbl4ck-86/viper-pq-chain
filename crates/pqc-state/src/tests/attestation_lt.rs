@@ -83,6 +83,8 @@ fn unsigned_payload() -> AttestationCreateLtPayload {
         cosig_alg_id: AlgId::SlhDsaShake192s,
         cosig_key_version: 2,
         cosignature: vec![0],
+        previous: None,
+        links: Vec::new(),
     }
 }
 

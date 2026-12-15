@@ -286,6 +286,7 @@ mod store_pin_tests {
             status: AttestationStatus::Active,
             revocation: None,
             long_term: None,
+            relations: Default::default(),
         }
     }
 
@@ -1243,6 +1244,7 @@ pub(crate) mod state_root_pin_tests {
                 cosig_alg_id: AlgId::SlhDsaShake192s,
                 cosig_key_version: 2,
             }),
+            relations: Default::default(),
         }
     }
 

@@ -93,6 +93,7 @@ fn evidence_of(fingerprint: Vec<u8>) -> Evidence {
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: Some(fingerprint),
         },
         ..Scenario::default()
@@ -735,6 +736,7 @@ fn what_cannot_be_compared_or_is_revoked_does_not_pass() {
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -776,6 +778,7 @@ fn what_cannot_be_compared_or_is_revoked_does_not_pass() {
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: None,
         },
         ..Scenario::default()

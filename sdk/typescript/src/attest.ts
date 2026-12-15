@@ -193,7 +193,26 @@ export interface AttestationFields {
   cosigAlgId?: number;
   /** Version of the account's co-signing key. */
   cosigKeyVersion: number;
+  /**
+   * Rules version 9 (`specs/imprint.md`, part 2): id of the attestation this
+   * one is the next version of. Only its author may publish the next version.
+   */
+  previous?: Uint8Array | string;
+  /**
+   * Rules version 9: up to 16 links to existing attestations. They are put in
+   * the one order the chain accepts (ascending by relation, then target).
+   */
+  links?: readonly AttestationLink[];
 }
+
+/** One link of an object: a relation (1 to 65535) and an attestation id. */
+export interface AttestationLink {
+  relation: number;
+  target: Uint8Array | string;
+}
+
+/** Most links one attestation may carry. */
+export const MAX_LINKS = 16;
 
 interface Checked {
   subject: Uint8Array;
@@ -205,6 +224,31 @@ interface Checked {
   expiresAtHeight: bigint | null;
   cosigAlgId: bigint;
   cosigKeyVersion: bigint;
+  previous: Uint8Array | null;
+  links: [bigint, Uint8Array][];
+}
+
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  for (let i = 0; i < a.length; i++) {
+    const d = (a[i] as number) - (b[i] as number);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+function checkLinks(links: readonly AttestationLink[] | undefined): [bigint, Uint8Array][] {
+  const out: [bigint, Uint8Array][] = (links ?? []).map((link) => {
+    const relation = uint(link.relation, "link relation", 0xffffn);
+    if (relation === 0n) throw new Error("link relation must be from 1 to 65535");
+    return [relation, fixed(link.target, 32, "link target")];
+  });
+  if (out.length > MAX_LINKS) throw new Error(`at most ${MAX_LINKS} links`);
+  out.sort((a, b) => (a[0] !== b[0] ? (a[0] < b[0] ? -1 : 1) : compareBytes(a[1], b[1])));
+  for (let i = 1; i < out.length; i++) {
+    const [a, b] = [out[i - 1] as [bigint, Uint8Array], out[i] as [bigint, Uint8Array]];
+    if (a[0] === b[0] && compareBytes(a[1], b[1]) === 0) throw new Error("duplicate link");
+  }
+  return out;
 }
 
 function check(f: AttestationFields): Checked {
@@ -221,6 +265,8 @@ function check(f: AttestationFields): Checked {
       f.expiresAtHeight === undefined ? null : uint(f.expiresAtHeight, "expiresAtHeight", U64_MAX),
     cosigAlgId: uint(f.cosigAlgId ?? COSIG_ALG_SLH_DSA_SHAKE_192S, "cosigAlgId", 0xffffn),
     cosigKeyVersion: uint(f.cosigKeyVersion, "cosigKeyVersion", 0xffffffffn),
+    previous: f.previous === undefined ? null : fixed(f.previous, 32, "previous"),
+    links: checkLinks(f.links),
   };
 }
 
@@ -251,6 +297,14 @@ export function attestationCosigPreimage(
       : concatBytes([new Uint8Array([1]), be(f.expiresAtHeight, 8)]),
     be(f.cosigAlgId, 2),
     be(f.cosigKeyVersion, 4),
+    f.previous === null ? new Uint8Array(0) : concatBytes([new Uint8Array([0x0b]), f.previous]),
+    f.links.length === 0
+      ? new Uint8Array(0)
+      : concatBytes([
+          new Uint8Array([0x0c]),
+          be(BigInt(f.links.length), 2),
+          ...f.links.map(([relation, target]) => concatBytes([be(relation, 2), target])),
+        ]),
   ]);
 }
 
@@ -292,6 +346,18 @@ export function encodeAttestationPayload(
     [9, encodeUint(f.cosigKeyVersion)],
     [10, encodeBytes(cosignature)]
   );
+  if (f.previous !== null) entries.push([11, encodeBytes(f.previous)]);
+  if (f.links.length > 0) {
+    entries.push([
+      12,
+      concatBytes([
+        encodeUnsignedHead(4, BigInt(f.links.length)),
+        ...f.links.map(([relation, target]) =>
+          concatBytes([encodeUnsignedHead(4, 2n), encodeUint(relation), encodeBytes(target)])
+        ),
+      ]),
+    ]);
+  }
   return encodeMap(entries);
 }
 

@@ -249,6 +249,31 @@ pub fn attestation_leaf_hash(attestation: &AttestationEntry) -> [u8; 32] {
         h.push_chunk(&lt.cosig_alg_id.to_be_bytes());
         h.push_chunk(&lt.cosig_key_version.to_be_bytes());
     }
+    // Versions and links (rules version 9): each group only when present.
+    if let Some(relations) = &attestation.relations {
+        if let Some(version) = &relations.version {
+            h.push_chunk(b"VN");
+            h.push_chunk(version.origin.as_slice());
+            h.push_chunk(&version.version.to_be_bytes());
+            h.push_chunk(version.previous.as_slice());
+        }
+        if let Some(successor) = &relations.successor {
+            h.push_chunk(b"NX");
+            h.push_chunk(successor.as_slice());
+        }
+        if !relations.links.is_empty() {
+            h.push_chunk(b"LK");
+            h.push_chunk(
+                &u16::try_from(relations.links.len())
+                    .unwrap_or(u16::MAX)
+                    .to_be_bytes(),
+            );
+            for link in &relations.links {
+                h.push_chunk(&link.relation.to_be_bytes());
+                h.push_chunk(link.target.as_slice());
+            }
+        }
+    }
     h.finish()
 }
 

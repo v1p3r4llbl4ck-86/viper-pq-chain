@@ -329,6 +329,8 @@ fn attestation_lt_tx_of(
         cosig_alg_id: AlgId::SlhDsaShake192s,
         cosig_key_version: 2,
         cosignature: vec![0],
+        previous: None,
+        links: Vec::new(),
     };
     payload.cosignature = sign::slh_dsa_shake_192s_sign(
         &slh_sk,

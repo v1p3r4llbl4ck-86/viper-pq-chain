@@ -159,7 +159,33 @@ pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> 
 
 /// Return the deterministic scheduled gas for a transaction.
 pub fn scheduled_gas_for_tx(tx: &Transaction) -> Result<u64, ApplyError> {
-    scheduled_gas_for_msg_type(tx.msg_type)
+    let base = scheduled_gas_for_msg_type(tx.msg_type)?;
+    Ok(base.saturating_add(object_relations_gas(tx)))
+}
+
+/// Gas of `previous`: one read and one write of another record.
+pub const GAS_LT_PREVIOUS: u64 = 2;
+/// Gas of each link: one read.
+pub const GAS_LT_LINK: u64 = 1;
+
+/// What the versions and links of a long-lived attestation add to its gas
+/// (rules version 9, `specs/imprint.md`). Zero for every other transaction
+/// and for a payload that carries neither, so the gas of every transaction
+/// executed before version 9 is what it was.
+pub fn object_relations_gas(tx: &Transaction) -> u64 {
+    if tx.msg_type != MsgType::AttestationCreateLt {
+        return 0;
+    }
+    match pqc_types::attestation_lt::AttestationCreateLtPayload::decode(&tx.payload) {
+        Ok(payload) => relations_gas(payload.previous.is_some(), payload.links.len()),
+        Err(_) => 0,
+    }
+}
+
+/// The same from the counts, for whoever builds the transaction.
+pub fn relations_gas(previous: bool, links: usize) -> u64 {
+    let links = u64::try_from(links).unwrap_or(u64::MAX);
+    (if previous { GAS_LT_PREVIOUS } else { 0 }).saturating_add(links.saturating_mul(GAS_LT_LINK))
 }
 
 #[cfg(test)]

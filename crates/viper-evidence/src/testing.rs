@@ -206,6 +206,9 @@ pub struct TxSpec {
     /// Without a batch: `fingerprint` is the imprint of an object of this
     /// kind, and the transaction declares the schema of that kind.
     pub object: Option<pqc_types::imprint::ObjectKind>,
+    /// A long-lived attestation that is the third version of an object, has
+    /// been succeeded and links to another attestation (rules version 9).
+    pub relations: bool,
     /// Without a batch: the fingerprint of the one document, when it is not
     /// the document `a` of [`document_fingerprints`]. For the tests that
     /// need the evidence of a file of their own.
@@ -243,6 +246,7 @@ impl Default for Scenario {
                 msg_type: MsgType::AttestationCreateLt as u16,
                 with_batch: true,
                 object: None,
+                relations: false,
                 fingerprint: None,
             },
             include_handoff: true,
@@ -352,6 +356,12 @@ pub fn tx_bytes(spec: &TxSpec) -> Vec<u8> {
                     cosig_alg_id: AlgId::SlhDsaShake192s,
                     cosig_key_version: 2,
                     cosignature: vec![0],
+                    previous: spec.relations.then_some(RELATION_PREVIOUS),
+                    links: if spec.relations {
+                        vec![(3, RELATION_TARGET)]
+                    } else {
+                        Vec::new()
+                    },
                 };
                 payload.cosignature = sign::slh_dsa_shake_192s_sign(
                     &slh_sk,
@@ -429,6 +439,12 @@ pub fn account_record(scenario: &Scenario) -> AccountEntry {
     }
 }
 
+/// The ids the scenario with `relations` names.
+pub const RELATION_ORIGIN: [u8; 32] = [0x6F; 32];
+pub const RELATION_PREVIOUS: [u8; 32] = [0x70; 32];
+pub const RELATION_TARGET: [u8; 32] = [0x71; 32];
+pub const RELATION_SUCCESSOR: [u8; 32] = [0x72; 32];
+
 pub fn attestation_record(scenario: &Scenario, attestation_id: [u8; 32]) -> AttestationEntry {
     let long_term = scenario.tx.msg_type == MsgType::AttestationCreateLt as u16;
     let fingerprint = fingerprint_of(&scenario.tx);
@@ -468,6 +484,18 @@ pub fn attestation_record(scenario: &Scenario, attestation_id: [u8; 32]) -> Atte
             sig_key_version: 1,
             cosig_alg_id: AlgId::SlhDsaShake192s.as_u16(),
             cosig_key_version: 2,
+        }),
+        relations: scenario.tx.relations.then(|| crate::types::RelationsEntry {
+            version: Some(crate::types::VersionEntry {
+                origin: RELATION_ORIGIN.into(),
+                version: 3,
+                previous: RELATION_PREVIOUS.into(),
+            }),
+            successor: Some(RELATION_SUCCESSOR.into()),
+            links: vec![crate::types::LinkEntry {
+                relation: 3,
+                target: RELATION_TARGET.into(),
+            }],
         }),
     }
 }
@@ -684,7 +712,12 @@ pub fn build(scenario: &Scenario) -> Evidence {
     };
 
     Evidence {
-        format: EVIDENCE_FORMAT.into(),
+        format: if scenario.tx.relations {
+            crate::types::EVIDENCE_FORMAT_V2
+        } else {
+            EVIDENCE_FORMAT
+        }
+        .into(),
         attestation_id: attestation_id.into(),
         network: NetworkAnchor {
             chain_id: "viper-evidence-test".into(),

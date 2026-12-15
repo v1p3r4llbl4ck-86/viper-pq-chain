@@ -112,6 +112,32 @@ pub(super) fn compute_attestation_leaf_hash(attestation: &Attestation) -> [u8; 3
         d.push_chunk(&lt.cosig_alg_id.as_u16().to_be_bytes());
         d.push_chunk(&lt.cosig_key_version.to_be_bytes());
     }
+    // Versions and links (rules version 9, ADR-096 part 2). Each group only
+    // when present: a record that names none keeps the hash it had.
+    let relations = &attestation.relations;
+    if let Some(version) = &relations.version {
+        d.push_chunk(b"VN");
+        d.push_chunk(&version.origin.0);
+        d.push_chunk(&version.version.to_be_bytes());
+        d.push_chunk(&version.previous.0);
+    }
+    if let Some(successor) = &relations.successor {
+        d.push_chunk(b"NX");
+        d.push_chunk(&successor.0);
+    }
+    if !relations.links.is_empty() {
+        d.push_chunk(b"LK");
+        // At most 16 (pqc_types::attestation_lt::MAX_LINKS).
+        d.push_chunk(
+            &u16::try_from(relations.links.len())
+                .unwrap_or(u16::MAX)
+                .to_be_bytes(),
+        );
+        for (relation, target) in &relations.links {
+            d.push_chunk(&relation.to_be_bytes());
+            d.push_chunk(&target.0);
+        }
+    }
     d.finish()
 }
 

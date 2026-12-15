@@ -15,6 +15,12 @@ use crate::hex::{u128_string, HexBytes};
 
 /// Value of the `format` field.
 pub const EVIDENCE_FORMAT: &str = "viper-evidence-v1";
+/// The format of an evidence file whose attestation record carries versions
+/// or links (rules version 9, `specs/imprint.md` part 2): the same file with
+/// `attestation.relations`. A record without them is still written as
+/// [`EVIDENCE_FORMAT`], so a verifier that only reads that one refuses the
+/// new file by its name instead of failing on a leaf it cannot recompute.
+pub const EVIDENCE_FORMAT_V2: &str = "viper-evidence-v2";
 
 /// Value of the `format` field of an embedded batch proof.
 pub const BATCH_PROOF_FORMAT: &str = "viper-batch-proof-v1";
@@ -397,6 +403,38 @@ pub struct AttestationEntry {
     /// Present for an attestation made with `attestation_create_lt`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_term: Option<LongTermEntry>,
+    /// Versions and links (rules version 9). Present only when the record
+    /// has any, and then the file is a [`EVIDENCE_FORMAT_V2`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relations: Option<RelationsEntry>,
+}
+
+/// Where the attestation stands among the versions of its object and what
+/// it points at, as the state holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelationsEntry {
+    /// A version after the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<VersionEntry>,
+    /// The next version, when there is one at the state block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor: Option<HexBytes>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<LinkEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionEntry {
+    /// The id of the first version: it names the object.
+    pub origin: HexBytes,
+    pub version: u64,
+    pub previous: HexBytes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkEntry {
+    pub relation: u16,
+    pub target: HexBytes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -684,6 +722,27 @@ impl From<&pqc_types::attestation::Attestation> for AttestationEntry {
                 sig_key_version: lt.sig_key_version,
                 cosig_alg_id: lt.cosig_alg_id.as_u16(),
                 cosig_key_version: lt.cosig_key_version,
+            }),
+            relations: (!attestation.relations.is_empty()).then(|| RelationsEntry {
+                version: attestation
+                    .relations
+                    .version
+                    .as_ref()
+                    .map(|v| VersionEntry {
+                        origin: v.origin.0.into(),
+                        version: v.version,
+                        previous: v.previous.0.into(),
+                    }),
+                successor: attestation.relations.successor.map(|id| id.0.into()),
+                links: attestation
+                    .relations
+                    .links
+                    .iter()
+                    .map(|(relation, target)| LinkEntry {
+                        relation: *relation,
+                        target: target.0.into(),
+                    })
+                    .collect(),
             }),
         }
     }

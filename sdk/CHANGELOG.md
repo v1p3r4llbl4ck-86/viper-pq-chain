@@ -11,6 +11,18 @@ diffs reviewable independently of node-binary diffs.
 
 ## [Unreleased]
 
+### Added (versions and links, `pqcd` v0.25.0)
+
+- **Versions of an object and links between objects** (`specs/imprint.md`,
+  part 2, rules version 9): `encode_attestation_payload` and
+  `attestation_cosig_preimage` take `previous` (the attestation this one is
+  the next version of) and `links` (up to 16 `(relation, target)`), and in
+  TypeScript `AttestationFields.previous` / `.links` (`AttestationLink`,
+  `MAX_LINKS`). Links are put in the order the chain accepts; a duplicate, a
+  relation 0 or more than 16 are refused before signing. Without the two
+  fields every byte is as before. The chain accepts them from the activation
+  height of rules version 9 (`UPGRADES.md`).
+
 ### Added (imprints, `pqcd` v0.24.0)
 
 - **Imprints of objects** (`specs/imprint.md`): `viper_pqchain.imprint`

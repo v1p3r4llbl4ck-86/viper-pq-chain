@@ -6,7 +6,7 @@ use pqc_tx::{codec::encode_tx, compute_tx_hash};
 use pqc_types::{
     attestation::{
         is_supported_attestation_type, Attestation, AttestationId, AttestationRevocation,
-        AttestationStatus,
+        AttestationStatus, Relations, VersionOf,
     },
     transaction::Transaction,
 };
@@ -49,6 +49,7 @@ pub fn apply_attestation_create(
         status: AttestationStatus::Active,
         revocation: None,
         long_term: None,
+        relations: Relations::default(),
     };
 
     tracing::info!(
@@ -61,6 +62,25 @@ pub fn apply_attestation_create(
 
     store.insert_attestation(attestation);
     Ok(())
+}
+
+/// Before rules version 9 a long-lived attestation that carries `previous` or
+/// `links` is refused before anything else is looked at (`apply_tx`). A
+/// payload that does not decode is left to the transition, which refuses it.
+pub(crate) fn check_object_relations_active(
+    store: &StateStore,
+    tx: &Transaction,
+) -> Result<(), ApplyError> {
+    use pqc_types::attestation_lt::AttestationCreateLtPayload;
+    if tx.msg_type != pqc_types::transaction::MsgType::AttestationCreateLt
+        || pqc_types::object_relations(store.rules_version())
+    {
+        return Ok(());
+    }
+    match AttestationCreateLtPayload::decode(&tx.payload) {
+        Ok(payload) if payload.has_relations() => Err(ApplyError::ObjectRelationsNotActive),
+        _ => Ok(()),
+    }
 }
 
 /// Apply an `attestation_create_lt` operation — SPEC-OPS-001 §6.4, ADR-074.
@@ -98,6 +118,50 @@ pub fn apply_attestation_create_lt(
         return Err(ApplyError::AttestationExists);
     }
 
+    // Versions and links (rules version 9, ADR-096 part 2).
+    if payload.has_relations() && !pqc_types::object_relations(store.rules_version()) {
+        return Err(ApplyError::ObjectRelationsNotActive);
+    }
+    let mut relations = Relations::default();
+    for (relation, target) in &payload.links {
+        let target = AttestationId(*target);
+        match store.get_attestation(&target) {
+            None => return Err(ApplyError::LinkTargetNotFound),
+            Some(found) if found.status == AttestationStatus::Revoked => {
+                return Err(ApplyError::LinkTargetRevoked)
+            }
+            Some(_) => relations.links.push((*relation, target)),
+        }
+    }
+    let mut succeeded: Option<Attestation> = None;
+    if let Some(previous) = payload.previous {
+        let previous_id = AttestationId(previous);
+        let previous = store
+            .get_attestation(&previous_id)
+            .filter(|found| found.long_term.is_some())
+            .ok_or(ApplyError::PreviousNotFound)?;
+        if previous.attester != tx.sender {
+            return Err(ApplyError::PreviousOtherAttester);
+        }
+        let expired = previous
+            .expires_at_height
+            .is_some_and(|height| height <= anchor_height);
+        if previous.status != AttestationStatus::Active || expired {
+            return Err(ApplyError::PreviousNotActive);
+        }
+        if previous.relations.successor.is_some() {
+            return Err(ApplyError::PreviousHasSuccessor);
+        }
+        relations.version = Some(VersionOf {
+            origin: *previous.origin(),
+            version: previous.version_number().saturating_add(1),
+            previous: previous_id,
+        });
+        let mut previous = previous.clone();
+        previous.relations.successor = Some(attestation_id);
+        succeeded = Some(previous);
+    }
+
     let attestation = Attestation {
         attestation_id,
         attester: tx.sender.clone(),
@@ -118,7 +182,11 @@ pub fn apply_attestation_create_lt(
             cosig_alg_id: payload.cosig_alg_id,
             cosig_key_version: payload.cosig_key_version,
         }),
+        relations,
     };
+    if let Some(previous) = succeeded {
+        store.insert_attestation(previous);
+    }
 
     tracing::info!(
         attestation_id = %attestation.attestation_id.to_hex(),

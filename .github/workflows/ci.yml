@@ -95,6 +95,10 @@ jobs:
           PQCD_TEST_TIME_SCALE: "3"
         # pqc-hsm's softhsm feature needs libsofthsm2 on the host: it has its own job below.
         run: cargo test --workspace --exclude pqc-hsm --all-features --no-fail-fast -- --test-threads=1
+      # A release binary has no test-only feature: the compiled-in upgrade
+      # schedule must be one this build applies without them too.
+      - name: Upgrade schedule with the features of a release
+        run: cargo test -p pqc-types upgrade
 
   verifier-wasm:
     name: evidence verifier as WebAssembly (no imports)

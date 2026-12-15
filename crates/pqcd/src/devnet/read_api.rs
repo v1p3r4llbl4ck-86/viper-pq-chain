@@ -917,6 +917,24 @@ pub(super) async fn handle_attestation(
                         "cosig_alg_id": lt.cosig_alg_id.as_u16(),
                         "cosig_key_version": lt.cosig_key_version,
                     })),
+                    // Versions and links of the object (rules version 9,
+                    // specs/imprint.md part 2). `origin` names the object
+                    // (the id of its first version), `head` is its last
+                    // version at this node's tip, `linked_by` the first 100
+                    // attestations that point at this one, oldest first.
+                    "expires_at_height": att.expires_at_height,
+                    "origin": hex::encode(att.origin().0),
+                    "version": att.version_number(),
+                    "previous": att.relations.version.as_ref().map(|v| hex::encode(v.previous.0)),
+                    "successor": att.relations.successor.map(|id| hex::encode(id.0)),
+                    "head": guard.state.head_of(&att_id).map(|head| hex::encode(head.attestation_id.0)),
+                    "links": att.relations.links.iter().map(|(relation, target)| serde_json::json!({
+                        "relation": relation,
+                        "relation_name": pqc_types::attestation_lt::relation_name(*relation),
+                        "target": hex::encode(target.0),
+                    })).collect::<Vec<_>>(),
+                    "linked_by": guard.state.linked_by(&att_id).iter().take(100)
+                        .map(|id| hex::encode(id.0)).collect::<Vec<_>>(),
                 })),
             )
                 .into_response()

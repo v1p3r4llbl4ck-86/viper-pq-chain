@@ -242,7 +242,7 @@ first failure.
 
 **Network**
 
-1. `format` — the file parses and `format` is `viper-evidence-v1`;
+1. `format` — the file parses and `format` is `viper-evidence-v1`, or `viper-evidence-v2` when the attestation record carries `relations` (below): a record with versions or links under the name `v1`, or one without under `v2`, fails here;
    `attestation_id` is 32 bytes.
 2. `network.anchor` — `chain_id` is not empty; there is at least one genesis
    validator; each has a 32-byte address and a public key; no address twice.
@@ -719,3 +719,36 @@ vector above, real OpenTimestamps proofs, a real time-stamp, every tamper),
 `crates/pqc-tsa/src/token.rs`, `crates/pqcd/src/anchors/tests.rs` and
 `crates/pqcd/tests/anchors_e2e.rs` (a node, a calendar and an authority on
 the loopback).
+
+## Versions and links (`viper-evidence-v2`)
+
+From rules version 9 an attestation record may carry the place of the
+attestation among the versions of its object and what it points at
+(`specs/imprint.md`, part 2). The evidence of such a record is the same file
+with `"format": "viper-evidence-v2"` and one more object in
+`state.attestation.record`:
+
+```json
+"relations": {
+  "version":   { "origin": "<hex32>", "version": 2, "previous": "<hex32>" },
+  "successor": "<hex32>",
+  "links":     [ { "relation": 3, "target": "<hex32>" } ]
+}
+```
+
+Each member is present only when the record has it. The leaf of the record
+is recomputed with them (chunks `VN`, `NX`, `LK`), so the state witness
+proves them as it proves the status. The check that compares the record with
+the transaction also requires `version.previous` to be the `previous` of the
+payload and `links` to be its `links`, in the same order. `origin`,
+`version` and `successor` are the chain's own: nothing in the transaction
+states them, the state root does.
+
+The report gains `attestation.relations` (`origin`, `version`, `previous`,
+`successor`, `links` with the name of each known relation), and a warning
+when the record has a successor: the file is then not about the last version
+of the object as of its state block.
+
+A record without relations is written and read as `viper-evidence-v1`,
+unchanged. A verifier older than v0.25.0 refuses a `viper-evidence-v2` at
+check 1.

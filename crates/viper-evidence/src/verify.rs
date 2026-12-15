@@ -29,14 +29,14 @@ use crate::hashing;
 use crate::networks::known_network;
 use crate::report::{
     long_range_limit, AttestationReport, BatchReport, BlockReport, Check, CheckOutcome,
-    CheckStatus, KeyReport, NetworkReport, ObjectReport, Report, RevocationReport, SignerReport,
-    VerifyError, TRUST_LIMITS,
+    CheckStatus, KeyReport, LinkReport, NetworkReport, ObjectReport, RelationsReport, Report,
+    RevocationReport, SignerReport, VerifyError, TRUST_LIMITS,
 };
 use crate::types::{
     AccountEntry, AccountKeyEntry, AttestationEntry, AttestationStatusName, BatchProofFile,
     Evidence, EvidenceBlock, FingerprintAlgName, GenesisValidator, KeyStatusName, NetworkAnchor,
     RulesUpgrade, StateWitness, ValidatorSetProof, ValidatorStatusName, BATCH_PROOF_FORMAT,
-    BATCH_TREE_HASH, EVIDENCE_FORMAT,
+    BATCH_TREE_HASH, EVIDENCE_FORMAT, EVIDENCE_FORMAT_V2,
 };
 use crate::witness::{verify_category_witness, verify_witness};
 
@@ -1275,11 +1275,32 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
     let mut warnings: Vec<String> = Vec::new();
 
     // ── 1. Format and trust anchor ──────────────────────────────────────────
-    ensure(evidence.format == EVIDENCE_FORMAT, Check::Format, || {
-        format!(
-            "format is {:?}, this version reads {EVIDENCE_FORMAT}",
-            evidence.format
-        )
+    // A record with versions or links is a `viper-evidence-v2`, a record
+    // without is a `viper-evidence-v1`: one name for one shape.
+    let expected_format = if evidence.state.attestation.record.relations.is_some() {
+        EVIDENCE_FORMAT_V2
+    } else {
+        EVIDENCE_FORMAT
+    };
+    let format: &'static str = expected_format;
+    ensure(evidence.format == expected_format, Check::Format, || {
+        if evidence.format == EVIDENCE_FORMAT || evidence.format == EVIDENCE_FORMAT_V2 {
+            format!(
+                "format is {:?}, an attestation record {} versions or links is a \
+                 {expected_format}",
+                evidence.format,
+                if evidence.state.attestation.record.relations.is_some() {
+                    "with"
+                } else {
+                    "without"
+                }
+            )
+        } else {
+            format!(
+                "format is {:?}, this version reads {EVIDENCE_FORMAT} and {EVIDENCE_FORMAT_V2}",
+                evidence.format
+            )
+        }
     })?;
     let attestation_id = arr32(
         evidence.attestation_id.as_slice(),
@@ -1921,6 +1942,24 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
         expired_at_state_block: attestation
             .expires_at_height
             .is_some_and(|expires| state_height >= expires),
+        relations: attestation.relations.as_ref().map(|r| RelationsReport {
+            origin: r
+                .version
+                .as_ref()
+                .map_or_else(|| hex::encode(attestation_id), |v| v.origin.to_hex()),
+            version: r.version.as_ref().map_or(1, |v| v.version),
+            previous: r.version.as_ref().map(|v| v.previous.to_hex()),
+            successor: r.successor.as_ref().map(|s| s.to_hex()),
+            links: r
+                .links
+                .iter()
+                .map(|link| LinkReport {
+                    relation: link.relation,
+                    relation_name: pqc_types::attestation_lt::relation_name(link.relation),
+                    target: link.target.to_hex(),
+                })
+                .collect(),
+        }),
     };
     if attestation.status == AttestationStatusName::Revoked {
         warnings.push(format!(
@@ -1928,8 +1967,20 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
         ));
     }
 
+    if let Some(successor) = attestation
+        .relations
+        .as_ref()
+        .and_then(|r| r.successor.as_ref())
+    {
+        warnings.push(format!(
+            "this is not the last version of the object: as of block {state_height} it is \
+             followed by attestation {}",
+            successor.to_hex()
+        ));
+    }
+
     Ok(Report {
-        format: EVIDENCE_FORMAT,
+        format,
         // Checked against something outside the file: a network this build
         // knows, or the genesis file the caller gave. Without either, every
         // signature was checked against validators the file itself names.
@@ -2029,6 +2080,7 @@ fn check_attestation_matches_tx(
                 "the expiry",
             )?;
             same(attestation.long_term.is_none(), "the long-term record")?;
+            same(attestation.relations.is_none(), "the relations")?;
         }
         Payload::LongTerm(p) => {
             same(
@@ -2079,6 +2131,53 @@ fn check_attestation_matches_tx(
                     )
                     .as_slice(),
                 "the content hash",
+            )?;
+            // Versions and links: what the transaction asked for is what the
+            // record holds. `origin`, `version` and `successor` are the
+            // chain's own, proved by the state witness.
+            let relations = attestation.relations.as_ref();
+            let version = relations.and_then(|r| r.version.as_ref());
+            same(
+                match (&p.previous, version) {
+                    (None, None) => true,
+                    (Some(previous), Some(v)) => {
+                        v.previous.as_slice() == previous.as_slice()
+                            && v.version >= 2
+                            && v.origin.as_slice().len() == 32
+                    }
+                    _ => false,
+                },
+                "the previous version",
+            )?;
+            let recorded: Vec<(u16, &[u8])> = relations
+                .map(|r| {
+                    r.links
+                        .iter()
+                        .map(|link| (link.relation, link.target.as_slice()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            same(
+                recorded.len() == p.links.len()
+                    && recorded
+                        .iter()
+                        .zip(&p.links)
+                        .all(|(a, b)| a.0 == b.0 && a.1 == b.1.as_slice()),
+                "the links",
+            )?;
+            same(
+                relations.is_none_or(|r| {
+                    r.version.is_some() || r.successor.is_some() || !r.links.is_empty()
+                }),
+                "the relations (an empty group)",
+            )?;
+            same(
+                relations.is_none_or(|r| {
+                    r.successor
+                        .as_ref()
+                        .is_none_or(|s| s.as_slice().len() == 32)
+                }),
+                "the successor",
             )?;
         }
     }

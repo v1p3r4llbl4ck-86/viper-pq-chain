@@ -21,6 +21,7 @@
 export { ViperClient, SDK_VERSION, bytesToBase64 } from "./client.js";
 export {
   COSIG_ALG_SLH_DSA_SHAKE_192S,
+  MAX_LINKS,
   DEFAULT_FINGERPRINT_ALG,
   FINGERPRINT_ALGS,
   MSG_TYPE_ATTESTATION_CREATE,
@@ -31,7 +32,7 @@ export {
   fingerprint,
   sha3,
 } from "./attest.js";
-export type { AttestationFields, FingerprintAlg, ShortAttestationFields } from "./attest.js";
+export type { AttestationFields, AttestationLink, FingerprintAlg, ShortAttestationFields } from "./attest.js";
 export {
   BLOB_SCHEMA_ID,
   Blob,

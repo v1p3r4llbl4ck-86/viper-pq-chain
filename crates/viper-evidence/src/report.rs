@@ -344,6 +344,35 @@ pub struct AttestationReport {
     pub revocation: Option<RevocationReport>,
     /// The state block is at or past `expires_at_height`.
     pub expired_at_state_block: bool,
+    /// Versions and links of the object (rules version 9), when the record
+    /// has any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relations: Option<RelationsReport>,
+}
+
+/// The place of the attestation among the versions of its object, and what
+/// it points at, as of the state block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RelationsReport {
+    /// The id of the first version: it names the object.
+    pub origin: String,
+    /// 1 for a first version.
+    pub version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    /// The next version, when there is one at the state block.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub successor: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<LinkReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkReport {
+    pub relation: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relation_name: Option<&'static str>,
+    pub target: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -670,6 +699,24 @@ impl Report {
             );
         }
         let s = &self.state_block;
+        if let Some(r) = &a.relations {
+            let _ = writeln!(out, "object:         {} (version {})", r.origin, r.version);
+            if let Some(previous) = &r.previous {
+                let _ = writeln!(out, "previous:       {previous}");
+            }
+            if let Some(successor) = &r.successor {
+                let _ = writeln!(out, "next version:   {successor}");
+            }
+            for link in &r.links {
+                let _ = writeln!(
+                    out,
+                    "link:           {} -> {}",
+                    link.relation_name
+                        .map_or_else(|| link.relation.to_string(), str::to_owned),
+                    link.target
+                );
+            }
+        }
         let _ = writeln!(
             out,
             "status:         {} as of block {} ({})",

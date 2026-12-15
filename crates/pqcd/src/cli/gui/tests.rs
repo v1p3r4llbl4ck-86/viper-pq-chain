@@ -457,6 +457,7 @@ fn evidence_json(document: &[u8]) -> Vec<u8> {
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: Some(sha3::Sha3_384::digest(document).to_vec()),
         },
         ..Scenario::default()

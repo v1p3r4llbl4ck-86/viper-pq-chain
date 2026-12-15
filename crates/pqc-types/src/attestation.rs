@@ -117,6 +117,53 @@ pub struct Attestation {
     pub revocation: Option<AttestationRevocation>,
     /// `Some` for a long-lived attestation (ADR-074), `None` otherwise.
     pub long_term: Option<LongTermEvidence>,
+    /// Versions and links of the object (rules version 9, ADR-096 part 2).
+    /// Empty for every attestation that names none.
+    pub relations: Relations,
+}
+
+/// Where an attestation stands among the versions of its object, and what it
+/// points at (`specs/imprint.md`, part 2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Relations {
+    /// `Some` for a version after the first.
+    pub version: Option<VersionOf>,
+    /// The next version, once there is one.
+    pub successor: Option<AttestationId>,
+    /// `(relation, target)`, strictly ascending.
+    pub links: Vec<(u16, AttestationId)>,
+}
+
+impl Relations {
+    pub fn is_empty(&self) -> bool {
+        self.version.is_none() && self.successor.is_none() && self.links.is_empty()
+    }
+}
+
+/// A version after the first: the object it belongs to and its place in line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionOf {
+    /// The id of the first version: it names the object.
+    pub origin: AttestationId,
+    /// 2 for the second version, and so on.
+    pub version: u64,
+    /// The version before this one.
+    pub previous: AttestationId,
+}
+
+impl Attestation {
+    /// The id that names the object this attestation is a version of.
+    pub fn origin(&self) -> &AttestationId {
+        self.relations
+            .version
+            .as_ref()
+            .map_or(&self.attestation_id, |v| &v.origin)
+    }
+
+    /// 1 for a first version.
+    pub fn version_number(&self) -> u64 {
+        self.relations.version.as_ref().map_or(1, |v| v.version)
+    }
 }
 
 pub fn is_supported_attestation_type(attestation_type: u16) -> bool {

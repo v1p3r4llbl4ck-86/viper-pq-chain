@@ -121,6 +121,41 @@ describe("attestation payloads", () => {
     ).toBe("f88a92126ac56660f177f3a4aa89f5d1ba94398a4bfdd6e8484db5b214824ed7");
   });
 
+  test("versions and links (rules version 9)", () => {
+    const fields: AttestationFields = {
+      ...FIELDS,
+      previous: fill(0x66, 32),
+      links: [
+        { relation: 2, target: fill(0x44, 32) },
+        { relation: 1, target: "77".repeat(32) },
+      ],
+    };
+    const payload = encodeAttestationPayload(fields, fill(0xab, 5));
+    expect(payload.length).toBe(253);
+    expect(createHash("sha256").update(payload).digest("hex")).toBe(
+      "15caeca40d034b21b35ebf0385e3d619ee16ad70406c937953ba2c02ac465296"
+    );
+    const preimage = attestationCosigPreimage(BINDING, fields);
+    expect(preimage.length).toBe(304);
+    expect(createHash("sha256").update(preimage).digest("hex")).toBe(
+      "f48494d56b5fd83f36d54d9d9e554408cf9a50c509ee19bb410c1dc0eebc07dd"
+    );
+    const link = { relation: 1, target: fill(0x44, 32) };
+    expect(() => encodeAttestationPayload({ ...FIELDS, links: [link, link] }, fill(0xab, 1))).toThrow(
+      "duplicate"
+    );
+    expect(() =>
+      encodeAttestationPayload({ ...FIELDS, links: [{ ...link, relation: 0 }] }, fill(0xab, 1))
+    ).toThrow();
+    expect(() =>
+      encodeAttestationPayload(
+        { ...FIELDS, links: Array.from({ length: 17 }, (_, i) => ({ relation: 1, target: fill(i, 32) })) },
+        fill(0xab, 1)
+      )
+    ).toThrow("at most 16");
+    expect(() => encodeAttestationPayload({ ...FIELDS, previous: fill(0x66, 31) }, fill(0xab, 1))).toThrow();
+  });
+
   test("a 32-byte hash is refused by the default encoder", () => {
     const short = { ...FIELDS, fingerprint: fill(0x44, 32) };
     expect(() => encodeAttestationPayload(short, fill(1, 1))).toThrow("exactly 48 bytes");

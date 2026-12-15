@@ -30,6 +30,7 @@ use pqc_types::{account::Address, attestation::AttestationId, block::BlockHash};
 use viper_evidence::{
     AccountEntry, AccountProof, AttestationEntry, AttestationProof, Evidence, EvidenceBlock,
     GenesisValidator, Handoff, Inclusion, NetworkAnchor, RulesUpgrade, StateAtTip, EVIDENCE_FORMAT,
+    EVIDENCE_FORMAT_V2,
 };
 
 use crate::node::{
@@ -536,7 +537,13 @@ pub fn build_evidence(
     }
 
     Ok(Evidence {
-        format: EVIDENCE_FORMAT.to_string(),
+        // A record with versions or links is a `viper-evidence-v2`.
+        format: if attestation.relations.is_empty() {
+            EVIDENCE_FORMAT
+        } else {
+            EVIDENCE_FORMAT_V2
+        }
+        .to_string(),
         attestation_id: attestation_id.into(),
         network,
         handoffs,

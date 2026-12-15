@@ -29,6 +29,7 @@ pub const KNOWN_NETWORKS: &[KnownNetwork] = &[KnownNetwork {
         (6, 15_100),
         (7, 16_600),
         (8, 21_000),
+        (9, 22_400),
     ],
 }];
 

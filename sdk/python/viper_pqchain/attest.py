@@ -21,7 +21,7 @@ caller's signer (``pqcd wallet attest`` does all of it).
 from __future__ import annotations
 
 import hashlib
-from typing import BinaryIO, Optional, Union
+from typing import BinaryIO, List, Optional, Sequence, Tuple, Union
 
 from .tx import _encode_bytes, _encode_uint, _encode_unsigned_head
 
@@ -120,6 +120,32 @@ def _lt_fields(
     )
 
 
+MAX_LINKS = 16
+
+
+def _relations(
+    previous: Optional[BytesLike],
+    links: Optional[Sequence[Tuple[int, BytesLike]]],
+) -> Tuple[Optional[bytes], List[Tuple[int, bytes]]]:
+    """``previous`` and ``links`` of rules version 9 (``specs/imprint.md``,
+    part 2), checked and put in the one order the chain accepts: links
+    strictly ascending by ``(relation, target)``, no duplicates, at most 16.
+    """
+    prev_b = None if previous is None else _fixed(previous, 32, "previous")
+    out: List[Tuple[int, bytes]] = []
+    for relation, target in links or ():
+        if not isinstance(relation, int) or isinstance(relation, bool) or not 1 <= relation <= 0xFFFF:
+            raise ValueError("link relation must be an integer from 1 to 65535")
+        out.append((relation, _fixed(target, 32, "link target")))
+    out.sort()
+    if len(out) > MAX_LINKS:
+        raise ValueError(f"at most {MAX_LINKS} links")
+    for a, b in zip(out, out[1:]):
+        if a == b:
+            raise ValueError("duplicate link")
+    return prev_b, out
+
+
 def attestation_cosig_preimage(
     *,
     fork_digest: BytesLike,
@@ -134,6 +160,8 @@ def attestation_cosig_preimage(
     metadata_hash: Optional[BytesLike] = None,
     expires_at_height: Optional[int] = None,
     cosig_alg_id: int = COSIG_ALG_SLH_DSA_SHAKE_192S,
+    previous: Optional[BytesLike] = None,
+    links: Optional[Sequence[Tuple[int, BytesLike]]] = None,
 ) -> bytes:
     """The bytes the SLH-DSA co-signature of a long-lived attestation signs
     (``AttestationCreateLtPayload::cosig_preimage`` in ``pqc-types``): every
@@ -163,6 +191,13 @@ def attestation_cosig_preimage(
     out += b"\x00" if expires is None else b"\x01" + expires.to_bytes(8, "big")
     out += cosig_alg.to_bytes(2, "big")
     out += cosig_ver.to_bytes(4, "big")
+    prev_b, links_l = _relations(previous, links)
+    if prev_b is not None:
+        out += b"\x0b" + prev_b
+    if links_l:
+        out += b"\x0c" + len(links_l).to_bytes(2, "big")
+        for relation, target in links_l:
+            out += relation.to_bytes(2, "big") + target
     return bytes(out)
 
 
@@ -178,6 +213,8 @@ def encode_attestation_payload(
     metadata_hash: Optional[BytesLike] = None,
     expires_at_height: Optional[int] = None,
     cosig_alg_id: int = COSIG_ALG_SLH_DSA_SHAKE_192S,
+    previous: Optional[BytesLike] = None,
+    links: Optional[Sequence[Tuple[int, BytesLike]]] = None,
 ) -> bytes:
     """Payload of an attestation: the long-lived profile
     (``attestation_create_lt``, :data:`MSG_TYPE_ATTESTATION_CREATE_LT`).
@@ -220,6 +257,20 @@ def encode_attestation_payload(
         (9, _encode_uint(cosig_ver)),
         (10, _encode_bytes(cosig)),
     ]
+    prev_b, links_l = _relations(previous, links)
+    if prev_b is not None:
+        entries.append((11, _encode_bytes(prev_b)))
+    if links_l:
+        entries.append(
+            (
+                12,
+                _encode_unsigned_head(4, len(links_l))
+                + b"".join(
+                    _encode_unsigned_head(4, 2) + _encode_uint(relation) + _encode_bytes(target)
+                    for relation, target in links_l
+                ),
+            )
+        )
     return _encode_unsigned_head(5, len(entries)) + b"".join(
         _encode_uint(key) + value for key, value in entries
     )

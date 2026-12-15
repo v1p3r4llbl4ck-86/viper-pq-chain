@@ -34,6 +34,11 @@ pub const COSIG_DOMAIN: &[u8] = b"VIPER-ATTEST-LT-COSIG-V1";
 /// | 8 | `cosig_alg_id` | uint (u16) |
 /// | 9 | `cosig_key_version` | uint (u32) |
 /// | 10 | `cosignature` | bstr |
+/// | 11 | `previous` | bstr(32), an attestation id, optional (rules version 9) |
+/// | 12 | `links` | array of 1 to 16 `[relation, target]`, optional (rules version 9) |
+///
+/// `previous` and `links` (ADR-096 part 2, `specs/imprint.md`) decode under
+/// every rules version; the state transition refuses them before version 9.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttestationCreateLtPayload {
     pub subject: [u8; 32],
@@ -46,6 +51,47 @@ pub struct AttestationCreateLtPayload {
     pub cosig_alg_id: AlgId,
     pub cosig_key_version: u32,
     pub cosignature: Vec<u8>,
+    /// This attestation is the next version of that one.
+    pub previous: Option<[u8; 32]>,
+    /// `(relation, target)`: this object refers to those attestations.
+    /// Strictly ascending, at most [`MAX_LINKS`]; empty when the key is absent.
+    pub links: Vec<Link>,
+}
+
+/// One link of an object: the relation (never 0) and the attestation id it
+/// points at.
+pub type Link = (u16, [u8; 32]);
+
+/// Most links one attestation may carry.
+pub const MAX_LINKS: usize = 16;
+
+/// Names of the relations `specs/imprint.md` defines. The chain checks only
+/// that a relation is not zero; `0x8000..=0xFFFF` is for private use.
+pub const RELATION_NAMES: &[(u16, &str)] = &[
+    (1, "derived_from"),
+    (2, "produced_by"),
+    (3, "trained_on"),
+    (4, "part_of"),
+    (5, "about"),
+    (6, "built_from"),
+];
+
+/// The name of a relation, when it has one.
+pub fn relation_name(relation: u16) -> Option<&'static str> {
+    RELATION_NAMES
+        .iter()
+        .find(|(n, _)| *n == relation)
+        .map(|(_, name)| *name)
+}
+
+/// The number of a relation from its name or from its number as text.
+pub fn relation_from_text(text: &str) -> Option<u16> {
+    RELATION_NAMES
+        .iter()
+        .find(|(_, name)| *name == text)
+        .map(|(n, _)| *n)
+        .or_else(|| text.parse::<u16>().ok())
+        .filter(|n| *n != 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -93,14 +139,14 @@ impl AttestationCreateLtPayload {
             return Err(LtPayloadError::NotAMap);
         };
 
-        let mut slots: [Option<Value>; 11] = Default::default();
+        let mut slots: [Option<Value>; 13] = Default::default();
         for (key, value) in map {
             let Value::Integer(key) = key else {
                 return Err(LtPayloadError::NotAMap);
             };
             let key = i128::from(key);
             let idx = match u8::try_from(key) {
-                Ok(k @ 1..=10) => k,
+                Ok(k @ 1..=12) => k,
                 _ => return Err(LtPayloadError::UnknownKey(key)),
             };
             let slot = slots
@@ -145,6 +191,8 @@ impl AttestationCreateLtPayload {
         if cosignature.is_empty() {
             return Err(LtPayloadError::EmptyCosignature);
         }
+        let previous = hash32(take(11), 11)?;
+        let links = links_of(take(12))?;
 
         Ok(Self {
             subject,
@@ -157,7 +205,14 @@ impl AttestationCreateLtPayload {
             cosig_alg_id,
             cosig_key_version,
             cosignature,
+            previous,
+            links,
         })
+    }
+
+    /// Does the payload carry a field of rules version 9?
+    pub fn has_relations(&self) -> bool {
+        self.previous.is_some() || !self.links.is_empty()
     }
 
     /// Deterministic CBOR encoding (integer keys in ascending order, optional
@@ -192,6 +247,22 @@ impl AttestationCreateLtPayload {
             Value::Integer(u64::from(self.cosig_key_version).into()),
         ));
         map.push((k(10), Value::Bytes(self.cosignature.clone())));
+        if let Some(previous) = self.previous {
+            map.push((k(11), Value::Bytes(previous.to_vec())));
+        }
+        if !self.links.is_empty() {
+            let links = self
+                .links
+                .iter()
+                .map(|(relation, target)| {
+                    Value::Array(vec![
+                        Value::Integer(u64::from(*relation).into()),
+                        Value::Bytes(target.to_vec()),
+                    ])
+                })
+                .collect();
+            map.push((k(12), Value::Array(links)));
+        }
 
         let mut out = Vec::new();
         // Writing a `Value` into a `Vec` cannot fail: no I/O, no unsupported type.
@@ -213,7 +284,11 @@ impl AttestationCreateLtPayload {
     ///   || 0x00 | 0x01 metadata_hash(32)
     ///   || 0x00 | 0x01 expires_at_height(8, BE)
     ///   || cosig_alg_id(2, BE) || cosig_key_version(4, BE)
+    ///   || [ 0x0B previous(32) ]                                  only with `previous`
+    ///   || [ 0x0C count(2, BE) ( relation(2, BE) target(32) )* ]  only with `links`
     /// ```
+    ///
+    /// A payload with neither has the preimage it had before rules version 9.
     pub fn cosig_preimage(
         &self,
         fork_digest: &ForkDigest,
@@ -248,8 +323,60 @@ impl AttestationCreateLtPayload {
         }
         p.extend_from_slice(&self.cosig_alg_id.as_u16().to_be_bytes());
         p.extend_from_slice(&self.cosig_key_version.to_be_bytes());
+        if let Some(previous) = self.previous {
+            p.push(0x0B);
+            p.extend_from_slice(&previous);
+        }
+        if !self.links.is_empty() {
+            p.push(0x0C);
+            // At most MAX_LINKS by construction.
+            p.extend_from_slice(
+                &u16::try_from(self.links.len())
+                    .unwrap_or(u16::MAX)
+                    .to_be_bytes(),
+            );
+            for (relation, target) in &self.links {
+                p.extend_from_slice(&relation.to_be_bytes());
+                p.extend_from_slice(target);
+            }
+        }
         p
     }
+}
+
+/// Key 12: 1 to [`MAX_LINKS`] pairs `[relation, target]`, relation not zero,
+/// strictly ascending by `(relation, target)`.
+fn links_of(value: Option<Value>) -> Result<Vec<Link>, LtPayloadError> {
+    let bad = LtPayloadError::BadField(12);
+    let items = match value {
+        None => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(bad),
+    };
+    if items.is_empty() || items.len() > MAX_LINKS {
+        return Err(bad);
+    }
+    let mut links: Vec<Link> = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::Array(pair) = item else {
+            return Err(bad);
+        };
+        let mut pair = pair.into_iter();
+        let (Some(relation), Some(target), None) = (pair.next(), pair.next(), pair.next()) else {
+            return Err(bad);
+        };
+        let relation = uint(Some(relation), 12)?
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|v| *v != 0)
+            .ok_or(LtPayloadError::BadField(12))?;
+        let target = hash32(Some(target), 12)?.ok_or(LtPayloadError::BadField(12))?;
+        let link = (relation, target);
+        if links.last().is_some_and(|last| *last >= link) {
+            return Err(LtPayloadError::BadField(12));
+        }
+        links.push(link);
+    }
+    Ok(links)
 }
 
 fn uint(value: Option<Value>, key: u8) -> Result<Option<u64>, LtPayloadError> {
@@ -354,6 +481,8 @@ mod tests {
             cosig_alg_id: AlgId::SlhDsaShake192s,
             cosig_key_version: 2,
             cosignature: vec![0xab; 5],
+            previous: None,
+            links: Vec::new(),
         };
         assert_eq!(
             hex::encode(first.encode()),
@@ -390,6 +519,30 @@ mod tests {
                 second.cosig_preimage(&fork, &sender, 7)
             )),
             "f88a92126ac56660f177f3a4aa89f5d1ba94398a4bfdd6e8484db5b214824ed7"
+        );
+
+        // Rules version 9: the next version of an object, with two links.
+        let third = AttestationCreateLtPayload {
+            fingerprint_alg: FingerprintAlg::Sha3_384,
+            fingerprint: hex::decode(ABC_SHA3_384).unwrap(),
+            metadata_hash: None,
+            expires_at_height: Some(1_000_000),
+            cosignature: vec![0xab; 5],
+            previous: Some([0x66; 32]),
+            links: vec![(1, [0x77; 32]), (2, [0x44; 32])],
+            ..second
+        };
+        let payload = third.encode();
+        assert_eq!(payload.len(), 253);
+        assert_eq!(
+            hex::encode(sha2::Sha256::digest(&payload)),
+            "15caeca40d034b21b35ebf0385e3d619ee16ad70406c937953ba2c02ac465296"
+        );
+        let preimage = third.cosig_preimage(&fork, &sender, 7);
+        assert_eq!(preimage.len(), 304);
+        assert_eq!(
+            hex::encode(sha2::Sha256::digest(&preimage)),
+            "f48494d56b5fd83f36d54d9d9e554408cf9a50c509ee19bb410c1dc0eebc07dd"
         );
 
         let short =
@@ -431,6 +584,8 @@ mod tests {
             cosig_alg_id: AlgId::SlhDsaShake192s,
             cosig_key_version: 1,
             cosignature: vec![5; 64],
+            previous: None,
+            links: Vec::new(),
         }
     }
 
@@ -494,11 +649,92 @@ mod tests {
         );
         let mut extra = base(1);
         extra.push((k(10), Value::Bytes(vec![5; 8])));
-        extra.push((k(11), k(0)));
+        extra.push((k(13), k(0)));
         assert_eq!(
             AttestationCreateLtPayload::decode(&encode(extra)),
-            Err(LtPayloadError::UnknownKey(11))
+            Err(LtPayloadError::UnknownKey(13))
         );
+    }
+
+    fn k(n: u64) -> Value {
+        Value::Integer(n.into())
+    }
+
+    /// The sample payload with more keys appended to its map.
+    fn with_tail(tail: Vec<(Value, Value)>) -> Vec<u8> {
+        let value: Value = ciborium::from_reader(sample().encode().as_slice()).unwrap();
+        let Value::Map(mut map) = value else {
+            panic!("not a map")
+        };
+        map.extend(tail);
+        let mut out = Vec::new();
+        ciborium::into_writer(&Value::Map(map), &mut out).unwrap();
+        out
+    }
+
+    fn link(relation: u64, target: u8) -> Value {
+        Value::Array(vec![k(relation), Value::Bytes(vec![target; 32])])
+    }
+
+    #[test]
+    fn previous_and_links_round_trip_and_change_the_preimage() {
+        let plain = AttestationCreateLtPayload::decode(&with_tail(vec![])).unwrap();
+        assert!(!plain.has_relations());
+        let bytes = with_tail(vec![
+            (k(11), Value::Bytes(vec![7; 32])),
+            (
+                k(12),
+                Value::Array(vec![link(1, 9), link(3, 2), link(3, 4)]),
+            ),
+        ]);
+        let p = AttestationCreateLtPayload::decode(&bytes).unwrap();
+        assert_eq!(p.previous, Some([7; 32]));
+        assert_eq!(p.links, vec![(1, [9; 32]), (3, [2; 32]), (3, [4; 32])]);
+        assert!(p.has_relations());
+        assert_eq!(p.encode(), bytes);
+
+        let fork = ForkDigest([1, 2, 3, 4]);
+        let sender = Address([8; 32]);
+        let before = plain.cosig_preimage(&fork, &sender, 5);
+        let after = p.cosig_preimage(&fork, &sender, 5);
+        assert!(after.starts_with(&before));
+        assert_eq!(after.len(), before.len() + 1 + 32 + 1 + 2 + 3 * 34);
+        let mut other = p.clone();
+        other.links[0].0 = 2;
+        assert_ne!(other.cosig_preimage(&fork, &sender, 5), after);
+    }
+
+    #[test]
+    fn links_out_of_shape_are_refused() {
+        let bad = |links: Value| {
+            assert_eq!(
+                AttestationCreateLtPayload::decode(&with_tail(vec![(k(12), links)])),
+                Err(LtPayloadError::BadField(12))
+            );
+        };
+        bad(Value::Array(vec![]));
+        bad(Value::Array((0..17).map(|i| link(1, i)).collect()));
+        bad(Value::Array(vec![link(0, 1)]));
+        bad(Value::Array(vec![link(70_000, 1)]));
+        bad(Value::Array(vec![link(2, 1), link(1, 1)]));
+        bad(Value::Array(vec![link(1, 1), link(1, 1)]));
+        bad(Value::Array(vec![Value::Array(vec![k(1)])]));
+        bad(Value::Array(vec![Value::Array(vec![
+            k(1),
+            Value::Bytes(vec![1; 31]),
+        ])]));
+        bad(k(1));
+        assert_eq!(
+            AttestationCreateLtPayload::decode(&with_tail(vec![(
+                k(11),
+                Value::Bytes(vec![1; 31])
+            )])),
+            Err(LtPayloadError::BadField(11))
+        );
+        assert_eq!(relation_from_text("trained_on"), Some(3));
+        assert_eq!(relation_from_text("40000"), Some(40_000));
+        assert_eq!(relation_from_text("0"), None);
+        assert_eq!(relation_name(6), Some("built_from"));
     }
 
     #[test]

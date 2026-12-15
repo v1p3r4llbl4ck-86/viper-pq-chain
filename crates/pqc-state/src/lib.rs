@@ -21,9 +21,9 @@ pub use apply::{
 };
 pub use error::ApplyError;
 pub use gas_schedule::{
-    scheduled_gas_for_msg_type, scheduled_gas_for_tx, GAS_ATTESTATION_CREATE,
-    GAS_GOVERNANCE_PROPOSAL, GAS_KEY_ADD, GAS_KEY_REVOKE, GAS_KEY_ROTATE, GAS_TOKEN_TRANSFER,
-    GAS_VAULT_CREATE,
+    relations_gas, scheduled_gas_for_msg_type, scheduled_gas_for_tx, GAS_ATTESTATION_CREATE,
+    GAS_ATTESTATION_CREATE_LT, GAS_GOVERNANCE_PROPOSAL, GAS_KEY_ADD, GAS_KEY_REVOKE,
+    GAS_KEY_ROTATE, GAS_TOKEN_TRANSFER, GAS_VAULT_CREATE,
 };
 #[cfg(feature = "token_economics")]
 pub use storage_fund::{

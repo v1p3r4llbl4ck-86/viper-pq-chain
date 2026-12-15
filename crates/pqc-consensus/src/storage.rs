@@ -1369,6 +1369,21 @@ pub(crate) struct AttestationRecord {
     /// existed deserialize with `None`, which is what their records are.
     #[serde(default)]
     long_term: Option<LongTermEvidenceRecord>,
+    /// Versions and links (rules version 9). Absent for a record that names
+    /// none, so a checkpoint without them is byte for byte what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relations: Option<RelationsRecord>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RelationsRecord {
+    /// `(origin, version, previous)` of a version after the first.
+    #[serde(default)]
+    version: Option<([u8; 32], u64, [u8; 32])>,
+    #[serde(default)]
+    successor: Option<[u8; 32]>,
+    #[serde(default)]
+    links: Vec<(u16, [u8; 32])>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1617,6 +1632,20 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                         cosig_alg_id: lt.cosig_alg_id.as_u16(),
                         cosig_key_version: lt.cosig_key_version,
                     }),
+                relations: (!attestation.relations.is_empty()).then(|| RelationsRecord {
+                    version: attestation
+                        .relations
+                        .version
+                        .as_ref()
+                        .map(|v| (v.origin.0, v.version, v.previous.0)),
+                    successor: attestation.relations.successor.map(|id| id.0),
+                    links: attestation
+                        .relations
+                        .links
+                        .iter()
+                        .map(|(relation, target)| (*relation, target.0))
+                        .collect(),
+                }),
                 revocation: attestation.revocation.as_ref().map(|revocation| {
                     AttestationRevocationRecord {
                         revoked_at_height: revocation.revoked_at_height,
@@ -1951,6 +1980,24 @@ pub(crate) fn record_into_state(
                         })
                     })
                     .transpose()?,
+                relations: attestation
+                    .relations
+                    .map(|r| pqc_types::Relations {
+                        version: r.version.map(|(origin, version, previous)| {
+                            pqc_types::VersionOf {
+                                origin: AttestationId(origin),
+                                version,
+                                previous: AttestationId(previous),
+                            }
+                        }),
+                        successor: r.successor.map(AttestationId),
+                        links: r
+                            .links
+                            .into_iter()
+                            .map(|(relation, target)| (relation, AttestationId(target)))
+                            .collect(),
+                    })
+                    .unwrap_or_default(),
             })
         })
         .collect::<Result<Vec<_>, StorageError>>()?;

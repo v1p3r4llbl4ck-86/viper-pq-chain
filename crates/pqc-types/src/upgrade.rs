@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v9"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V8;
-/// With `test-rules-v9` the build also knows a version 9 that changes
+#[cfg(not(feature = "test-rules-v10"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V9;
+/// With `test-rules-v10` the build also knows a version 10 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v9")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 9;
+#[cfg(feature = "test-rules-v10")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 10;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -111,6 +111,21 @@ pub const RULES_VERSION_V8: u16 = 8;
 /// (nonce and signed fee, rules version 8)?
 pub fn execution_rechecks_tx(rules_version: u16) -> bool {
     rules_version >= RULES_VERSION_V8
+}
+
+/// Rules version 9 — versions of an object and links between objects
+/// (ADR-096 part 2, `specs/imprint.md`). The payload of
+/// `attestation_create_lt` may carry `previous` (key 11: this attestation is
+/// the next version of that one) and `links` (key 12: this object refers to
+/// those). The chain checks them when the transaction is executed and
+/// writes them in the attestation record. Up to version 8 a transaction
+/// that carries either is not executed, as one with an unknown key was.
+pub const RULES_VERSION_V9: u16 = 9;
+
+/// May a long-lived attestation name a previous version and link to other
+/// attestations under `rules_version` (rules version 9)?
+pub fn object_relations(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V9
 }
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
@@ -410,6 +425,7 @@ pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
         (6, 15_100),
         (7, 16_600),
         (8, 21_000),
+        (9, 22_400),
     ],
 )];
 
@@ -518,7 +534,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v9"))]
+    #[cfg(not(feature = "test-rules-v10"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
@@ -530,25 +546,26 @@ mod tests {
                 up(6, 500),
                 up(7, 600),
                 up(8, 700),
-                up(9, 800)
+                up(9, 800),
+                up(10, 900)
             ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 9,
-                supported: 8
+                rules_version: 10,
+                supported: 9
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v9"))]
+    #[cfg(not(feature = "test-rules-v10"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 9),
+            s.check_header(50, 10),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 9,
-                supported: 8
+                found: 10,
+                supported: 9
             })
         );
         assert_eq!(

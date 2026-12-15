@@ -96,6 +96,7 @@ fn attestation(seed: u8) -> Attestation {
         status: AttestationStatus::Active,
         revocation: None,
         long_term: None,
+        relations: Default::default(),
     }
 }
 

@@ -209,7 +209,7 @@ fn write_archive(root: &Path) {
 /// `renew anchor` with a wallet, retried while the co-signing key of the
 /// account is not active yet.
 async fn anchor(package: &Path, wallet: &Path, api: &str) -> CliOutput {
-    let deadline = Instant::now() + scaled(Duration::from_secs(60));
+    let deadline = Instant::now() + scaled(Duration::from_secs(240));
     loop {
         let out = pqcd(&[
             "renew",

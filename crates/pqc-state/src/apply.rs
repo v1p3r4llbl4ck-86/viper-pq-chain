@@ -123,6 +123,11 @@ pub fn apply_tx(
         }
     }
 
+    // Before rules version 9 a long-lived attestation that names a previous
+    // version or links is not executed at all, as when the payload decoder
+    // knew no such key: checked before the gas, so it is never included.
+    attestation::check_object_relations_active(store, tx)?;
+
     if tx.gas_limit < scheduled_gas {
         settle_sender(store, tx, tx.fee)?;
         return Ok(ExecutionResult {

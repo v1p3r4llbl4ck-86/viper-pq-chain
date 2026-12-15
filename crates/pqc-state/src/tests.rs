@@ -335,6 +335,9 @@ mod tokenless_invariants;
 #[cfg(feature = "pq-verifier")]
 mod attestation_lt;
 
+// Versions and links of objects, rules version 9 (ADR-096 part 2).
+mod object_relations;
+
 // Classical keys of validators, rules versions 5 and 6 (ADR-088).
 mod hybrid;
 

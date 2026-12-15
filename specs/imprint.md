@@ -136,7 +136,23 @@ as any unknown key is today.
 
 Both are covered by the envelope signature, as the whole payload is, and by
 the co-signature: its preimage gains them, after the existing fields, only
-when present.
+when present:
+
+```text
+... || cosig_alg_id(2, BE) || cosig_key_version(4, BE)
+    || [ 0x0B previous(32) ]                                  only with previous
+    || [ 0x0C count(2, BE) ( relation(2, BE) target(32) )* ]  only with links
+```
+
+A payload with neither has the preimage, the gas and the state leaf it had
+before rules version 9.
+
+The payload decodes under every rules version. Before version 9 a
+transaction that carries either field is not executed
+(`OBJECT_RELATIONS_NOT_ACTIVE`): a proposer leaves it out and a block that
+carries one is invalid, exactly as when the decoder knew no such key. The
+check runs before the gas is looked at, so such a transaction is never
+included as "out of gas" either.
 
 ### Versions
 
@@ -190,8 +206,29 @@ written before keeps its hash:
 - `"NX"`, `successor` - a version that has been succeeded;
 - `"LK"`, `u16be(n)`, then `u16be(relation) || target` for each link.
 
-Two indexes are kept by the node and are not part of the state root: object
-(`origin`) to head, and target to the attestations that link to it.
+Nothing else is written: a link does not touch the record it points at. The
+node derives two answers from the records, neither part of the state root:
+the head of an object (it follows `successor` from any version) and the
+attestations that link to a target (an index rebuilt from the records when
+the state is loaded).
+
+Refusals at execution: `PREVIOUS_NOT_FOUND`, `PREVIOUS_OTHER_ATTESTER`,
+`PREVIOUS_NOT_ACTIVE`, `PREVIOUS_HAS_SUCCESSOR`, `LINK_TARGET_NOT_FOUND`,
+`LINK_TARGET_REVOKED`. A refused transaction is not included and costs
+nothing; the wallet checks the same conditions against the node before it
+signs, and says which one fails.
+
+### Commands and API
+
+```text
+pqcd wallet attest <keystore> --node <url> --object <path> \
+    [--previous <attestation id>] [--link <relation>:<attestation id>]...
+```
+
+`GET /v1/attestations/<id>` adds `origin`, `version`, `previous`,
+`successor`, `head` (the last version of the object at the node's tip),
+`links` and `linked_by` (the first 100 attestations that point at this one,
+oldest first).
 
 ### Fee
 

@@ -8,6 +8,18 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.25.0 — rules version 9: versions of an object and links between objects (2026-12-15)
+
+**Consensus rule change.** Rules version 9 is scheduled on `viper-testnet-7` at block **22 400** (`UPGRADES.md`). Every validator must run v0.25.0 before that height; a node on an older release stops following the chain there.
+
+- **Versions** (ADR-096 part 2, `specs/imprint.md`). `pqcd wallet attest ... --previous <attestation id>` publishes the next version of an object. The chain accepts it only from the same account, on a version that is active and has no next version yet: the versions of an object are one line, never a tree, and the id of the first version names the object. The record holds `origin`, `version`, `previous`; the record of the previous version gains `successor`.
+- **Links.** `--link <relation>:<attestation id>` (up to 16) says what the object refers to: `derived_from`, `produced_by`, `trained_on`, `part_of`, `about`, `built_from`, or a number. The target must exist and not be revoked; it may belong to anyone. A model can name the data it was trained on and the code that built it, a certificate the object it is about.
+- **Node API.** `GET /v1/attestations/<id>` adds `origin`, `version`, `previous`, `successor`, `head` (the last version of the object), `links`, `linked_by`, `expires_at_height`.
+- **Evidence.** A record with versions or links is proved by a `viper-evidence-v2` file (`specs/evidence.md`): the same file with `relations` in the record, checked against the state root and against the transaction. The report shows them and warns when the attestation is not the last version of its object. Records without them are `viper-evidence-v1`, unchanged. A verifier older than this release refuses a v2 file by its name; **the browser verifier must be rebuilt**.
+- State: the attestation leaf gains the chunks `VN`, `NX`, `LK` only when present, so every existing leaf keeps its hash. Gas: +2 for `previous`, +1 for each link. Before block 22 400 a transaction that carries either field is not executed (`OBJECT_RELATIONS_NOT_ACTIVE`), as when the payload decoder refused the unknown key.
+- The test-only build feature is now `test-rules-v10`.
+- A node of a public network refuses to start when its build cannot apply the compiled-in upgrade schedule, instead of running with no upgrades and refusing every block. CI now tests the schedule with the features of a release build too.
+
 ### 0.24.0 — the imprint: a folder or a large file anchored as one object, one part proved alone (2026-12-15)
 
 No consensus rule changes.

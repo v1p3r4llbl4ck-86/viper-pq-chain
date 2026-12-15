@@ -208,6 +208,22 @@ pub enum ApplyError {
     ArchivalSignerNotAuthorized,
     #[error("ARCHIVAL_THRESHOLD_NOT_MET: verified signatures below m/n threshold (SPEC-ARCHIVAL-001 §4.3)")]
     ArchivalThresholdNotMet,
+    #[error("OBJECT_RELATIONS_NOT_ACTIVE: `previous` and `links` come with rules version 9")]
+    ObjectRelationsNotActive,
+    #[error(
+        "PREVIOUS_NOT_FOUND: the previous version is not a long-lived attestation on this chain"
+    )]
+    PreviousNotFound,
+    #[error("PREVIOUS_OTHER_ATTESTER: the previous version belongs to another account")]
+    PreviousOtherAttester,
+    #[error("PREVIOUS_NOT_ACTIVE: the previous version is revoked or expired")]
+    PreviousNotActive,
+    #[error("PREVIOUS_HAS_SUCCESSOR: the previous version already has a next version")]
+    PreviousHasSuccessor,
+    #[error("LINK_TARGET_NOT_FOUND: a link points at an attestation that is not on this chain")]
+    LinkTargetNotFound,
+    #[error("LINK_TARGET_REVOKED: a link points at a revoked attestation")]
+    LinkTargetRevoked,
     #[error("LT_SIGNATURE_PROFILE: a long-lived attestation needs an ML-DSA-65/87 envelope signature and an SLH-DSA-SHAKE-192s/256s co-signature")]
     LongTermSignatureProfile,
     #[error("ARCHIVAL_SIGNATURE_INVALID: SLH-DSA-SHAKE-256s signature verification failed")]

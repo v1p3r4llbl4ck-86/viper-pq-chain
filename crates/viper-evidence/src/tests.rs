@@ -179,6 +179,7 @@ fn plain_attestation_verifies() {
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -231,6 +232,7 @@ fn long_term_attestation_without_batch_matches_a_document() {
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -848,6 +850,7 @@ fn a_batch_proof_of_another_batch_is_not_anchored() {
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -1228,6 +1231,7 @@ fn the_transaction_must_be_an_attestation_for_this_network() {
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -1240,6 +1244,7 @@ fn the_transaction_must_be_an_attestation_for_this_network() {
             msg_type: MsgType::AttestationRevoke as u16,
             with_batch: false,
             object: None,
+            relations: false,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -1466,6 +1471,7 @@ fn object_scenario(kind: pqc_types::imprint::ObjectKind, imprint: [u8; 48]) -> S
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
             object: Some(kind),
+            relations: false,
             fingerprint: Some(imprint.to_vec()),
         },
         ..Scenario::default()
@@ -1654,4 +1660,84 @@ fn a_file_attested_as_a_blob_is_not_its_plain_digest() {
         .collect();
     assert!(skipped.contains(&"object.proof") && skipped.contains(&"object.anchored"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn with_relations() -> Evidence {
+    build(&Scenario {
+        tx: TxSpec {
+            chain_id: "viper-evidence-test".into(),
+            msg_type: MsgType::AttestationCreateLt as u16,
+            with_batch: false,
+            object: None,
+            relations: true,
+            fingerprint: None,
+        },
+        ..Scenario::default()
+    })
+}
+
+#[test]
+fn a_version_with_links_verifies_as_evidence_v2() {
+    let evidence = with_relations();
+    assert_eq!(evidence.format, crate::types::EVIDENCE_FORMAT_V2);
+    let report = verify(&evidence, &options()).expect("verifies");
+    assert_eq!(report.format, "viper-evidence-v2");
+    let relations = report.attestation.relations.clone().expect("relations");
+    assert_eq!(relations.origin, hex::encode(RELATION_ORIGIN));
+    assert_eq!(relations.version, 3);
+    assert_eq!(relations.previous, Some(hex::encode(RELATION_PREVIOUS)));
+    assert_eq!(relations.successor, Some(hex::encode(RELATION_SUCCESSOR)));
+    assert_eq!(relations.links.len(), 1);
+    assert_eq!(relations.links[0].relation_name, Some("trained_on"));
+    assert_eq!(relations.links[0].target, hex::encode(RELATION_TARGET));
+    assert!(report
+        .warnings
+        .iter()
+        .any(|w| w.contains("not the last version")));
+    assert!(report.render_text().contains("next version:"));
+
+    // The file round-trips through JSON as it is written.
+    let json = serde_json::to_string(&evidence).unwrap();
+    let again = crate::parse_evidence(json.as_bytes()).expect("parses");
+    verify(&again, &options()).expect("verifies after a round trip");
+}
+
+#[test]
+fn relations_under_the_wrong_format_name_fail_on_the_format() {
+    let mut evidence = with_relations();
+    evidence.format = EVIDENCE_FORMAT.into();
+    assert_eq!(
+        verify(&evidence, &options()).unwrap_err().check,
+        Check::Format
+    );
+
+    let mut plain = good();
+    plain.format = crate::types::EVIDENCE_FORMAT_V2.into();
+    assert_eq!(verify(&plain, &options()).unwrap_err().check, Check::Format);
+}
+
+#[test]
+fn relations_the_state_does_not_hold_fail() {
+    // Another successor: the leaf no longer hashes to the witnessed one.
+    let mut evidence = with_relations();
+    let relations = evidence
+        .state
+        .attestation
+        .record
+        .relations
+        .as_mut()
+        .unwrap();
+    relations.successor = Some([0x73; 32].into());
+    assert!(verify(&evidence, &options()).is_err());
+
+    // Relations dropped from the record: the format no longer fits, and
+    // under the other name the leaf does not.
+    let mut evidence = with_relations();
+    evidence.state.attestation.record.relations = None;
+    assert_eq!(
+        verify(&evidence, &options()).unwrap_err().check,
+        Check::Format
+    );
+    evidence.format = EVIDENCE_FORMAT.into();
+    assert!(verify(&evidence, &options()).is_err());
 }
