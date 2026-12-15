@@ -28,14 +28,16 @@ use viper_evidence::{
 };
 
 pub const EVIDENCE_USAGE: &str = "Usage:
-  pqcd evidence fetch --node <url> [--attestation <id>] [--batch-proof <proof.json>] \
---out <evidence.json>
-  pqcd evidence verify <evidence.json> [--file <document> | --fingerprint <hex>] \
+  pqcd evidence fetch --node <url> [--attestation <id>] \
+[--batch-proof <proof.json> | --object-proof <proof.json>] --out <evidence.json>
+  pqcd evidence verify <evidence.json> [--file <document or folder> | --fingerprint <hex>] \
 [--genesis <genesis.json>] [--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--json]
   pqcd evidence reindex <node-config.json>
 
 fetch    asks a node for the evidence of an attestation and writes it to a file.
-         --attestation may be left out when the batch proof names one.
+         --attestation may be left out when the proof names one.
+         --object-proof    the proof that a file, a folder or a chunk is part of
+                           the object the attestation anchors (`pqcd imprint prove`).
 verify   checks an evidence file offline, against the network genesis alone.
          --bitcoin-header  an 80-byte Bitcoin block header (160 hex characters, or a
                            file with one per line): the block an OpenTimestamps proof
@@ -64,6 +66,7 @@ struct FetchArgs {
     node: String,
     attestation: Option<String>,
     batch_proof: Option<PathBuf>,
+    object_proof: Option<PathBuf>,
     out: PathBuf,
 }
 
@@ -72,6 +75,7 @@ fn parse_fetch_args(args: &[String]) -> Result<FetchArgs> {
     let mut node = None;
     let mut attestation = None;
     let mut batch_proof = None;
+    let mut object_proof = None;
     let mut out = None;
     let mut i = 3;
     while i < args.len() {
@@ -80,6 +84,7 @@ fn parse_fetch_args(args: &[String]) -> Result<FetchArgs> {
             "--node" => node = Some(flag_value(args, i, flag)?.to_string()),
             "--attestation" => attestation = Some(flag_value(args, i, flag)?.to_string()),
             "--batch-proof" => batch_proof = Some(PathBuf::from(flag_value(args, i, flag)?)),
+            "--object-proof" => object_proof = Some(PathBuf::from(flag_value(args, i, flag)?)),
             "--out" => out = Some(PathBuf::from(flag_value(args, i, flag)?)),
             _ => bail!("unknown flag: {flag}\n{EVIDENCE_USAGE}"),
         }
@@ -87,13 +92,17 @@ fn parse_fetch_args(args: &[String]) -> Result<FetchArgs> {
     }
     let node = node.with_context(|| format!("--node is required\n{EVIDENCE_USAGE}"))?;
     let out = out.with_context(|| format!("--out is required\n{EVIDENCE_USAGE}"))?;
-    if attestation.is_none() && batch_proof.is_none() {
-        bail!("give --attestation <id> (or a --batch-proof that names one)\n{EVIDENCE_USAGE}");
+    if batch_proof.is_some() && object_proof.is_some() {
+        bail!("give --batch-proof or --object-proof, not both\n{EVIDENCE_USAGE}");
+    }
+    if attestation.is_none() && batch_proof.is_none() && object_proof.is_none() {
+        bail!("give --attestation <id> (or a proof that names one)\n{EVIDENCE_USAGE}");
     }
     Ok(FetchArgs {
         node,
         attestation,
         batch_proof,
+        object_proof,
         out,
     })
 }
@@ -237,9 +246,9 @@ pub(crate) fn run_verify(args: &VerifyArgs) -> std::result::Result<Report, Verif
     };
     let document = match (&args.file, &args.fingerprint) {
         (Some(path), _) => {
-            if !path.is_file() {
+            if !path.is_file() && !path.is_dir() {
                 return Err(VerifyFailure::Usage(anyhow!(
-                    "--file {}: no such file",
+                    "--file {}: no such file or folder",
                     path.display()
                 )));
             }
@@ -344,24 +353,31 @@ pub(crate) fn read_batch_proof(path: &Path) -> Result<BatchProofFile> {
 /// Which attestation to ask for: the one given, the one the batch proof
 /// names, and never two different ones.
 fn resolve_attestation(given: Option<&str>, proof: Option<&BatchProofFile>) -> Result<[u8; 32]> {
-    let named = proof
-        .and_then(|p| p.anchor.as_ref())
-        .map(|a| a.attestation_id.as_str());
+    resolve_named(
+        given,
+        proof
+            .and_then(|p| p.anchor.as_ref())
+            .map(|a| a.attestation_id.as_str()),
+    )
+}
+
+/// The same choice, between the id given and the one a proof names.
+fn resolve_named(given: Option<&str>, named: Option<&str>) -> Result<[u8; 32]> {
     match (given, named) {
         (Some(given), Some(named)) => {
             let id = parse_attestation_id(given)?;
             if parse_attestation_id(named).ok() != Some(id) {
-                bail!("--attestation {given} differs from the one the batch proof names ({named})");
+                bail!("--attestation {given} differs from the one the proof names ({named})");
             }
             Ok(id)
         }
         (Some(given), None) => parse_attestation_id(given),
-        (None, Some(named)) => parse_attestation_id(named)
-            .context("the attestation id inside the batch proof is not valid"),
-        (None, None) => bail!(
-            "the batch proof names no attestation (the batch was not stamped): \
-             give --attestation <id>"
-        ),
+        (None, Some(named)) => {
+            parse_attestation_id(named).context("the attestation id inside the proof is not valid")
+        }
+        (None, None) => {
+            bail!("the proof names no attestation (it was not stamped): give --attestation <id>")
+        }
     }
 }
 
@@ -437,6 +453,44 @@ pub(crate) fn evidence_text(evidence: &Evidence) -> Result<String> {
     Ok(text)
 }
 
+/// What a node sent, with the proof of a part of the anchored object put
+/// inside. A proof that ends at a chunk cannot be followed without the chunk,
+/// so the node's evidence is verified first, and the proof must start from
+/// the object it shows; any other proof is then verified whole.
+pub(crate) fn check_fetched_object(
+    evidence: Evidence,
+    mut proof: viper_evidence::ObjectProofFile,
+) -> Result<(Evidence, Report)> {
+    let (mut evidence, report) = check_fetched(evidence, None)?;
+    let parsed = viper_evidence::object::parse_object_proof(&proof).map_err(|e| anyhow!(e))?;
+    let anchored = report.object.as_ref().is_some_and(|object| {
+        object.kind == parsed.root_kind.name() && object.imprint == hex::encode(parsed.root)
+    });
+    if !anchored {
+        bail!(
+            "attestation {} does not anchor the object the proof starts from ({} {}); nothing \
+             was written",
+            report.attestation.attestation_id,
+            parsed.root_kind.name(),
+            hex::encode(parsed.root)
+        );
+    }
+    if proof.anchor.is_none() {
+        proof = viper_evidence::object::with_anchor(
+            proof,
+            &report.network.chain_id,
+            &report.attestation.attestation_id,
+        );
+    }
+    evidence.object_proof = Some(proof);
+    if parsed.ends_at_chunk() {
+        return Ok((evidence, report));
+    }
+    let report = verify(&evidence, &VerifyOptions::default())
+        .map_err(|e| anyhow!("the object proof does not verify ({e}); nothing was written"))?;
+    Ok((evidence, report))
+}
+
 async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
     let parsed = parse_fetch_args(args)?;
     let proof = parsed
@@ -444,8 +498,33 @@ async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
         .as_deref()
         .map(read_batch_proof)
         .transpose()?;
-    let id = resolve_attestation(parsed.attestation.as_deref(), proof.as_ref())?;
-    let (evidence, report) = fetch_checked_evidence(&parsed.node, &id, proof).await?;
+    let object_proof = parsed
+        .object_proof
+        .as_deref()
+        .map(super::imprint::read_object_proof)
+        .transpose()?;
+    let (evidence, report) = match object_proof {
+        Some(object_proof) => {
+            let id = resolve_named(
+                parsed.attestation.as_deref(),
+                object_proof
+                    .anchor
+                    .as_ref()
+                    .map(|a| a.attestation_id.as_str()),
+            )?;
+            check_fetched_object(fetch_evidence(&parsed.node, &id).await?, object_proof)?
+        }
+        None => {
+            let id = resolve_attestation(parsed.attestation.as_deref(), proof.as_ref())?;
+            fetch_checked_evidence(&parsed.node, &id, proof).await?
+        }
+    };
+    let chunk_proof = evidence.object_proof.as_ref().is_some_and(|p| {
+        matches!(
+            p.steps.last(),
+            Some(viper_evidence::ObjectProofStep::Chunk { .. })
+        )
+    });
     std::fs::write(&parsed.out, evidence_text(&evidence)?)
         .with_context(|| format!("failed to write {}", parsed.out.display()))?;
 
@@ -465,6 +544,27 @@ async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
         println!(
             "batch proof inside: document {} ({})",
             batch.document_index, batch.document_name
+        );
+    }
+    if let Some(object) = &report.object {
+        println!("object: {} {}", object.kind, object.imprint);
+    }
+    if let Some(proof) = &evidence.object_proof {
+        let part = viper_evidence::object::parse_object_proof(proof)
+            .map(|p| p.part())
+            .unwrap_or_default();
+        println!(
+            "object proof inside: {}{}",
+            if part.is_empty() {
+                "(the object)"
+            } else {
+                &part
+            },
+            if chunk_proof {
+                ", one chunk (checked when you verify with --file <chunk>)"
+            } else {
+                ""
+            }
         );
     }
     match &report.anchors {
@@ -489,7 +589,11 @@ async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
     println!(
         "Check it anywhere, with no node and no network:\n  pqcd evidence verify {}{}",
         parsed.out.display(),
-        if report.batch.is_some() || report.attestation.fingerprint.is_some() {
+        if chunk_proof {
+            " --file <chunk>"
+        } else if report.object.is_some() {
+            " --file <file or folder>"
+        } else if report.batch.is_some() || report.attestation.fingerprint.is_some() {
             " --file <document>"
         } else {
             ""
@@ -595,6 +699,7 @@ mod tests {
                 node: "http://127.0.0.1:1".to_string(),
                 attestation: Some(id),
                 batch_proof: Some(PathBuf::from("p.json")),
+                object_proof: None,
                 out: PathBuf::from("e.json"),
             }
         );

@@ -18,6 +18,7 @@ pub mod consensus_rotation;
 pub mod fork;
 pub mod governance;
 pub mod hybrid;
+pub mod imprint;
 pub mod keyset;
 pub mod multisig;
 pub mod proof_anchor;

@@ -14,6 +14,10 @@ use viper_evidence_wasm::{ve_alloc, ve_doc_new, ve_doc_update, ve_free, ve_verif
 
 const EVIDENCE: &[u8] = include_bytes!("testnet7.evidence.json");
 const DOCUMENT: &[u8] = include_bytes!("testnet7-document.txt");
+/// A folder of three files anchored as one object (attestation `f3a0210b…`,
+/// block 21 146, rules version 8), with the proof of one of its files.
+const OBJECT_EVIDENCE: &[u8] = include_bytes!("testnet7-object.evidence.json");
+const OBJECT_PART: &[u8] = include_bytes!("testnet7-object-part.txt");
 
 fn hasher(bytes: &[u8]) -> DocumentHasher {
     let mut hasher = DocumentHasher::new();
@@ -41,6 +45,38 @@ fn without_a_document_the_seal_is_verified_and_nothing_is_compared() {
     let v = verdict(EVIDENCE, None);
     assert_eq!(v["ok"], true);
     assert_eq!(v["report"]["document_matched"], false);
+}
+
+#[test]
+fn a_file_of_an_anchored_folder_is_recognised() {
+    let v = verdict(OBJECT_EVIDENCE, Some(OBJECT_PART));
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["report"]["document_matched"], true);
+    assert_eq!(v["report"]["block"]["rules_version"], 8);
+    assert_eq!(v["report"]["object"]["kind"], "tree");
+    assert_eq!(v["report"]["object"]["part"], "allegati/b.txt");
+}
+
+#[test]
+fn another_file_is_not_part_of_the_anchored_folder() {
+    let v = verdict(OBJECT_EVIDENCE, Some(b"Annex B: other terms.\n"));
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["check"], "document.fingerprint");
+}
+
+#[test]
+fn an_altered_object_proof_fails() {
+    let text = std::str::from_utf8(OBJECT_EVIDENCE).unwrap();
+    let at = text.find("\"siblings\"").unwrap();
+    let digit = at
+        + text[at..]
+            .find(|c: char| c.is_ascii_hexdigit() && c != 'b')
+            .unwrap();
+    let mut bytes = OBJECT_EVIDENCE.to_vec();
+    bytes[digit] = b'b';
+    let v = verdict(&bytes, Some(OBJECT_PART));
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["check"], "object.proof");
 }
 
 #[test]

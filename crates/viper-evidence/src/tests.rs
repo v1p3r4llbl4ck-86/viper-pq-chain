@@ -112,6 +112,8 @@ fn long_term_attestation_with_batch_proof_verifies() {
         [
             "network.known",
             "network.genesis_file",
+            "object.proof",
+            "object.anchored",
             "document.fingerprint",
             "anchors.window",
             "anchors.ots",
@@ -176,6 +178,7 @@ fn plain_attestation_verifies() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
+            object: None,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -227,6 +230,7 @@ fn long_term_attestation_without_batch_matches_a_document() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
+            object: None,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -843,6 +847,7 @@ fn a_batch_proof_of_another_batch_is_not_anchored() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
+            object: None,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -1222,6 +1227,7 @@ fn the_transaction_must_be_an_attestation_for_this_network() {
             chain_id: "another-network".into(),
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
+            object: None,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -1233,6 +1239,7 @@ fn the_transaction_must_be_an_attestation_for_this_network() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationRevoke as u16,
             with_batch: false,
+            object: None,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -1433,4 +1440,218 @@ fn the_duplicated_tail_of_an_odd_tree_cannot_be_presented_as_leaves() {
             );
         }
     }
+}
+
+// ── Objects (specs/imprint.md) ──────────────────────────────────────────────
+
+fn object_folder(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "viper-evidence-object-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("model")).unwrap();
+    std::fs::write(dir.join("card.md"), b"a model").unwrap();
+    let weights: Vec<u8> = (0..(pqc_types::imprint::CHUNK_SIZE + 17))
+        .map(|i| (i % 241) as u8)
+        .collect();
+    std::fs::write(dir.join("model/weights.bin"), weights).unwrap();
+    dir
+}
+
+fn object_scenario(kind: pqc_types::imprint::ObjectKind, imprint: [u8; 48]) -> Scenario {
+    Scenario {
+        tx: TxSpec {
+            chain_id: "viper-evidence-test".into(),
+            msg_type: MsgType::AttestationCreateLt as u16,
+            with_batch: false,
+            object: Some(kind),
+            fingerprint: Some(imprint.to_vec()),
+        },
+        ..Scenario::default()
+    }
+}
+
+fn with_document(path: &std::path::Path) -> VerifyOptions {
+    VerifyOptions {
+        document: Some(DocumentCheck::File(path.to_path_buf())),
+        ..options()
+    }
+}
+
+#[test]
+fn a_folder_is_attested_whole_and_compared_as_a_folder() {
+    let dir = object_folder("whole");
+    let (kind, imprint) = crate::object::imprint_of_path(&dir).unwrap();
+    let evidence = build(&object_scenario(kind, imprint));
+
+    let report = verify(&evidence, &options()).expect("verifies without the folder");
+    assert!(!report.document_matched);
+    let object = report.object.expect("an object");
+    assert_eq!(object.kind, "tree");
+    assert_eq!(object.imprint, hex::encode(imprint));
+    assert_eq!(object.part, None);
+
+    let report = verify(&evidence, &with_document(&dir)).expect("the folder is the one attested");
+    assert!(report.document_matched);
+    assert!(report.render_text().contains("object:         tree "));
+
+    // The imprint given as such; a file where a folder was attested.
+    let by_imprint = VerifyOptions {
+        document: Some(DocumentCheck::Fingerprint(imprint.to_vec())),
+        ..options()
+    };
+    assert!(verify(&evidence, &by_imprint).unwrap().document_matched);
+    assert_eq!(
+        verify(&evidence, &with_document(&dir.join("card.md")))
+            .unwrap_err()
+            .check,
+        Check::DocumentFingerprint
+    );
+
+    // One byte of one file changes: no longer the folder attested.
+    std::fs::write(dir.join("card.md"), b"A model").unwrap();
+    assert_eq!(
+        verify(&evidence, &with_document(&dir)).unwrap_err().check,
+        Check::DocumentFingerprint
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn one_file_and_one_chunk_of_an_attested_folder_are_proved() {
+    let dir = object_folder("part");
+    let (kind, imprint) = crate::object::imprint_of_path(&dir).unwrap();
+    let whole = build(&object_scenario(kind, imprint));
+    let weights = dir.join("model/weights.bin");
+
+    // One file: the verifier is given that file alone.
+    let mut evidence = whole.clone();
+    evidence.object_proof = Some(crate::object::with_anchor(
+        crate::object::prove_part(&dir, "model/weights.bin", None).unwrap(),
+        &evidence.network.chain_id,
+        &evidence.attestation_id.to_hex(),
+    ));
+    let report = verify(&evidence, &with_document(&weights)).expect("the file is in the folder");
+    assert!(report.document_matched);
+    let object = report.object.expect("an object");
+    assert_eq!(object.part.as_deref(), Some("model/weights.bin"));
+    assert_eq!(object.part_kind.as_deref(), Some("blob"));
+    assert_eq!(object.chunk, None);
+    assert!(!verify(&evidence, &options()).unwrap().document_matched);
+    assert_eq!(
+        verify(&evidence, &with_document(&dir.join("card.md")))
+            .unwrap_err()
+            .check,
+        Check::DocumentFingerprint
+    );
+    // The same file fed in pieces, without a file system.
+    let mut hasher = crate::DocumentHasher::new();
+    for piece in std::fs::read(&weights).unwrap().chunks(100_000) {
+        hasher.update(piece);
+    }
+    let hashed = VerifyOptions {
+        document: Some(DocumentCheck::Hashed(hasher.finish())),
+        ..options()
+    };
+    assert!(verify(&evidence, &hashed).unwrap().document_matched);
+
+    // One chunk: the verifier is given 17 bytes of a file of over a megabyte.
+    let mut evidence = whole.clone();
+    evidence.object_proof =
+        Some(crate::object::prove_part(&dir, "model/weights.bin", Some(1)).unwrap());
+    let chunk_path = dir.join("chunk-1");
+    let chunk = crate::object::read_chunk(&weights, 1).unwrap();
+    assert_eq!(chunk.len(), 17);
+    std::fs::write(&chunk_path, &chunk).unwrap();
+    let report = verify(&evidence, &with_document(&chunk_path)).expect("the chunk is in the file");
+    assert!(report.document_matched);
+    assert_eq!(report.object.expect("an object").chunk, Some(1));
+    let mut hasher = crate::DocumentHasher::new();
+    hasher.update(&chunk);
+    let hashed = VerifyOptions {
+        document: Some(DocumentCheck::Hashed(hasher.finish())),
+        ..options()
+    };
+    assert!(verify(&evidence, &hashed).unwrap().document_matched);
+    // Without the chunk, with another chunk, with the whole file.
+    assert_eq!(
+        verify(&evidence, &options()).unwrap_err().check,
+        Check::ObjectProof
+    );
+    std::fs::write(&chunk_path, &chunk[1..]).unwrap();
+    assert_eq!(
+        verify(&evidence, &with_document(&chunk_path))
+            .unwrap_err()
+            .check,
+        Check::ObjectProof
+    );
+    assert_eq!(
+        verify(&evidence, &with_document(&weights))
+            .unwrap_err()
+            .check,
+        Check::ObjectProof
+    );
+
+    // A proof anchored by another attestation, and a proof of another folder.
+    let mut evidence = whole.clone();
+    evidence.object_proof = Some(crate::object::with_anchor(
+        crate::object::prove_part(&dir, "card.md", None).unwrap(),
+        "viper-evidence-test",
+        &"00".repeat(32),
+    ));
+    assert_eq!(
+        verify(&evidence, &options()).unwrap_err().check,
+        Check::ObjectProof
+    );
+    let mut evidence = whole.clone();
+    evidence.object_proof =
+        Some(crate::object::prove_part(&dir.join("model"), "weights.bin", None).unwrap());
+    assert_eq!(
+        verify(&evidence, &options()).unwrap_err().check,
+        Check::ObjectAnchored
+    );
+    // A batch proof and an object proof together.
+    let mut evidence = build(&Scenario::default());
+    evidence.object_proof = Some(crate::object::prove_part(&dir, "card.md", None).unwrap());
+    assert_eq!(
+        verify(&evidence, &options()).unwrap_err().check,
+        Check::ObjectProof
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_attested_as_a_blob_is_not_its_plain_digest() {
+    let dir = object_folder("blob");
+    let card = dir.join("card.md");
+    let (kind, imprint) = crate::object::imprint_of_path(&card).unwrap();
+    let evidence = build(&object_scenario(kind, imprint));
+    assert!(
+        verify(&evidence, &with_document(&card))
+            .unwrap()
+            .document_matched
+    );
+    // The SHA3-384 of the file is not what was attested.
+    let plain = VerifyOptions {
+        document: Some(DocumentCheck::Fingerprint(
+            pqc_crypto::hash::sha3_384(&[b"a model".as_slice()]).to_vec(),
+        )),
+        ..options()
+    };
+    assert_eq!(
+        verify(&evidence, &plain).unwrap_err().check,
+        Check::DocumentFingerprint
+    );
+    // An ordinary attestation is untouched by all this: both object checks are skipped.
+    let ordinary = verify(&build(&Scenario::default()), &options()).unwrap();
+    assert!(ordinary.object.is_none());
+    let skipped: Vec<&str> = ordinary
+        .checks
+        .iter()
+        .filter(|c| c.status == CheckStatus::Skipped)
+        .map(|c| c.check)
+        .collect();
+    assert!(skipped.contains(&"object.proof") && skipped.contains(&"object.anchored"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -36,6 +36,7 @@ from .attest import (
     fingerprint_file,
 )
 from .client import SDK_VERSION, ViperClient
+from . import imprint
 from .fee import FeeCalculator
 from .tx import encode_token_transfer_payload
 from .types import (
@@ -78,6 +79,7 @@ __version__ = SDK_VERSION
 
 __all__ = [
     "ViperClient",
+    "imprint",
     "FeeCalculator",
     "encode_token_transfer_payload",
     "encode_attestation_payload",

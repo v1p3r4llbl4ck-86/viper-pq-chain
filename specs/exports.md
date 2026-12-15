@@ -15,7 +15,7 @@ Two rules hold for all three:
 
 1. **An export never replaces the evidence file.** It carries it or covers it, and its
    verification here ends with the verification of that file ([evidence.md](evidence.md), checks
-   1 to 43). Whatever an export states about the chain is recomputed from the evidence, never
+   1 to 45). Whatever an export states about the chain is recomputed from the evidence, never
    read from the export.
 2. **An export claims only the conformance its bytes have.** Where a format has a part this chain
    cannot produce, the part is left out and the file says so; nothing is put where a standard

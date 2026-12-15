@@ -456,6 +456,7 @@ fn evidence_json(document: &[u8]) -> Vec<u8> {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
+            object: None,
             fingerprint: Some(sha3::Sha3_384::digest(document).to_vec()),
         },
         ..Scenario::default()

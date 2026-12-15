@@ -35,7 +35,7 @@ const LT_KEY_ADD_USAGE: &str = "Usage: pqcd wallet lt-key-add <keystore-path> --
 [--activate-in-blocks <n>] [--fee <venom>] [--wait-secs <n>]";
 
 const ATTEST_LT_USAGE: &str = "Usage: pqcd wallet attest-lt <keystore-path> --node <url> \
-(--file <path> | --fingerprint <hex> | --batch <batch.json>) \
+(--file <path> | --fingerprint <hex> | --batch <batch.json> | --object <path>) \
 [--hash sha3-384|sha-384|sha3-512|sha-512] \
 [--type <name|0xNNNN>] [--subject <hex32>] [--schema <hex32>] [--metadata-hash <hex32>] \
 [--expires-at <height>] [--fee <venom>] [--wait-secs <n>]";
@@ -43,7 +43,7 @@ const ATTEST_LT_USAGE: &str = "Usage: pqcd wallet attest-lt <keystore-path> --no
 const SHORT_HASH_FLAG: &str = "--short-hash";
 
 const ATTEST_USAGE: &str = "Usage: pqcd wallet attest <keystore-path> --node <url> \
-(--file <path> | --fingerprint <hex> | --batch <batch.json>) \
+(--file <path> | --fingerprint <hex> | --batch <batch.json> | --object <path>) \
 [--hash sha3-384|sha-384|sha3-512|sha-512] \
 [--type <name|0xNNNN>] [--subject <hex32>] [--schema <hex32>] [--metadata-hash <hex32>] \
 [--expires-at <height>] [--fee <venom>] [--wait-secs <n>] [--short-hash]
@@ -51,6 +51,11 @@ const ATTEST_USAGE: &str = "Usage: pqcd wallet attest <keystore-path> --node <ur
 Anchors an attestation in the long-lived profile (the same as `attest-lt`): a
 384-bit or 512-bit fingerprint, signed with the wallet's ML-DSA key and
 co-signed with its SLH-DSA key (`pqcd wallet lt-key-add` once, before).
+
+  --object      anchor the imprint of a file or of a whole folder (`pqcd
+                imprint`): one part of it, a file or one chunk of a large
+                file, can later be proved alone. Not with --file,
+                --fingerprint, --batch, --hash or --schema.
 
   --short-hash  write the short attestation instead (attestation_create,
                 0x0100): the SHA3-256 of the file, or a 32-byte --fingerprint,
@@ -612,6 +617,12 @@ pub(crate) async fn lt_key_add_submit(req: KeyAddRequest) -> Result<KeyAddOutcom
         .max()
         .unwrap_or(0)
         .saturating_add(1);
+    // Opening the keystore and deriving the key take seconds, on a slow
+    // machine more than the margin: the height read at the start may be
+    // blocks behind by now, and a key that asks to activate in the past is
+    // never included. The margin counts from the tip as it is now.
+    let (_, height_now, _) = node.status().await?;
+    let height = height.max(height_now);
     let valid_from_height = height.saturating_add(activate_in_blocks);
 
     let mut payload = Vec::new();
@@ -955,6 +966,7 @@ pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAt
         file,
         fingerprint_hex,
         batch_path,
+        object_path,
         hash_set,
         schema_set,
         hash_name,
@@ -968,7 +980,7 @@ pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAt
     } = req;
     let ks_path = &ks_path;
     let node = Node::new(&node_url.context("--node <url> is required")?);
-    let fingerprint_alg = parse_fingerprint_alg(&hash_name)?;
+    let mut fingerprint_alg = parse_fingerprint_alg(&hash_name)?;
     let attestation_type = parse_attestation_type(&type_name)?;
     // A batch: the fingerprint is the root of the tree over its documents,
     // recomputed here from the batch file, and the schema says so.
@@ -986,7 +998,29 @@ pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAt
         }
         None => None,
     };
+    // An object: the fingerprint is the imprint of the file or folder, and
+    // the schema says which of the two it is (`specs/imprint.md`).
+    let object = match &object_path {
+        Some(path) => {
+            if file.is_some()
+                || fingerprint_hex.is_some()
+                || batch.is_some()
+                || hash_set
+                || schema_set
+            {
+                bail!("--object sets the fingerprint, its hash and the schema: do not combine it with --file, --fingerprint, --batch, --hash or --schema");
+            }
+            let (kind, imprint) =
+                viper_evidence::object::imprint_of_path(std::path::Path::new(path))
+                    .map_err(|e| anyhow::anyhow!(e))?;
+            schema_id = kind.schema_id();
+            fingerprint_alg = pqc_types::attestation::FingerprintAlg::Sha3_384;
+            Some(imprint)
+        }
+        None => None,
+    };
     let fingerprint = match (&file, &fingerprint_hex) {
+        _ if object.is_some() => object.map(|imprint| imprint.to_vec()).unwrap_or_default(),
         _ if batch.is_some() => batch.as_ref().map(|b| b.root.to_vec()).unwrap_or_default(),
         (Some(path), None) => fingerprint_file(std::path::Path::new(path), fingerprint_alg)?,
         (None, Some(hexval)) => {
@@ -1002,7 +1036,9 @@ pub(crate) async fn attest_lt_prepare(req: AttestLtRequest) -> Result<PreparedAt
             }
             bytes
         }
-        _ => bail!("give exactly one of --file, --fingerprint and --batch\n{ATTEST_LT_USAGE}"),
+        _ => bail!(
+            "give exactly one of --file, --fingerprint, --batch and --object\n{ATTEST_LT_USAGE}"
+        ),
     };
 
     let ks = Keystore::load(std::path::Path::new(ks_path))?;
@@ -1124,6 +1160,8 @@ pub(crate) struct AttestLtRequest {
     pub(crate) file: Option<String>,
     pub(crate) fingerprint_hex: Option<String>,
     pub(crate) batch_path: Option<String>,
+    /// A file or a folder to anchor by its imprint.
+    pub(crate) object_path: Option<String>,
     pub(crate) hash_set: bool,
     pub(crate) schema_set: bool,
     pub(crate) hash_name: String,
@@ -1146,6 +1184,7 @@ impl AttestLtRequest {
             file: None,
             fingerprint_hex: None,
             batch_path: None,
+            object_path: None,
             hash_set: false,
             schema_set: false,
             hash_name: "sha3-384".to_string(),
@@ -1208,9 +1247,9 @@ async fn attest_short_submit(req: AttestLtRequest) -> Result<(Node, [u8; 32])> {
     use pqcd::wallet::Keystore;
     use sha3::Digest as _;
 
-    if req.batch_path.is_some() || req.hash_set {
+    if req.batch_path.is_some() || req.object_path.is_some() || req.hash_set {
         bail!(
-            "{SHORT_HASH_FLAG} writes one SHA3-256 hash: it does not go with --batch or --hash. \
+            "{SHORT_HASH_FLAG} writes one SHA3-256 hash: it does not go with --batch, --object or --hash. \
              Drop {SHORT_HASH_FLAG} for the long-lived profile\n{ATTEST_USAGE}"
         );
     }
@@ -1300,6 +1339,7 @@ fn parse_attest_args(args: &[String], usage: &str) -> Result<(AttestLtRequest, u
             "--file" => req.file = Some(value.to_string()),
             "--fingerprint" => req.fingerprint_hex = Some(value.to_string()),
             "--batch" => req.batch_path = Some(value.to_string()),
+            "--object" => req.object_path = Some(value.to_string()),
             "--hash" => {
                 req.hash_set = true;
                 req.hash_name = value.to_string();

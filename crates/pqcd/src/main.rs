@@ -23,6 +23,8 @@
 //!   summary, exits non-zero on parse failure or zero validators
 //! - `pqcd evidence fetch --node <url> --attestation <id> [--batch-proof <proof.json>] --out <evidence.json>` —
 //!   ask a node for the offline evidence file (`viper-evidence-v1`) of an attestation
+//! - `pqcd imprint make|prove|verify` — the imprint of a file or a folder and the proof of one
+//!   part of it (`specs/imprint.md`); `pqcd wallet attest --object <path>` anchors it
 //! - `pqcd evidence verify <evidence.json> [--file <document> | --fingerprint <hex>] [--genesis <genesis.json>] [--json]` —
 //!   check an evidence file with no node and no network, against the network genesis alone
 //! - `pqcd anchor run|upgrade|status <node-config.json>` — anchor the block windows of a
@@ -173,6 +175,7 @@ async fn main() -> Result<()> {
         },
         Some("batch") => cmd_batch(&args).await,
         Some("evidence") => cli::evidence::cmd_evidence(&args).await,
+        Some("imprint") => cli::imprint::cmd_imprint(&args),
         Some("lists") => cli::lists::cmd_lists(&args),
         Some("renew") => cli::renew::cmd_renew(&args).await,
         Some("export") => cli::export::cmd_export(&args).await,

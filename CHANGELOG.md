@@ -8,7 +8,16 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
-### Unreleased
+### 0.24.0 — the imprint: a folder or a large file anchored as one object, one part proved alone (2026-12-15)
+
+No consensus rule changes.
+
+- **The imprint: one fingerprint for any digital object** (ADR-096, `specs/imprint.md`, part 1). A file is a blob, a folder is a tree; either reduces to 48 bytes of SHA3-384, and one part of it is proved alone: a file of a folder however deep, or one chunk (1 MiB) of a large file. `pqcd imprint make <path>` prints the imprint, `pqcd wallet attest <keystore> --node <url> --object <path>` anchors it in an ordinary long-lived attestation (the `schema_id` says blob or tree), `pqcd imprint prove <path> --part <a/b> [--chunk <n>]` writes the proof of a part (`viper-object-proof-v1`), `pqcd evidence fetch ... --object-proof <proof.json>` puts it in the evidence file.
+- **The offline verifier compares objects.** For an attestation that anchors an imprint, `pqcd evidence verify <file> --file <path>` takes a file or a folder and compares its imprint; with an object proof it takes the part, or the chunk when the proof ends at one. Two new checks, `object.proof` and `object.anchored` (`specs/evidence.md`, 44 and 45); the report has an `object` section. Evidence files without an object are verified exactly as before.
+- **SDKs**: `viper_pqchain.imprint` (Python) and `Blob`, `Tree`, `followProof` (TypeScript) compute the same imprints and follow the same proofs; the test vectors of `specs/imprint.md` are checked in Rust, Python and TypeScript.
+- **Browser verifier**: with an evidence file that carries an object proof, the page checks one file of an anchored folder, or one piece of a large file (`docs/browser-verifier.md`). The module must be rebuilt for this release.
+- **Fix: a second signature that was never registered on a slow machine.** `pqcd wallet lt-key-add` (and the button of the interface) read the height of the chain before opening the keystore and deriving the SLH-DSA key; when that took longer than the activation margin, the key asked to activate at a height already passed and the transaction was never included. The margin now counts from the tip read just before the transaction is built.
+- Designed, not in this release: versions of an object and links between objects (ADR-096 part 2, rules version 9).
 
 ### 0.23.0 — rules version 8: a transaction is checked again at execution; governance thresholds; an unknown network is not "verified" (2026-12-14)
 

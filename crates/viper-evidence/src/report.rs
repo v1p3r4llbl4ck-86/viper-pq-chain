@@ -46,6 +46,8 @@ pub enum Check {
     CosignatureSignature,
     BatchProof,
     BatchAnchored,
+    ObjectProof,
+    ObjectAnchored,
     DocumentFingerprint,
     AnchorsWindow,
     AnchorsOts,
@@ -94,6 +96,8 @@ impl Check {
         Check::CosignatureSignature,
         Check::BatchProof,
         Check::BatchAnchored,
+        Check::ObjectProof,
+        Check::ObjectAnchored,
         Check::DocumentFingerprint,
         Check::AnchorsWindow,
         Check::AnchorsOts,
@@ -141,6 +145,8 @@ impl Check {
             Check::CosignatureSignature => "cosignature.signature",
             Check::BatchProof => "batch.proof",
             Check::BatchAnchored => "batch.anchored",
+            Check::ObjectProof => "object.proof",
+            Check::ObjectAnchored => "object.anchored",
             Check::DocumentFingerprint => "document.fingerprint",
             Check::AnchorsWindow => "anchors.window",
             Check::AnchorsOts => "anchors.ots",
@@ -196,6 +202,8 @@ impl Check {
             Check::CosignatureSignature => "the hash-based co-signature verifies",
             Check::BatchProof => "the document leads to the batch root",
             Check::BatchAnchored => "the attestation anchors that batch root",
+            Check::ObjectProof => "the part leads to the imprint of the object",
+            Check::ObjectAnchored => "the attestation anchors that imprint",
             Check::DocumentFingerprint => "the document given is the one attested",
             Check::AnchorsWindow => {
                 "the block of the transaction leads to the digest of the anchored window"
@@ -348,6 +356,26 @@ pub struct BatchReport {
     pub count: usize,
 }
 
+/// The object an attestation anchors by its imprint (`specs/imprint.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ObjectReport {
+    /// `blob` or `tree`.
+    pub kind: String,
+    pub imprint: String,
+    /// With an object proof: the part it is about, names joined with `/`;
+    /// empty when the part is the object itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// With an object proof: kind and imprint of that part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_imprint: Option<String>,
+    /// With a proof that ends at a chunk: its index in the part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chunk: Option<u64>,
+}
+
 /// A Bitcoin attestation at the end of an OpenTimestamps proof.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BitcoinAttestationReport {
@@ -450,6 +478,8 @@ pub struct Report {
     pub keys: Vec<KeyReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch: Option<BatchReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectReport>,
     /// A local document or fingerprint was given and it matched.
     pub document_matched: bool,
     /// External anchors of the block of the transaction; absent when the
@@ -702,6 +732,22 @@ impl Report {
                 batch.document_fingerprint
             );
         }
+        if let Some(object) = &self.object {
+            let _ = writeln!(out, "object:         {} {}", object.kind, object.imprint);
+            if let (Some(part), Some(kind), Some(imprint)) =
+                (&object.part, &object.part_kind, &object.part_imprint)
+            {
+                let shown = if part.is_empty() {
+                    "(the object)"
+                } else {
+                    part
+                };
+                let _ = writeln!(out, "part:           {shown}, {kind} {imprint}");
+            }
+            if let Some(chunk) = object.chunk {
+                let _ = writeln!(out, "chunk:          {chunk}");
+            }
+        }
         let _ = writeln!(
             out,
             "local document: {}",
@@ -885,6 +931,6 @@ mod tests {
     fn check_names_are_unique_and_listed() {
         let names: std::collections::HashSet<&str> = Check::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(names.len(), Check::ALL.len());
-        assert_eq!(Check::ALL.len(), 43);
+        assert_eq!(Check::ALL.len(), 45);
     }
 }

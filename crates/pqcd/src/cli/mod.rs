@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod export;
 pub mod faucet;
 pub mod gui;
+pub mod imprint;
 pub mod keygen;
 pub mod lists;
 pub mod peer;

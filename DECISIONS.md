@@ -4813,3 +4813,51 @@ transaction never reached a block. Measured on `viper-testnet-7`: 5 of 8 pairs.
 - A transaction sent through another node that has not reached this node's pool yet is not
   seen; the window is the gossip delay, well under a second.
 
+
+## ADR-096 - One Imprint For Any Digital Object
+
+**Date:** 2026-12-15 · **Status:** Accepted · Opens TASK-266, TASK-267, TASK-268 · Part 1 changes no consensus rule. Part 2 is rules version 9.
+
+### Context
+
+The chain anchors the digest of a whole file, or the root of a batch of digests. The plan that
+follows (software transparency on chain, SCITT, measured boot, C2PA, verifiable credentials,
+model certification) would each need "a fingerprint of a thing, provable over time", and each
+would grow its own. Three abilities are missing for all of them: proving one piece of a large or
+composite object, saying that an object is the next version of another, and saying that an object
+refers to others (result → model → data).
+
+### Decision
+
+1. **One core, `specs/imprint.md`.** Every object reduces to a 48-byte SHA3-384 imprint: a blob
+   (bytes, in fixed chunks of 1 MiB, with its size bound in) or a tree (named entries, each a blob
+   or a tree). A folder, a model, a release, a data set are trees. A part is proved with a path of
+   siblings (`viper-object-proof-v1`).
+2. **No new transaction type.** An imprint is the fingerprint of an ordinary
+   `attestation_create_lt`; a `schema_id` says whether it is a blob or a tree, as one already says
+   "batch root". Evidence, exports, revocation, the QR page and the two signatures apply
+   unchanged.
+3. **Versions and links are two optional fields of that same payload** (rules version 9):
+   `previous`, an attestation of the same attester that has no successor yet, and `links`, up to
+   16 typed pointers to existing attestations. The chain keeps the versions of an object in one
+   line and refuses a second successor. Relations are numbers; the chain gives them no meaning.
+4. **The attestation leaf grows only where the fields are present**, the way ADR-074 added the
+   long-lived chunks. Records that carry them are proved by `viper-evidence-v2`; all others by
+   `viper-evidence-v1`, byte for byte as before. `viper-evidence-bundle-v1` carries the evidence of
+   what an attestation points at, for a verifier that never fetches.
+5. Not chosen: a transaction type per kind of object (file, model, release): the adapters would
+   diverge and the verifier would learn each. Content-defined chunking: deduplication belongs to
+   storage. Versions kept in off-chain manifests, as `pqcd renew` does for its generations: the
+   chain could not refuse a fork of the line, and a node could not ask "is this the current
+   release?", which the next step of the plan needs. Reusing the batch domains for chunks: two
+   equal chunks are legitimate in a file and a mistake in a batch.
+
+### Consequences
+
+- The existing whole-file digests and batches stay valid and keep verifying. New tools write
+  imprints.
+- A build older than the one that ships rules version 9 stops at the block before its height.
+- A record that gains a successor changes its leaf: evidence fetched afterwards says it has been
+  succeeded; evidence fetched before stays valid for its block.
+- Model certification, software transparency, SCITT receipts, C2PA and credentials are built on
+  attestation types, relations and metadata, with no further consensus change expected.

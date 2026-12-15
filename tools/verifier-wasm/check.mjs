@@ -8,7 +8,9 @@
 // 1. the module has no imports (it is given nothing of its host);
 // 2. on the real evidence file of crates/viper-evidence-wasm/tests/ it
 //    recognises the sealed document, refuses another one, verifies the seal
-//    with no document, and refuses a file with one flipped digit.
+//    with no document, and refuses a file with one flipped digit;
+// 3. on the evidence of a folder anchored as one object it recognises one of
+//    the files of the folder and refuses another file.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +71,12 @@ v = verdict(evidence, Buffer.from('another document'));
 check('another document fails on the fingerprint', v.ok === false && v.check === 'document.fingerprint');
 v = verdict(evidence, null);
 check('no document: verified, nothing compared', v.ok === true && v.report.document_matched === false);
+const objectEvidence = fs.readFileSync(path.join(fixtures, 'testnet7-object.evidence.json'));
+const objectPart = fs.readFileSync(path.join(fixtures, 'testnet7-object-part.txt'));
+v = verdict(objectEvidence, objectPart);
+check('a file of an anchored folder is recognised', v.ok === true && v.report.document_matched === true && v.report.object.part === 'allegati/b.txt');
+v = verdict(objectEvidence, Buffer.from('another file'));
+check('another file is not part of the folder', v.ok === false && v.check === 'document.fingerprint');
 const text = evidence.toString('utf8');
 const at = text.search(/"[0-9a-f]{2000,}"/) + 1000;
 const flipped = Buffer.from(text.slice(0, at) + (text[at] === '0' ? '1' : '0') + text.slice(at + 1));

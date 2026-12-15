@@ -19,6 +19,9 @@ pub const EVIDENCE_FORMAT: &str = "viper-evidence-v1";
 /// Value of the `format` field of an embedded batch proof.
 pub const BATCH_PROOF_FORMAT: &str = "viper-batch-proof-v1";
 
+/// Value of the `format` field of an embedded object proof.
+pub const OBJECT_PROOF_FORMAT: &str = "viper-object-proof-v1";
+
 /// Tree hash named by a batch proof.
 pub const BATCH_TREE_HASH: &str = "sha3-384";
 
@@ -41,6 +44,10 @@ pub struct Evidence {
     /// Proof that a document is part of the batch this attestation anchors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_proof: Option<BatchProofFile>,
+    /// Proof that something is a part of the object this attestation anchors
+    /// (`specs/imprint.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_proof: Option<ObjectProofFile>,
     /// What ties the block of the transaction to something outside the
     /// chain: a Bitcoin block (OpenTimestamps) and time-stamping
     /// authorities (RFC 3161). Absent when the window of that block has not
@@ -491,6 +498,44 @@ pub struct BatchPathStep {
     /// Side the sibling sits on: `left` or `right`.
     pub side: String,
     pub hash: String,
+}
+
+/// A `viper-object-proof-v1` file (specs/imprint.md), embedded as is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectProofFile {
+    pub format: String,
+    pub root: ObjectRoot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<BatchAnchor>,
+    /// From the root down to the part.
+    pub steps: Vec<ObjectProofStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectRoot {
+    /// `blob` or `tree`.
+    pub kind: String,
+    pub imprint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObjectProofStep {
+    /// The tree reached so far has this entry.
+    Tree {
+        count: u64,
+        index: u64,
+        name: String,
+        kind: String,
+        imprint: String,
+        siblings: Vec<String>,
+    },
+    /// The blob reached so far has the chunk the verifier is given.
+    Chunk {
+        size: u64,
+        index: u64,
+        siblings: Vec<String>,
+    },
 }
 
 // ── Conversions from the node's types ───────────────────────────────────────

@@ -203,6 +203,9 @@ pub struct TxSpec {
     pub chain_id: String,
     pub msg_type: u16,
     pub with_batch: bool,
+    /// Without a batch: `fingerprint` is the imprint of an object of this
+    /// kind, and the transaction declares the schema of that kind.
+    pub object: Option<pqc_types::imprint::ObjectKind>,
     /// Without a batch: the fingerprint of the one document, when it is not
     /// the document `a` of [`document_fingerprints`]. For the tests that
     /// need the evidence of a file of their own.
@@ -239,6 +242,7 @@ impl Default for Scenario {
                 chain_id: "viper-evidence-test".into(),
                 msg_type: MsgType::AttestationCreateLt as u16,
                 with_batch: true,
+                object: None,
                 fingerprint: None,
             },
             include_handoff: true,
@@ -306,6 +310,14 @@ pub fn fingerprint_of(spec: &TxSpec) -> Vec<u8> {
     }
 }
 
+/// The `schema_id` the long-lived transaction of `spec` declares.
+pub fn schema_id_of(spec: &TxSpec) -> [u8; 32] {
+    match spec.object {
+        Some(kind) if !spec.with_batch => kind.schema_id(),
+        _ => schema_id(spec.with_batch),
+    }
+}
+
 pub fn schema_id(with_batch: bool) -> [u8; 32] {
     if with_batch {
         batch_schema_id()
@@ -334,7 +346,7 @@ pub fn tx_bytes(spec: &TxSpec) -> Vec<u8> {
                     attestation_type: 0x0002,
                     fingerprint_alg: FingerprintAlg::Sha3_384,
                     fingerprint: fingerprint_of(spec),
-                    schema_id: schema_id(spec.with_batch),
+                    schema_id: schema_id_of(spec),
                     metadata_hash: Some([0x04; 32]),
                     expires_at_height: Some(1_000),
                     cosig_alg_id: AlgId::SlhDsaShake192s,
@@ -430,7 +442,12 @@ pub fn attestation_record(scenario: &Scenario, attestation_id: [u8; 32]) -> Atte
         } else {
             [0x0C; 32].into()
         },
-        schema_id: schema_id(long_term && scenario.tx.with_batch).into(),
+        schema_id: if long_term {
+            schema_id_of(&scenario.tx)
+        } else {
+            schema_id(false)
+        }
+        .into(),
         metadata_hash: long_term.then(|| [0x04; 32].into()),
         anchor_height: scenario.anchor_height,
         expires_at_height: long_term.then_some(1_000),
@@ -682,6 +699,7 @@ pub fn build(scenario: &Scenario) -> Evidence {
         },
         inclusion,
         state,
+        object_proof: None,
         batch_proof: (scenario.tx.with_batch
             && scenario.tx.msg_type == MsgType::AttestationCreateLt as u16)
             .then(|| batch_proof(attestation_id, "viper-evidence-test")),

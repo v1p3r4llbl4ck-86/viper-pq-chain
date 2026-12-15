@@ -32,6 +32,19 @@ export {
   sha3,
 } from "./attest.js";
 export type { AttestationFields, FingerprintAlg, ShortAttestationFields } from "./attest.js";
+export {
+  BLOB_SCHEMA_ID,
+  Blob,
+  BlobReader,
+  CHUNK_SIZE,
+  OBJECT_PROOF_FORMAT,
+  TREE_SCHEMA_ID,
+  Tree,
+  blobImprint,
+  followProof,
+  objectSchemaId,
+} from "./imprint.js";
+export type { Entry, ObjectKind, ObjectProof, ObjectProofStep, Proved } from "./imprint.js";
 export type { ViperClientOptions } from "./client.js";
 export { FeeCalculator } from "./fee.js";
 export type { FeeEstimateOptions } from "./fee.js";

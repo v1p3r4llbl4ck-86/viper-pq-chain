@@ -55,6 +55,7 @@ One JSON object (RFC 8259), UTF-8. Conventions:
                  "attestation": { "record": ATTESTATION, "witness": WITNESS },
                  "validators":  VALIDATORS },
   "batch_proof"?: BATCH_PROOF,
+  "object_proof"?: OBJECT_PROOF,
   "anchors"?:     ANCHORS }
 ```
 
@@ -69,6 +70,7 @@ One JSON object (RFC 8259), UTF-8. Conventions:
 | `ACCOUNT` | `address`: hex32 · `balance`: decimal string · `nonce`: u64 · `keys`: array of `{ alg_id: u16, key_version: u32, valid_from_height: u64, status: "pending", "active" or "revoked", allowed_tx_types: u32, public_key: hex }` · `policy_version`: u32 · `policy_hash?`: hex32 · `verifier_template_id`: u16 · `auth_data`: hex |
 | `ATTESTATION` | `attestation_id`, `attester`, `subject`: hex32 · `attestation_type`: u16 · `content_hash`, `schema_id`: hex32 · `metadata_hash?`: hex32 · `anchor_height`: u64 · `expires_at_height?`: u64 · `status`: `active` or `revoked` · `revocation?`: `{ revoked_at_height: u64, revoker: hex32, revocation_reason_hash?: hex32 }` · `long_term?`: `{ fingerprint_alg: "sha3-384", "sha-384", "sha3-512" or "sha-512", fingerprint: hex, sig_alg_id: u16, sig_key_version: u32, cosig_alg_id: u16, cosig_key_version: u32 }` |
 | `BATCH_PROOF` | a `viper-batch-proof-v1` file, verbatim ([document-batch.md](document-batch.md)) |
+| `OBJECT_PROOF` | a `viper-object-proof-v1` file, verbatim ([imprint.md](imprint.md)). Never together with `batch_proof` |
 | `ANCHORS` | `first_height`, `last_height`: u64 · `path`: array of hex32 · `ots?`: array of `{ calendar: string, proof: hex }` · `tsa?`: array of `{ url: string, token: hex }` — see [External anchors](#external-anchors) |
 
 What each part is:
@@ -388,6 +390,26 @@ and keys are never removed from an account.)
     document fingerprint or the attested fingerprint. For a plain
     `attestation_create` the chain names no algorithm: only a digest computed
     by the reader can be compared, with `content_hash`.
+
+**Objects** ([imprint.md](imprint.md)). These two run before 38 and keep
+the numbers they got when they were added. They apply when the attestation is
+long-term with a `sha3-384` fingerprint and its `schema_id` is the blob or
+the tree schema id, or when the file has an `object_proof`.
+
+44. `object.proof` — only with `object_proof`: `format` is
+    `viper-object-proof-v1`; an `anchor`, if present, names this `chain_id`
+    and this attestation; every step leads to the imprint of the object above
+    it, the first to `root.imprint`. A proof that ends at a chunk needs the
+    bytes of that chunk from the reader and fails without them.
+45. `object.anchored` — only with `object_proof`: the attestation's
+    fingerprint is `root.imprint` and its `schema_id` is the one of
+    `root.kind`.
+
+For such an attestation 38 compares objects, not digests: what the reader
+gives (a file is a blob, a folder is a tree, or 48 bytes of imprint) must
+have the kind and the imprint of the part the proof is about, or of the
+object attested when there is no proof. With a proof that ends at a chunk,
+38 passes when 44 does: the bytes given are that chunk.
 
 ## External anchors
 

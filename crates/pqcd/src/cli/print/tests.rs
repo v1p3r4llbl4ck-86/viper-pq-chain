@@ -92,6 +92,7 @@ fn evidence_of(fingerprint: Vec<u8>) -> Evidence {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
+            object: None,
             fingerprint: Some(fingerprint),
         },
         ..Scenario::default()
@@ -733,6 +734,7 @@ fn what_cannot_be_compared_or_is_revoked_does_not_pass() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreate as u16,
             with_batch: false,
+            object: None,
             fingerprint: None,
         },
         ..Scenario::default()
@@ -773,6 +775,7 @@ fn what_cannot_be_compared_or_is_revoked_does_not_pass() {
             chain_id: "viper-evidence-test".into(),
             msg_type: MsgType::AttestationCreateLt as u16,
             with_batch: false,
+            object: None,
             fingerprint: None,
         },
         ..Scenario::default()

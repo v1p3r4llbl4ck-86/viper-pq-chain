@@ -11,6 +11,17 @@ diffs reviewable independently of node-binary diffs.
 
 ## [Unreleased]
 
+### Added (imprints, `pqcd` v0.24.0)
+
+- **Imprints of objects** (`specs/imprint.md`): `viper_pqchain.imprint`
+  (`blob_imprint`, `Tree`, `imprint_of_path`, `prove_part`, `follow_proof`)
+  and, in TypeScript, `Blob`, `BlobReader`, `Tree`, `blobImprint`,
+  `followProof`, `objectSchemaId`. One 48-byte fingerprint for a file or a
+  whole folder, and the proof of one part of it. To anchor one, pass the
+  imprint as a `sha3-384` fingerprint with the blob or tree `schema_id`. The
+  TypeScript module has no file system and hashes a few MB per second: for
+  large files use `pqcd imprint`.
+
 Follows `pqcd` v0.16.0. Additions only; nothing that worked changes.
 
 ### Added

@@ -29,8 +29,8 @@ use crate::hashing;
 use crate::networks::known_network;
 use crate::report::{
     long_range_limit, AttestationReport, BatchReport, BlockReport, Check, CheckOutcome,
-    CheckStatus, KeyReport, NetworkReport, Report, RevocationReport, SignerReport, VerifyError,
-    TRUST_LIMITS,
+    CheckStatus, KeyReport, NetworkReport, ObjectReport, Report, RevocationReport, SignerReport,
+    VerifyError, TRUST_LIMITS,
 };
 use crate::types::{
     AccountEntry, AccountKeyEntry, AttestationEntry, AttestationStatusName, BatchProofFile,
@@ -108,6 +108,11 @@ pub struct DocumentFingerprints {
     pub sha384: Vec<u8>,
     pub sha3_512: Vec<u8>,
     pub sha512: Vec<u8>,
+    /// The imprint of the document read as a blob (`specs/imprint.md`).
+    pub blob: [u8; 48],
+    /// The document itself when it is no longer than a chunk: what a proof
+    /// that ends at a chunk is compared with.
+    pub small: Option<Vec<u8>>,
 }
 
 impl DocumentFingerprints {
@@ -130,6 +135,9 @@ pub struct DocumentHasher {
     sha384: sha2::Sha384,
     sha3_512: sha3::Sha3_512,
     sha512: sha2::Sha512,
+    blob: pqc_types::imprint::BlobHasher,
+    small: Vec<u8>,
+    total: u64,
 }
 
 impl DocumentHasher {
@@ -143,6 +151,13 @@ impl DocumentHasher {
         self.sha384.update(chunk);
         self.sha3_512.update(chunk);
         self.sha512.update(chunk);
+        self.blob.update(chunk);
+        self.total += chunk.len() as u64;
+        if self.total <= pqc_types::imprint::CHUNK_SIZE as u64 {
+            self.small.extend_from_slice(chunk);
+        } else {
+            self.small = Vec::new();
+        }
     }
 
     pub fn finish(self) -> DocumentFingerprints {
@@ -152,6 +167,8 @@ impl DocumentHasher {
             sha384: self.sha384.finalize().to_vec(),
             sha3_512: self.sha3_512.finalize().to_vec(),
             sha512: self.sha512.finalize().to_vec(),
+            blob: self.blob.finish().imprint(),
+            small: (self.total <= pqc_types::imprint::CHUNK_SIZE as u64).then_some(self.small),
         }
     }
 }
@@ -1049,6 +1066,206 @@ fn supplied_fingerprint(
     }
 }
 
+/// Kind (when known) and imprint of what the caller gave, read as an object.
+fn supplied_object(
+    document: &DocumentCheck,
+) -> Result<(Option<pqc_types::imprint::ObjectKind>, [u8; 48]), VerifyError> {
+    use pqc_types::imprint::ObjectKind;
+    let check = Check::DocumentFingerprint;
+    match document {
+        DocumentCheck::Fingerprint(fingerprint) => <[u8; 48]>::try_from(fingerprint.as_slice())
+            .map(|imprint| (None, imprint))
+            .map_err(|_| {
+                VerifyError::new(
+                    check,
+                    format!("an imprint is 48 bytes, got {}", fingerprint.len()),
+                )
+            }),
+        DocumentCheck::File(path) => crate::object::imprint_of_path(path)
+            .map(|(kind, imprint)| (Some(kind), imprint))
+            .map_err(|err| VerifyError::new(check, err)),
+        DocumentCheck::Hashed(fingerprints) => Ok((Some(ObjectKind::Blob), fingerprints.blob)),
+    }
+}
+
+/// The bytes the caller gave, for a proof that ends at a chunk.
+fn supplied_chunk(document: Option<&DocumentCheck>) -> Result<Vec<u8>, VerifyError> {
+    let check = Check::ObjectProof;
+    let too_long = || {
+        VerifyError::new(
+            check,
+            "the proof ends at a chunk: what is given must be that chunk, at most 1 048 576 bytes",
+        )
+    };
+    match document {
+        None | Some(DocumentCheck::Fingerprint(_)) => fail(
+            check,
+            "the proof ends at a chunk: give the bytes of that chunk",
+        ),
+        Some(DocumentCheck::File(path)) => {
+            let meta = std::fs::metadata(path).map_err(|err| {
+                VerifyError::new(check, format!("failed to read {}: {err}", path.display()))
+            })?;
+            if !meta.is_file() || meta.len() > pqc_types::imprint::CHUNK_SIZE as u64 {
+                return Err(too_long());
+            }
+            std::fs::read(path).map_err(|err| {
+                VerifyError::new(check, format!("failed to read {}: {err}", path.display()))
+            })
+        }
+        Some(DocumentCheck::Hashed(fingerprints)) => {
+            fingerprints.small.clone().ok_or_else(too_long)
+        }
+    }
+}
+
+/// Checks 44, 45 and 38 for an attestation that anchors an imprint: the object
+/// proof, when the file has one, and what the caller gave. Returns the
+/// report and whether something given was compared and matched.
+fn check_object(
+    evidence: &Evidence,
+    declared: Option<pqc_types::imprint::ObjectKind>,
+    anchored: Option<[u8; 48]>,
+    document: Option<&DocumentCheck>,
+    log: &mut CheckLog,
+) -> Result<(ObjectReport, bool), VerifyError> {
+    use pqc_types::imprint::{follow_proof, ProofStep, Proved};
+    let same_object = |kind: Option<pqc_types::imprint::ObjectKind>,
+                       imprint: [u8; 48],
+                       wanted_kind: pqc_types::imprint::ObjectKind,
+                       wanted: [u8; 48],
+                       what: &str|
+     -> Result<(), VerifyError> {
+        ensure(
+            imprint == wanted && kind.is_none_or(|kind| kind == wanted_kind),
+            Check::DocumentFingerprint,
+            || {
+                format!(
+                    "what was given is a {} with imprint {}, {what} is a {} with imprint {}",
+                    kind.map_or("object", pqc_types::imprint::ObjectKind::name),
+                    hex::encode(imprint),
+                    wanted_kind.name(),
+                    hex::encode(wanted)
+                )
+            },
+        )
+    };
+    let Some(file) = &evidence.object_proof else {
+        log.skipped(Check::ObjectProof, "no object proof in the file");
+        log.skipped(Check::ObjectAnchored, "no object proof in the file");
+        let (Some(kind), Some(imprint)) = (declared, anchored) else {
+            return fail(
+                Check::ObjectAnchored,
+                "the attestation does not anchor an imprint",
+            );
+        };
+        let mut matched = false;
+        if let Some(document) = document {
+            let (given_kind, given) = supplied_object(document)?;
+            same_object(given_kind, given, kind, imprint, "the object attested")?;
+            matched = true;
+        }
+        return Ok((
+            ObjectReport {
+                kind: kind.name().to_string(),
+                imprint: hex::encode(imprint),
+                part: None,
+                part_kind: None,
+                part_imprint: None,
+                chunk: None,
+            },
+            matched,
+        ));
+    };
+
+    let check = Check::ObjectProof;
+    let proof =
+        crate::object::parse_object_proof(file).map_err(|err| VerifyError::new(check, err))?;
+    if let Some(anchor) = &file.anchor {
+        ensure(
+            anchor.chain_id == evidence.network.chain_id
+                && anchor
+                    .attestation_id
+                    .eq_ignore_ascii_case(&evidence.attestation_id.to_hex()),
+            check,
+            || {
+                format!(
+                    "the proof says it is anchored by attestation {} on {}, not by this one",
+                    anchor.attestation_id, anchor.chain_id
+                )
+            },
+        )?;
+    }
+    let chunk = if proof.ends_at_chunk() {
+        Some(supplied_chunk(document)?)
+    } else {
+        None
+    };
+    let proved = follow_proof(proof.root_kind, &proof.root, &proof.steps, chunk.as_deref())
+        .map_err(|err| VerifyError::new(check, err.to_string()))?;
+    log.passed(check);
+
+    ensure(anchored == Some(proof.root), Check::ObjectAnchored, || {
+        "the attestation does not anchor the imprint the proof starts from".into()
+    })?;
+    ensure(
+        declared == Some(proof.root_kind),
+        Check::ObjectAnchored,
+        || {
+            format!(
+                "the attestation does not declare the {} schema: its fingerprint is not the                  imprint of a {}",
+                proof.root_kind.name(),
+                proof.root_kind.name()
+            )
+        },
+    )?;
+    log.passed(Check::ObjectAnchored);
+
+    // Kind and imprint of the part: the entry of the last tree step, or the
+    // root when the proof has none.
+    let (part_kind, part_imprint) = proof
+        .steps
+        .iter()
+        .rev()
+        .find_map(|step| match step {
+            ProofStep::Tree { kind, imprint, .. } => Some((*kind, *imprint)),
+            ProofStep::Chunk { .. } => None,
+        })
+        .unwrap_or((proof.root_kind, proof.root));
+    let mut matched = false;
+    let chunk_index = match proved {
+        Proved::Chunk { index } => {
+            matched = true;
+            Some(index)
+        }
+        Proved::Object { kind, imprint } => {
+            if let Some(document) = document {
+                let (given_kind, given) = supplied_object(document)?;
+                same_object(
+                    given_kind,
+                    given,
+                    kind,
+                    imprint,
+                    "the part the proof is about",
+                )?;
+                matched = true;
+            }
+            None
+        }
+    };
+    Ok((
+        ObjectReport {
+            kind: proof.root_kind.name().to_string(),
+            imprint: hex::encode(proof.root),
+            part: Some(proof.part()),
+            part_kind: Some(part_kind.name().to_string()),
+            part_imprint: Some(hex::encode(part_imprint)),
+            chunk: chunk_index,
+        },
+        matched,
+    ))
+}
+
 /// Verify an evidence file.
 ///
 /// Returns the report of what was established, or the first check that
@@ -1509,7 +1726,30 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
         Some(_) => batch_document_alg,
         None => long_term.map(|lt| lt.fingerprint_alg),
     };
-    let supplied = supplied_fingerprint(options.document.as_ref(), document_alg)?;
+    // An attestation that anchors an imprint (`specs/imprint.md`): what is
+    // given is compared as an object, a file or a folder, not as one digest.
+    let anchored_imprint = long_term
+        .filter(|lt| lt.fingerprint_alg == FingerprintAlgName::Sha3_384)
+        .and_then(|lt| <[u8; 48]>::try_from(lt.fingerprint.as_slice()).ok());
+    let object_declared = anchored_imprint.and_then(|_| {
+        <[u8; 32]>::try_from(attestation.schema_id.as_slice())
+            .ok()
+            .and_then(|schema_id| pqc_types::imprint::ObjectKind::from_schema_id(&schema_id))
+    });
+    let is_object = evidence.object_proof.is_some() || object_declared.is_some();
+    ensure(
+        evidence.object_proof.is_none() || evidence.batch_proof.is_none(),
+        Check::ObjectProof,
+        || {
+            "the file carries a batch proof and an object proof: one attestation anchors one root"
+                .into()
+        },
+    )?;
+    let supplied = if is_object {
+        None
+    } else {
+        supplied_fingerprint(options.document.as_ref(), document_alg)?
+    };
     let mut document_matched = false;
     let batch = match &evidence.batch_proof {
         Some(proof) => {
@@ -1570,7 +1810,29 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
             None
         }
     };
+    let object = if is_object {
+        let (report, matched) = check_object(
+            evidence,
+            object_declared,
+            anchored_imprint,
+            options.document.as_ref(),
+            &mut log,
+        )?;
+        document_matched = matched;
+        Some(report)
+    } else {
+        log.skipped(
+            Check::ObjectProof,
+            "the attestation does not anchor an imprint",
+        );
+        log.skipped(
+            Check::ObjectAnchored,
+            "the attestation does not anchor an imprint",
+        );
+        None
+    };
     match &supplied {
+        _ if document_matched => log.passed(Check::DocumentFingerprint),
         Some(_) => {
             document_matched = true;
             log.passed(Check::DocumentFingerprint);
@@ -1691,6 +1953,7 @@ pub fn verify(evidence: &Evidence, options: &VerifyOptions) -> Result<Report, Ve
             .collect(),
         keys,
         batch,
+        object,
         document_matched,
         anchors,
         checks: log.outcomes,

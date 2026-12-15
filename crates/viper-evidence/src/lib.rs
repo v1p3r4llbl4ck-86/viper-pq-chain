@@ -46,6 +46,7 @@ pub mod anchor;
 pub mod hashing;
 mod hex;
 pub mod networks;
+pub mod object;
 pub mod ots;
 pub mod report;
 #[cfg(any(test, feature = "testing"))]

@@ -296,14 +296,34 @@ fn batch_tree() -> BatchTree {
 /// The long-term attestation of the batch root: co-signed with the SLH-DSA
 /// key of the attester, enveloped with its ML-DSA key.
 fn attestation_lt_tx(nonce: u64) -> (Vec<u8>, AttestationId) {
+    attestation_lt_tx_of(nonce, batch_tree().root().to_vec(), batch_schema_id())
+}
+
+/// A folder with a file of more than one chunk, to anchor by its imprint
+/// (`specs/imprint.md`).
+fn write_object(root: &Path) {
+    fs::create_dir_all(root.join("model")).expect("object folder");
+    fs::write(root.join("card.md"), b"a model card").expect("card");
+    let weights: Vec<u8> = (0..(pqc_types::imprint::CHUNK_SIZE + 33))
+        .map(|i| (i % 239) as u8)
+        .collect();
+    fs::write(root.join("model/weights.bin"), weights).expect("weights");
+}
+
+/// A long-term attestation of `fingerprint` under `schema_id`.
+fn attestation_lt_tx_of(
+    nonce: u64,
+    fingerprint: Vec<u8>,
+    schema_id: [u8; 32],
+) -> (Vec<u8>, AttestationId) {
     let (_, slh_sk) = attester_slh_keys();
     let sender = address_of(&ATTESTER_ML_SEED);
     let mut payload = AttestationCreateLtPayload {
         subject: sender.0,
         attestation_type: 0x0002,
         fingerprint_alg: FingerprintAlg::Sha3_384,
-        fingerprint: batch_tree().root().to_vec(),
-        schema_id: batch_schema_id(),
+        fingerprint,
+        schema_id,
         metadata_hash: None,
         expires_at_height: None,
         cosig_alg_id: AlgId::SlhDsaShake192s,
@@ -732,6 +752,14 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
     // while the chain runs up to the join (its nonce and the fork digest are
     // known from the start) and sent after it.
     let attestation = tokio::task::spawn_blocking(|| attestation_lt_tx(0));
+    // A second attestation anchors a folder by its imprint.
+    let object_path = dir.path().join("object");
+    write_object(&object_path);
+    let (object_kind, object_imprint) =
+        viper_evidence::object::imprint_of_path(&object_path).map_err(|e| anyhow::anyhow!(e))?;
+    let object_attestation = tokio::task::spawn_blocking(move || {
+        attestation_lt_tx_of(1, object_imprint.to_vec(), object_kind.schema_id())
+    });
 
     // ── The network runs under rules version 4 with its three validators ────
     wait_until(
@@ -782,6 +810,21 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
         || async {
             for node in &nodes {
                 if !node.attestation_exists(&attestation_id).await {
+                    return false;
+                }
+            }
+            true
+        },
+    )
+    .await?;
+    let (object_raw, object_id) = object_attestation.await?;
+    nodes[2].inject_tx(object_raw).await?;
+    wait_until(
+        "the attestation of the object on every node",
+        Duration::from_secs(60),
+        || async {
+            for node in &nodes {
+                if !node.attestation_exists(&object_id).await {
                     return false;
                 }
             }
@@ -946,6 +989,8 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
         skipped,
         [
             "network.known",
+            "object.proof",
+            "object.anchored",
             "anchors.window",
             "anchors.ots",
             "anchors.bitcoin_header",
@@ -1025,6 +1070,85 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
     .await;
     assert!(fetched.success, "fetch failed: {}", fetched.stderr);
 
+    // ── The object: one file of the folder, then one chunk of that file ─────
+    let object_id_hex = hex::encode(object_id.0);
+    let file_proof = dir.path().join("file-proof.json");
+    let chunk_proof = dir.path().join("chunk-proof.json");
+    let chunk_path = dir.path().join("chunk-1");
+    for args in [
+        vec!["--out".to_string(), path_arg(&file_proof)],
+        vec![
+            "--chunk".to_string(),
+            "1".to_string(),
+            "--chunk-out".to_string(),
+            path_arg(&chunk_path),
+            "--out".to_string(),
+            path_arg(&chunk_proof),
+        ],
+    ] {
+        let mut command = vec![
+            "imprint".to_string(),
+            "prove".to_string(),
+            path_arg(&object_path),
+            "--part".to_string(),
+            "model/weights.bin".to_string(),
+        ];
+        command.extend(args);
+        let proved = pqcd(command).await;
+        assert!(proved.success, "imprint prove failed: {}", proved.stderr);
+    }
+    assert_eq!(fs::read(&chunk_path)?.len(), 33);
+    let whole_evidence = dir.path().join("object-evidence.json");
+    let file_evidence = dir.path().join("file-evidence.json");
+    let chunk_evidence = dir.path().join("chunk-evidence.json");
+    for (proof, out) in [
+        (None, &whole_evidence),
+        (Some(&file_proof), &file_evidence),
+        (Some(&chunk_proof), &chunk_evidence),
+    ] {
+        let mut command = vec![
+            "evidence".to_string(),
+            "fetch".to_string(),
+            "--node".to_string(),
+            api.clone(),
+            "--attestation".to_string(),
+            object_id_hex.clone(),
+            "--out".to_string(),
+            path_arg(out),
+        ];
+        if let Some(proof) = proof {
+            command.extend(["--object-proof".to_string(), path_arg(proof)]);
+        }
+        let fetched = pqcd(command).await;
+        assert!(
+            fetched.success,
+            "fetch of the object failed: {}",
+            fetched.stderr
+        );
+    }
+    // The proof of a file of this folder does not go into the evidence of
+    // the batch: that attestation anchors another root.
+    let refused = pqcd(vec![
+        "evidence".into(),
+        "fetch".into(),
+        "--node".into(),
+        api.clone(),
+        "--attestation".into(),
+        hex::encode(attestation_id.0),
+        "--object-proof".into(),
+        path_arg(&file_proof),
+        "--out".into(),
+        path_arg(&dir.path().join("never.json")),
+    ])
+    .await;
+    assert!(!refused.success);
+    assert!(
+        refused.stderr.contains("does not anchor the object"),
+        "{}",
+        refused.stderr
+    );
+    assert!(!dir.path().join("never.json").exists());
+
     // ── Reindex: the index of a stopped node, rebuilt from its blocks ───────
     let coverage = nodes[0].evidence_index_coverage().await;
     assert!(coverage.contiguous_from_genesis, "{coverage:?}");
@@ -1049,6 +1173,52 @@ async fn evidence_of_a_long_term_attestation_made_after_a_validator_joined() -> 
     assert_eq!(json["verified"], true);
     assert_eq!(json["document_matched"], true);
     assert_eq!(json["block"]["validator_set_size"], NODES);
+
+    // The object, with no node: the folder whole, one file, one chunk; and
+    // each refused against the wrong thing.
+    let weights_path = object_path.join("model/weights.bin");
+    let card_path = object_path.join("card.md");
+    for (evidence, given, matches) in [
+        (&whole_evidence, &object_path, true),
+        (&whole_evidence, &weights_path, false),
+        (&file_evidence, &weights_path, true),
+        (&file_evidence, &card_path, false),
+        (&chunk_evidence, &chunk_path, true),
+        (&chunk_evidence, &card_path, false),
+    ] {
+        let verified = pqcd(vec![
+            "evidence".into(),
+            "verify".into(),
+            path_arg(evidence),
+            "--file".into(),
+            path_arg(given),
+            "--genesis".into(),
+            path_arg(&genesis_path),
+            "--json".into(),
+        ])
+        .await;
+        assert_eq!(
+            verified.success,
+            matches,
+            "{} against {}: {} {}",
+            evidence.display(),
+            given.display(),
+            verified.stdout,
+            verified.stderr
+        );
+        if matches {
+            let json: serde_json::Value = serde_json::from_str(&verified.stdout)?;
+            assert_eq!(json["verified"], true);
+            assert_eq!(json["document_matched"], true);
+            assert_eq!(json["object"]["kind"], "tree");
+            assert_eq!(json["object"]["imprint"], hex::encode(object_imprint));
+        }
+    }
+    let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&chunk_evidence)?)?;
+    assert_eq!(
+        json["object_proof"]["anchor"]["attestation_id"],
+        object_id_hex
+    );
 
     let index_dir = dir.path().join(node_id(0)).join("evidence-index");
     assert!(index_dir.join("meta.json").exists());

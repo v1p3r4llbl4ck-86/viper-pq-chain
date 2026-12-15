@@ -16,12 +16,18 @@ Public page for `viper-testnet-7`:
 Exactly what `pqcd evidence verify` checks, because it is the same code: the signatures of the
 validators on every block of the file (ML-DSA, and the composite ML-DSA + ECDSA P-384 from
 rules version 6), the chain of validator-set changes back to the genesis, the transaction in
-its block, the state witnesses, the signatures of the attester, the batch proof. The genesis of the networks the build knows is compiled in: a file cannot claim to be
+its block, the state witnesses, the signatures of the attester, the batch proof or the object proof. The genesis of the networks the build knows is compiled in: a file cannot claim to be
 from `viper-testnet-7` with other validators. The result is the report of
 `pqcd evidence verify --json`.
 
 With a document, the page fingerprints it in the browser and the verifier compares it with the
 attested fingerprint. The document is read in pieces of 1 MiB and never held whole.
+
+When the evidence anchors an object (a large file or a folder, `specs/imprint.md`) and
+carries the proof of one of its parts, the document to give is that part: one file of the
+folder, or one piece of 1 MiB of a large file. The verifier checks that the part belongs to
+the anchored object (checks `object.proof` and `object.anchored`). A whole folder is checked
+with `pqcd evidence verify --file <folder>`: a page is given one file at a time.
 
 ## What leaves the browser
 

@@ -236,6 +236,32 @@ The file carries the transaction, its block, the validators' signatures and ever
 validator set since genesis. What it proves and what it does not:
 [specs/evidence.md](../specs/evidence.md).
 
+### A folder, a large file, anything: the imprint
+
+A batch is for many separate documents. For **one object made of parts** (a folder, a release, a
+model with its weights, a data set, a single very large file) anchor its imprint: 48 bytes that
+change when any byte or any name inside changes.
+
+```
+pqcd imprint make ./model-v1                      # prints the imprint, touches no network
+pqcd wallet attest wallet.json --node https://pqchain.agwswebconsulting.it --object ./model-v1
+```
+
+Later, one part is proved alone, without the rest of the object:
+
+```
+pqcd imprint prove ./model-v1 --part weights/layer0.bin --out layer0.proof.json
+pqcd evidence fetch --node https://pqchain.agwswebconsulting.it --attestation <id> \
+  --object-proof layer0.proof.json --out layer0.evidence.json
+pqcd evidence verify layer0.evidence.json --file layer0.bin          # anywhere, no node
+```
+
+`--chunk <n> --chunk-out <file>` ends the proof at one megabyte of a file: whoever holds that
+megabyte and the evidence file can check it belongs to the anchored object, without the other
+gigabytes. `pqcd evidence verify <evidence> --file ./model-v1` compares a whole folder. Only names
+and content count: no dates, owners or permissions; symbolic links are refused. Format and test
+vectors: [specs/imprint.md](../specs/imprint.md).
+
 ### Renewing an archive of signed documents
 
 An archive of PDFs signed with PAdES, `.p7m` and `.p7s` files, XAdES invoices and time-stamp
