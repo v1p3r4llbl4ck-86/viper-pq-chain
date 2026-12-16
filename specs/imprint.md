@@ -248,6 +248,16 @@ maker chose. The verifier checks each, then that every pointer followed lands
 on the attestation with that id, and reports the pointers it could not follow
 for lack of the file. It never fetches.
 
+```text
+pqcd evidence fetch --node <url> --attestation <id> --follow <depth> --out bundle.json
+pqcd evidence verify bundle.json [--file <the object of the first>]
+```
+
+`--follow 1` takes the previous version and the link targets of the
+attestation; each further step takes theirs. The format, the three checks of
+a bundle and its report are in `specs/evidence.md`, "Bundles". The browser
+verifier reads a bundle as it reads a single file.
+
 ## Not in this design
 
 - Moving an object to another attester. The line of versions belongs to one

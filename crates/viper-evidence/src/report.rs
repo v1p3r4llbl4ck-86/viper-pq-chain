@@ -54,10 +54,13 @@ pub enum Check {
     AnchorsBitcoinHeader,
     AnchorsTsa,
     AnchorsTsaTrust,
+    BundleFormat,
+    BundleMember,
+    BundlePointer,
 }
 
 impl Check {
-    /// Every check, in the order the verifier runs them.
+    /// Every check of one evidence file, in the order the verifier runs them.
     pub const ALL: &'static [Check] = &[
         Check::Format,
         Check::NetworkAnchor,
@@ -104,6 +107,14 @@ impl Check {
         Check::AnchorsBitcoinHeader,
         Check::AnchorsTsa,
         Check::AnchorsTsaTrust,
+    ];
+
+    /// The checks of a bundle (`viper-evidence-bundle-v1`), made on top of
+    /// [`Check::ALL`] for each evidence file it carries.
+    pub const BUNDLE: &'static [Check] = &[
+        Check::BundleFormat,
+        Check::BundleMember,
+        Check::BundlePointer,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -153,6 +164,9 @@ impl Check {
             Check::AnchorsBitcoinHeader => "anchors.bitcoin_header",
             Check::AnchorsTsa => "anchors.tsa",
             Check::AnchorsTsaTrust => "anchors.tsa_trust",
+            Check::BundleFormat => "bundle.format",
+            Check::BundleMember => "bundle.member",
+            Check::BundlePointer => "bundle.pointer",
         }
     }
 
@@ -217,6 +231,13 @@ impl Check {
             }
             Check::AnchorsTsaTrust => {
                 "each time-stamp certificate leads to a certificate the reader trusts"
+            }
+            Check::BundleFormat => "the file is a well-formed bundle of evidence files",
+            Check::BundleMember => {
+                "each evidence file of the bundle verifies, on the network of the first"
+            }
+            Check::BundlePointer => {
+                "each pointer followed lands on the attestation it names, in its line of versions"
             }
         }
     }

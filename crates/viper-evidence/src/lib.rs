@@ -43,6 +43,7 @@
 //! is as of the state block in the file.
 
 pub mod anchor;
+pub mod bundle;
 pub mod hashing;
 mod hex;
 pub mod networks;
@@ -57,6 +58,10 @@ mod verify_anchors;
 pub mod witness;
 
 pub use crate::hex::HexBytes;
+pub use bundle::{
+    is_bundle, parse_bundle, verify_bundle, BundleReport, EvidenceBundle, PointerReport,
+    BUNDLE_FORMAT, MAX_BUNDLE_LINKED,
+};
 pub use networks::{known_network, KnownNetwork, KNOWN_NETWORKS};
 pub use ots::BitcoinHeader;
 pub use report::{

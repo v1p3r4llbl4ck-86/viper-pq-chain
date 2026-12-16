@@ -68,6 +68,13 @@ Five functions, no generated glue (`crates/viper-evidence-wasm/src/lib.rs`):
 The JSON is `{"ok":true,"report":…}` or
 `{"ok":false,"check":…,"describes":…,"detail":…}` with the first check that failed.
 
+A bundle (`viper-evidence-bundle-v1`, made by `pqcd evidence fetch --follow`)
+is given the same way. The JSON is then `{"ok":true,"report":…,"bundle":…}`:
+`report` is the report of the first evidence, verified only when every file
+of the bundle is; `bundle` has `verified`, `linked` (the reports of the
+others), `pointers` (each with `followed`) and `pointers_not_followed`. The
+document is compared with the first evidence.
+
 ## Limits
 
 - A web page is code the site sends at every visit: the person trusts the site not to send

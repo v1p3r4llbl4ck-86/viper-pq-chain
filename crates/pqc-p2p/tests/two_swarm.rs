@@ -53,6 +53,9 @@ fn n2_config(role: NodeRole, listen: SocketAddr) -> P2pConfig {
 }
 
 /// Pick a free loopback port in a dedicated range and bind + release to confirm.
+/// The ranges sit below the kernel's ephemeral ports (32768 and up): a port
+/// handed to some outgoing connection of the host passes the bind here and
+/// then fails the dial, which reuses the listening port, with `AddrInUse`.
 fn reserve_port(start: u16) -> u16 {
     for port in start..(start + 200) {
         let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
@@ -139,8 +142,8 @@ async fn two_swarms_gossip_roundtrip() {
 
     // Pick two distinct free ports. The two swarms bind and establish a
     // TCP+yamux+gossipsub session over loopback.
-    let port_a = reserve_port(37100);
-    let port_b = reserve_port(37300);
+    let port_a = reserve_port(17100);
+    let port_b = reserve_port(17300);
     assert_ne!(port_a, port_b);
 
     let (handle_a, mut rx_a, _) = spawn_validator(port_a).await;
@@ -202,8 +205,8 @@ async fn two_swarms_gossip_roundtrip() {
 async fn signed_vote_bytes_roundtrip_over_gossip() {
     let _ = tracing_subscriber::fmt::try_init();
 
-    let port_a = reserve_port(37500);
-    let port_b = reserve_port(37700);
+    let port_a = reserve_port(17500);
+    let port_b = reserve_port(17700);
     assert_ne!(port_a, port_b);
 
     let (handle_a, mut rx_a, _) = spawn_validator(port_a).await;
@@ -263,8 +266,8 @@ async fn signed_vote_bytes_roundtrip_over_gossip() {
 async fn transaction_bytes_roundtrip_over_gossip_realistic_size() {
     let _ = tracing_subscriber::fmt::try_init();
 
-    let port_a = reserve_port(40100);
-    let port_b = reserve_port(40300);
+    let port_a = reserve_port(20100);
+    let port_b = reserve_port(20300);
     assert_ne!(port_a, port_b);
 
     let (handle_a, mut rx_a, _) = spawn_validator(port_a).await;
@@ -326,8 +329,8 @@ async fn transaction_bytes_roundtrip_over_gossip_realistic_size() {
 async fn gossip_envelope_is_unsigned_and_names_the_forwarding_peer() {
     let _ = tracing_subscriber::fmt::try_init();
 
-    let port_a = reserve_port(37900);
-    let port_b = reserve_port(38100);
+    let port_a = reserve_port(17900);
+    let port_b = reserve_port(18100);
     assert_ne!(port_a, port_b);
 
     // Deterministic keypair for A so we know its PeerId ahead of time.
@@ -405,8 +408,8 @@ async fn gossip_envelope_is_unsigned_and_names_the_forwarding_peer() {
 async fn block_fetch_request_response_roundtrip() {
     let _ = tracing_subscriber::fmt::try_init();
 
-    let port_a = reserve_port(38300);
-    let port_b = reserve_port(38500);
+    let port_a = reserve_port(18300);
+    let port_b = reserve_port(18500);
     assert_ne!(port_a, port_b);
 
     // Deterministic keypair for B so A can call request_blocks with a
@@ -524,8 +527,8 @@ async fn block_fetch_request_response_roundtrip() {
 async fn snapshot_fetch_request_response_roundtrip() {
     let _ = tracing_subscriber::fmt::try_init();
 
-    let port_a = reserve_port(39100);
-    let port_b = reserve_port(39300);
+    let port_a = reserve_port(19100);
+    let port_b = reserve_port(19300);
     assert_ne!(port_a, port_b);
 
     let keypair_b = Keypair::generate_ed25519();
@@ -619,8 +622,8 @@ async fn snapshot_fetch_request_response_roundtrip() {
 async fn snapshot_fetch_empty_response_signals_no_checkpoint() {
     let _ = tracing_subscriber::fmt::try_init();
 
-    let port_a = reserve_port(39500);
-    let port_b = reserve_port(39700);
+    let port_a = reserve_port(19500);
+    let port_b = reserve_port(19700);
     assert_ne!(port_a, port_b);
 
     let keypair_b = Keypair::generate_ed25519();
@@ -697,8 +700,8 @@ async fn snapshot_fetch_empty_response_signals_no_checkpoint() {
 async fn block_fetch_request_rejects_oversized_range() {
     let _ = tracing_subscriber::fmt::try_init();
 
-    let port_a = reserve_port(38700);
-    let port_b = reserve_port(38900);
+    let port_a = reserve_port(18700);
+    let port_b = reserve_port(18900);
     assert_ne!(port_a, port_b);
 
     let (handle_a, mut rx_a, _) = spawn_validator(port_a).await;

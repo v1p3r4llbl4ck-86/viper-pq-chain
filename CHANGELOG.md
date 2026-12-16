@@ -8,6 +8,16 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.26.0 — one file for a result, its model and its data (2026-12-16)
+
+No consensus rule change: a node on v0.25.0 stays on the network. Rules version 9 has been in force on `viper-testnet-7` since block 22 400.
+
+- **Bundles** (ADR-096 part 3, `specs/evidence.md` "Bundles"). `pqcd evidence fetch --node <url> --attestation <id> --follow <depth> --out bundle.json` writes a `viper-evidence-bundle-v1`: the evidence of the attestation and the evidence of what it points at (its previous version, its link targets), then of what those point at, `depth` times. Each file is verified as it arrives, and the bundle before it is written.
+- **`pqcd evidence verify` reads a bundle.** It verifies every file inside, then follows the pointers with no network: a `previous` must be the version before in the same line of versions, of the same account; evidence that nothing points at is refused. A pointer whose evidence is not in the file is reported as not followed and fails nothing. `--file` compares the document with the first evidence; `--json` gives the report of each file and the list of pointers. Three new checks: `bundle.format`, `bundle.member`, `bundle.pointer`.
+- **The browser verifier reads a bundle** (`viper-evidence-wasm`, `docs/browser-verifier.md`): the same page, the same drop of a file, and the pointers followed below the verdict.
+- Checked on `viper-testnet-7`: an attestation with two links, the second version of the object it derives from and the first version, fetched with `--follow` and verified from one file. That bundle is the fixture of `crates/viper-evidence/tests/bundle.rs`.
+- A verifier older than this release refuses a bundle by its format name. Single evidence files (`viper-evidence-v1`, `-v2`) are unchanged.
+
 ### 0.25.0 — rules version 9: versions of an object and links between objects (2026-12-15)
 
 **Consensus rule change.** Rules version 9 is scheduled on `viper-testnet-7` at block **22 400** (`UPGRADES.md`). Every validator must run v0.25.0 before that height; a node on an older release stops following the chain there.

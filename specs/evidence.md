@@ -752,3 +752,80 @@ of the object as of its state block.
 A record without relations is written and read as `viper-evidence-v1`,
 unchanged. A verifier older than v0.25.0 refuses a `viper-evidence-v2` at
 check 1.
+
+## Bundles (`viper-evidence-bundle-v1`)
+
+A `previous` and a link are attestation ids. The evidence of the attestation
+that carries them proves that it names them, not what they are: that is in
+the evidence of each. A bundle puts those files beside the first, so a reader
+with no network can go from a result to the model it came from and to the
+data the model was trained on (`specs/imprint.md`, part 3).
+
+```json
+{
+  "format":   "viper-evidence-bundle-v1",
+  "evidence": { "format": "viper-evidence-v2", "...": "..." },
+  "linked":   [ { "format": "viper-evidence-v2", "...": "..." } ]
+}
+```
+
+`evidence` is the file the bundle is about. `linked` holds at most 256
+evidence files, each complete and unchanged, in the order the maker followed
+the pointers. A bundle with no `linked` says what its `evidence` says alone.
+
+`pqcd evidence fetch --follow <depth>` makes one: it fetches the evidence of
+the targets of the first, then of the targets of those, `depth` times (1 to
+64), verifies each file as it arrives and the bundle before it writes it. A
+target the node cannot give evidence for is left out and named.
+
+### Checks
+
+The verifier runs every check of "Verification" on `evidence` with the
+options given, and on each of `linked` with the same genesis file and no
+document. Then, with nothing fetched:
+
+1. `bundle.format` — the file parses, `format` is `viper-evidence-bundle-v1`,
+   `linked` has at most 256 files, no attestation is in the bundle twice.
+2. `bundle.member` — each file of `linked` passes every check of one evidence
+   file, and is of the network of the first: same chain id, same fork digest,
+   same genesis validators root. The error names the position of the file,
+   its attestation and the check that failed inside it.
+3. `bundle.pointer` — starting from the first, each pointer whose target is
+   in the bundle is followed. The id already ties the two: the target file
+   proves the transaction whose hash is that id. For a `previous`, the two
+   states must also describe one line of versions: same `origin`, version of
+   the target one less, same attester; when the state of the target names a
+   successor it is the attestation that points at it, and a state of the
+   target at or after the block of that attestation must name one. A file of
+   `linked` that nothing in the bundle points at is refused: a bundle carries
+   what was followed and nothing else.
+
+A pointer whose target is not in the bundle fails nothing. It is in the
+report with `followed: false`, and the text says so: the bundle proves that
+the attestation names that target, not what the target is.
+
+### Report
+
+```json
+{
+  "format": "viper-evidence-bundle-v1",
+  "verified": true,
+  "evidence": { "...the report of the first..." },
+  "linked":   [ { "...the report of each other file..." } ],
+  "pointers": [
+    { "from": "<hex32>", "kind": "previous", "target": "<hex32>", "followed": true },
+    { "from": "<hex32>", "kind": "link", "relation": 1, "relation_name": "derived_from",
+      "target": "<hex32>", "followed": false }
+  ],
+  "pointers_not_followed": 1
+}
+```
+
+`verified` is true when the report of every file is (see "What to report").
+The state of each file is as of its own state block: a version revoked after
+the bundle was made is not in it, as with a single file.
+
+A verifier older than v0.26.0 refuses a bundle at check 1 of one evidence
+file. Tests: `crates/viper-evidence/tests/bundle.rs`, on a bundle made on
+`viper-testnet-7` after block 22 400 (an attestation with two links, the
+second version of an object, the first).

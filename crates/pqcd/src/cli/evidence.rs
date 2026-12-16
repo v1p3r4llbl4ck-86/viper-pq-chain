@@ -23,13 +23,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use viper_evidence::{
-    parse_evidence, verify, BatchProofFile, DocumentCheck, Evidence, GenesisFile, Report,
-    VerifyError, VerifyOptions,
+    is_bundle, parse_bundle, parse_evidence, verify, verify_bundle, BatchProofFile, BundleReport,
+    DocumentCheck, Evidence, EvidenceBundle, GenesisFile, Report, VerifyError, VerifyOptions,
+    MAX_BUNDLE_LINKED,
 };
 
 pub const EVIDENCE_USAGE: &str = "Usage:
   pqcd evidence fetch --node <url> [--attestation <id>] \
-[--batch-proof <proof.json> | --object-proof <proof.json>] --out <evidence.json>
+[--batch-proof <proof.json> | --object-proof <proof.json>] [--follow <depth>] \
+--out <evidence.json>
   pqcd evidence verify <evidence.json> [--file <document or folder> | --fingerprint <hex>] \
 [--genesis <genesis.json>] [--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--json]
   pqcd evidence reindex <node-config.json>
@@ -38,7 +40,12 @@ fetch    asks a node for the evidence of an attestation and writes it to a file.
          --attestation may be left out when the proof names one.
          --object-proof    the proof that a file, a folder or a chunk is part of
                            the object the attestation anchors (`pqcd imprint prove`).
-verify   checks an evidence file offline, against the network genesis alone.
+         --follow          also fetch the evidence of what the attestation points at
+                           (its previous version, its link targets), then of what
+                           those point at, <depth> times, and write one bundle
+                           (viper-evidence-bundle-v1) that verifies with no network.
+verify   checks an evidence file, or a bundle of them, offline, against the
+         network genesis alone.
          --bitcoin-header  an 80-byte Bitcoin block header (160 hex characters, or a
                            file with one per line): the block an OpenTimestamps proof
                            of the file ends in. Its Merkle root and proof of work are
@@ -67,7 +74,20 @@ struct FetchArgs {
     attestation: Option<String>,
     batch_proof: Option<PathBuf>,
     object_proof: Option<PathBuf>,
+    /// How many times to follow the pointers; `None` writes a plain file.
+    follow: Option<usize>,
     out: PathBuf,
+}
+
+/// The most `--follow` accepts: a line of versions is followed one step at a
+/// time, and a bundle holds [`MAX_BUNDLE_LINKED`] files at most.
+const MAX_FOLLOW_DEPTH: usize = 64;
+
+fn parse_follow_depth(value: &str) -> Result<usize> {
+    match value.parse::<usize>() {
+        Ok(depth) if (1..=MAX_FOLLOW_DEPTH).contains(&depth) => Ok(depth),
+        _ => bail!("--follow takes a depth from 1 to {MAX_FOLLOW_DEPTH}, not {value:?}"),
+    }
 }
 
 /// Arguments of `pqcd evidence fetch` (`args[0..3]` = `pqcd evidence fetch`).
@@ -76,6 +96,7 @@ fn parse_fetch_args(args: &[String]) -> Result<FetchArgs> {
     let mut attestation = None;
     let mut batch_proof = None;
     let mut object_proof = None;
+    let mut follow = None;
     let mut out = None;
     let mut i = 3;
     while i < args.len() {
@@ -85,6 +106,7 @@ fn parse_fetch_args(args: &[String]) -> Result<FetchArgs> {
             "--attestation" => attestation = Some(flag_value(args, i, flag)?.to_string()),
             "--batch-proof" => batch_proof = Some(PathBuf::from(flag_value(args, i, flag)?)),
             "--object-proof" => object_proof = Some(PathBuf::from(flag_value(args, i, flag)?)),
+            "--follow" => follow = Some(parse_follow_depth(flag_value(args, i, flag)?)?),
             "--out" => out = Some(PathBuf::from(flag_value(args, i, flag)?)),
             _ => bail!("unknown flag: {flag}\n{EVIDENCE_USAGE}"),
         }
@@ -103,6 +125,7 @@ fn parse_fetch_args(args: &[String]) -> Result<FetchArgs> {
         attestation,
         batch_proof,
         object_proof,
+        follow,
         out,
     })
 }
@@ -237,6 +260,39 @@ pub(crate) enum VerifyFailure {
 /// Everything `pqcd evidence verify` does before printing. Reads local
 /// files only.
 pub(crate) fn run_verify(args: &VerifyArgs) -> std::result::Result<Report, VerifyFailure> {
+    Ok(match run_verify_any(args)? {
+        Verdict::One(report) => *report,
+        // To a caller that shows one attestation a bundle is its first
+        // evidence, verified only when every file of the bundle is.
+        Verdict::Bundle(bundle) => {
+            let mut report = bundle.evidence;
+            report.verified = bundle.verified;
+            report
+        }
+    })
+}
+
+/// What `pqcd evidence verify` found the file to be, verified.
+#[derive(Debug)]
+pub(crate) enum Verdict {
+    /// A `viper-evidence-v1` or `-v2` file.
+    One(Box<Report>),
+    /// A `viper-evidence-bundle-v1` file.
+    Bundle(Box<BundleReport>),
+}
+
+impl Verdict {
+    /// The report of the attestation the file is about.
+    pub(crate) fn first(&self) -> &Report {
+        match self {
+            Verdict::One(report) => report,
+            Verdict::Bundle(bundle) => &bundle.evidence,
+        }
+    }
+}
+
+/// [`run_verify`] for a file that may be a bundle.
+pub(crate) fn run_verify_any(args: &VerifyArgs) -> std::result::Result<Verdict, VerifyFailure> {
     let genesis = match &args.genesis {
         Some(path) => Some(
             GenesisFile::from_path(path)
@@ -266,17 +322,22 @@ pub(crate) fn run_verify(args: &VerifyArgs) -> std::result::Result<Report, Verif
     let bitcoin_headers =
         read_bitcoin_headers(&args.bitcoin_headers).map_err(VerifyFailure::Usage)?;
     let tsa_trusted_certs = read_tsa_certs(&args.tsa_certs).map_err(VerifyFailure::Usage)?;
+    let options = VerifyOptions {
+        genesis,
+        document,
+        bitcoin_headers,
+        tsa_trusted_certs,
+    };
+    if is_bundle(&bytes) {
+        let bundle = parse_bundle(&bytes).map_err(VerifyFailure::Check)?;
+        return verify_bundle(&bundle, &options)
+            .map(|report| Verdict::Bundle(Box::new(report)))
+            .map_err(VerifyFailure::Check);
+    }
     let evidence = parse_evidence(&bytes).map_err(VerifyFailure::Check)?;
-    verify(
-        &evidence,
-        &VerifyOptions {
-            genesis,
-            document,
-            bitcoin_headers,
-            tsa_trusted_certs,
-        },
-    )
-    .map_err(VerifyFailure::Check)
+    verify(&evidence, &options)
+        .map(|report| Verdict::One(Box::new(report)))
+        .map_err(VerifyFailure::Check)
 }
 
 /// The network anchor of the report was compared with nothing: the build
@@ -310,19 +371,24 @@ fn failure_json(error: &VerifyError) -> String {
 
 fn cmd_evidence_verify(args: &[String]) -> Result<()> {
     let parsed = parse_verify_args(args)?;
-    match run_verify(&parsed) {
-        Ok(report) => {
-            let unverified = anchor_unverified(&report);
+    match run_verify_any(&parsed) {
+        Ok(verdict) => {
+            let report = verdict.first();
+            let unverified = anchor_unverified(report);
             if unverified {
                 eprintln!("{}", anchor_warning(&report.network.chain_id));
             }
+            let (json, text) = match &verdict {
+                Verdict::One(report) => (report.to_json(), report.render_text()),
+                Verdict::Bundle(bundle) => (bundle.to_json(), bundle.render_text()),
+            };
             if parsed.json {
-                println!("{}", report.to_json());
+                println!("{json}");
             } else {
                 if unverified {
                     println!("{}\n", anchor_warning(&report.network.chain_id));
                 }
-                print!("{}", report.render_text());
+                print!("{text}");
             }
             if unverified {
                 bail!(
@@ -453,6 +519,67 @@ pub(crate) fn evidence_text(evidence: &Evidence) -> Result<String> {
     Ok(text)
 }
 
+/// A bundle as it is written to disk.
+pub(crate) fn bundle_text(bundle: &EvidenceBundle) -> Result<String> {
+    let mut text = serde_json::to_string_pretty(bundle).context("failed to encode the bundle")?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// What `--follow` gathered.
+pub(crate) struct Followed {
+    /// The evidence of the attestations reached, in the order they were.
+    pub(crate) linked: Vec<Evidence>,
+    /// Targets within the depth whose evidence could not be had, with why.
+    pub(crate) skipped: Vec<String>,
+}
+
+/// The evidence of what `first` points at, then of what those point at,
+/// `depth` times, each checked as it arrives. A target the node cannot give
+/// evidence for is left out and named: the bundle then reports that pointer
+/// as not followed.
+pub(crate) async fn follow_pointers(node: &str, first: &Report, depth: usize) -> Result<Followed> {
+    let targets = |report: &Report| -> Vec<String> {
+        viper_evidence::bundle::pointers_of(report)
+            .into_iter()
+            .map(|(_, _, _, target)| target)
+            .collect()
+    };
+    let mut seen = std::collections::BTreeSet::from([first.attestation.attestation_id.clone()]);
+    let mut frontier = targets(first);
+    let mut followed = Followed {
+        linked: Vec::new(),
+        skipped: Vec::new(),
+    };
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for target in std::mem::take(&mut frontier) {
+            if !seen.insert(target.clone()) {
+                continue;
+            }
+            if followed.linked.len() >= MAX_BUNDLE_LINKED {
+                followed.skipped.push(format!(
+                    "{target}: a bundle holds {MAX_BUNDLE_LINKED} files at most"
+                ));
+                continue;
+            }
+            let id = parse_attestation_id(&target)?;
+            match fetch_checked_evidence(node, &id, None).await {
+                Ok((evidence, report)) => {
+                    next.extend(targets(&report));
+                    followed.linked.push(evidence);
+                }
+                Err(error) => followed.skipped.push(format!("{target}: {error}")),
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+    Ok(followed)
+}
+
 /// What a node sent, with the proof of a part of the anchored object put
 /// inside. A proof that ends at a chunk cannot be followed without the chunk,
 /// so the node's evidence is verified first, and the proof must start from
@@ -525,7 +652,23 @@ async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
             Some(viper_evidence::ObjectProofStep::Chunk { .. })
         )
     });
-    std::fs::write(&parsed.out, evidence_text(&evidence)?)
+    let followed = match parsed.follow {
+        Some(depth) => Some(follow_pointers(&parsed.node, &report, depth).await?),
+        None => None,
+    };
+    let (text, bundle_report) = match &followed {
+        Some(followed) => {
+            let bundle = EvidenceBundle::new(evidence.clone(), followed.linked.clone());
+            let bundle_report = verify_bundle(&bundle, &VerifyOptions::default()).map_err(|e| {
+                anyhow!(
+                    "the evidence the node sent does not make a bundle ({e}); nothing was written"
+                )
+            })?;
+            (bundle_text(&bundle)?, Some(bundle_report))
+        }
+        None => (evidence_text(&evidence)?, None),
+    };
+    std::fs::write(&parsed.out, text)
         .with_context(|| format!("failed to write {}", parsed.out.display()))?;
 
     if anchor_unverified(&report) {
@@ -585,6 +728,16 @@ async fn cmd_evidence_fetch(args: &[String]) -> Result<()> {
             "external anchors: none yet for block {} (fetch again later if the node anchors)",
             report.block.height
         ),
+    }
+    if let (Some(followed), Some(bundle)) = (&followed, &bundle_report) {
+        println!(
+            "bundle: {} evidence file(s) of what it points at inside, {} pointer(s) not followed",
+            bundle.linked.len(),
+            bundle.pointers_not_followed
+        );
+        for line in &followed.skipped {
+            println!("  not fetched: {line}");
+        }
     }
     println!(
         "Check it anywhere, with no node and no network:\n  pqcd evidence verify {}{}",
@@ -689,6 +842,8 @@ mod tests {
             &id,
             "--batch-proof",
             "p.json",
+            "--follow",
+            "3",
             "--out",
             "e.json",
         ]))
@@ -700,9 +855,86 @@ mod tests {
                 attestation: Some(id),
                 batch_proof: Some(PathBuf::from("p.json")),
                 object_proof: None,
+                follow: Some(3),
                 out: PathBuf::from("e.json"),
             }
         );
+    }
+
+    #[test]
+    fn follow_takes_a_depth_and_nothing_else() {
+        let id = "ab".repeat(32);
+        let with = |depth: &str| {
+            parse_fetch_args(&args(&[
+                "fetch",
+                "--node",
+                "http://n",
+                "--attestation",
+                &id,
+                "--out",
+                "e.json",
+                "--follow",
+                depth,
+            ]))
+        };
+        assert_eq!(with("1").expect("parses").follow, Some(1));
+        assert_eq!(with("64").expect("parses").follow, Some(64));
+        for bad in ["0", "65", "all", "-1", ""] {
+            let error = with(bad).expect_err("must be refused").to_string();
+            assert!(error.contains("--follow takes a depth"), "{bad}: {error}");
+        }
+        let plain = parse_fetch_args(&args(&[
+            "fetch",
+            "--node",
+            "http://n",
+            "--attestation",
+            &id,
+            "--out",
+            "e.json",
+        ]))
+        .expect("parses");
+        assert_eq!(plain.follow, None);
+    }
+
+    /// The bundle made on `viper-testnet-7` that the tests of
+    /// `viper-evidence` read: a result, the version it derives from, and the
+    /// version before.
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../viper-evidence/tests/fixtures")
+            .join(name)
+    }
+
+    #[test]
+    fn a_bundle_is_verified_whole_and_its_first_document_compared() {
+        let parsed = VerifyArgs {
+            evidence: fixture("testnet7-links.bundle.json"),
+            file: Some(fixture("testnet7-links-document.txt")),
+            ..VerifyArgs::default()
+        };
+        let Verdict::Bundle(bundle) = run_verify_any(&parsed).expect("verifies") else {
+            panic!("a bundle must be read as a bundle");
+        };
+        assert!(bundle.verified);
+        assert!(bundle.evidence.document_matched);
+        assert_eq!(bundle.linked.len(), 2);
+        assert_eq!(bundle.pointers.len(), 3);
+        assert_eq!(bundle.pointers_not_followed, 0);
+        // A caller that shows one attestation gets the first of the bundle.
+        let first = run_verify(&parsed).expect("verifies");
+        assert_eq!(first, bundle.evidence);
+
+        // Another document is refused on the first evidence.
+        let other = VerifyArgs {
+            file: Some(fixture("hello-world.txt.ots")),
+            ..parsed
+        };
+        match run_verify_any(&other) {
+            Err(VerifyFailure::Check(error)) => {
+                assert_eq!(error.check.name(), "document.fingerprint")
+            }
+            other => panic!("expected a failed check, got {other:?}"),
+        }
     }
 
     #[test]

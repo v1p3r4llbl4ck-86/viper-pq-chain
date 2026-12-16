@@ -22,6 +22,10 @@
 //!                                 free it with ve_free(ptr, 4 + length).
 //! ```
 //!
+//! For a bundle (`viper-evidence-bundle-v1`) the JSON has `report`, the report
+//! of the first evidence, and `bundle`: `verified`, `linked` (the reports of
+//! the others), `pointers` and `pointers_not_followed`.
+//!
 //! The JSON is `{"ok":true,"report":…}` with the report of
 //! `pqcd evidence verify --json`, or `{"ok":false,"check":…,"describes":…,
 //! "detail":…}` naming the first check that failed.
@@ -29,7 +33,10 @@
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod no_random;
 
-use viper_evidence::{parse_evidence, verify, DocumentCheck, DocumentHasher, VerifyOptions};
+use viper_evidence::{
+    is_bundle, parse_bundle, parse_evidence, verify, verify_bundle, DocumentCheck, DocumentHasher,
+    VerifyOptions,
+};
 
 /// The verdict on `evidence_json`, as the JSON described in the crate
 /// documentation. Pure: this is what the tests call.
@@ -38,20 +45,41 @@ pub fn verdict_json(evidence_json: &[u8], document: Option<DocumentHasher>) -> S
         document: document.map(|hasher| DocumentCheck::Hashed(hasher.finish())),
         ..VerifyOptions::default()
     };
-    let outcome = parse_evidence(evidence_json).and_then(|evidence| verify(&evidence, &options));
-    let value = match outcome {
-        Ok(report) => {
-            let report: serde_json::Value =
-                serde_json::from_str(&report.to_json()).unwrap_or(serde_json::Value::Null);
-            serde_json::json!({ "ok": true, "report": report })
-        }
-        Err(error) => serde_json::json!({
+    let as_value = |json: String| -> serde_json::Value {
+        serde_json::from_str(&json).unwrap_or(serde_json::Value::Null)
+    };
+    let outcome = if is_bundle(evidence_json) {
+        parse_bundle(evidence_json)
+            .and_then(|bundle| verify_bundle(&bundle, &options))
+            .map(|bundle| {
+                // `report` stays the report of one attestation, the first of
+                // the bundle, verified only when the whole bundle is; the
+                // rest of the bundle is beside it.
+                let mut first = bundle.evidence.clone();
+                first.verified = bundle.verified;
+                let mut rest = as_value(bundle.to_json());
+                if let Some(map) = rest.as_object_mut() {
+                    map.remove("evidence");
+                }
+                serde_json::json!({
+                    "ok": true,
+                    "report": as_value(first.to_json()),
+                    "bundle": rest,
+                })
+            })
+    } else {
+        parse_evidence(evidence_json)
+            .and_then(|evidence| verify(&evidence, &options))
+            .map(|report| serde_json::json!({ "ok": true, "report": as_value(report.to_json()) }))
+    };
+    let value = outcome.unwrap_or_else(|error| {
+        serde_json::json!({
             "ok": false,
             "check": error.check.name(),
             "describes": error.check.describes(),
             "detail": error.detail,
-        }),
-    };
+        })
+    });
     value.to_string()
 }
 

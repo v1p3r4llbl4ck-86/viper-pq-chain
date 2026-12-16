@@ -151,3 +151,38 @@ fn the_c_interface_gives_the_same_verdict() {
         assert!(ve_alloc(0).is_null());
     }
 }
+
+/// A bundle made on `viper-testnet-7`: a result, the version it derives
+/// from, the version before (`viper-evidence/tests/bundle.rs`).
+const BUNDLE: &[u8] =
+    include_bytes!("../../viper-evidence/tests/fixtures/testnet7-links.bundle.json");
+const BUNDLE_DOCUMENT: &[u8] =
+    include_bytes!("../../viper-evidence/tests/fixtures/testnet7-links-document.txt");
+
+#[test]
+fn a_bundle_gives_the_first_report_and_the_pointers_followed() {
+    let verdict = verdict(BUNDLE, Some(BUNDLE_DOCUMENT));
+    assert_eq!(verdict["ok"], true, "{verdict}");
+    assert_eq!(verdict["report"]["verified"], true);
+    assert_eq!(verdict["report"]["document_matched"], true);
+    assert_eq!(verdict["bundle"]["verified"], true);
+    assert_eq!(
+        verdict["bundle"]["linked"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        verdict["bundle"]["pointers"].as_array().map(Vec::len),
+        Some(3)
+    );
+    assert_eq!(verdict["bundle"]["pointers_not_followed"], 0);
+    assert!(verdict["bundle"].get("evidence").is_none());
+    assert_eq!(verdict["bundle"]["pointers"][2]["kind"], "previous");
+    assert_eq!(verdict["bundle"]["pointers"][2]["followed"], true);
+}
+
+#[test]
+fn a_bundle_with_another_document_fails_on_the_fingerprint() {
+    let verdict = verdict(BUNDLE, Some(b"another document"));
+    assert_eq!(verdict["ok"], false);
+    assert_eq!(verdict["check"], "document.fingerprint");
+}
