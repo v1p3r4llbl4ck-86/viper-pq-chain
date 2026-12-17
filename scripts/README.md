@@ -11,6 +11,7 @@ The node binary (`pqcd`) exposes:
 - `pqcd status <node.json>` — print local chain status
 - `pqcd api-serve <node.json> [addr]` — start read API (default `0.0.0.0:26657`)
 - `pqcd devnet-serve <node.json>` — run devnet node (validator or full node)
+- `pqcd release verify [--binary <path>]` — is a binary a release registered on the chain (ADR-097)
 
 Real runnable configs live in `configs/` (see `configs/README.md`).
 
@@ -21,6 +22,8 @@ Real runnable configs live in `configs/` (see `configs/README.md`).
 | Script | Purpose |
 |--------|---------|
 | `join-testnet.sh` | Join `viper-testnet-7` as a full node (verifies the Sigstore signature) |
+| `repro-build.sh` | Rebuild the Linux release binaries byte for byte and compare them with a release (`docs/reproducible-builds.md`) |
+| `attest-release.sh` | Release operator: attest a reproduced release folder on the chain and write `release-proofs/<tag>/` (ADR-097) |
 | `setup_single_node.sh` | Create data dir, install config to `/etc/pqchain/single-node.json` |
 | `setup_local_devnet.sh` | Create data dirs, install validator/full-node configs to `/etc/pqchain/` |
 | `run_single_node_api.sh` | Run `pqcd bootstrap` then `pqcd api-serve` (foreground) |

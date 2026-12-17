@@ -314,6 +314,7 @@ Headers of every answer: `Content-Security-Policy: default-src 'none'; script-sr
 ### GET /v1/attestations/{id}
 
 Returns a finalized attestation record by attestation id (`tx_hash` of the original `attestation_create`).
+`pqcd release verify` reads it to tell whether the attestation of a release is still active and has no successor ([ADR-097](DECISIONS.md), [docs/reproducible-builds.md](docs/reproducible-builds.md#registered-on-the-chain)).
 
 ```json
 {

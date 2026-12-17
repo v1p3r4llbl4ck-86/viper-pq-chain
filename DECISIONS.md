@@ -4861,3 +4861,55 @@ refers to others (result → model → data).
   succeeded; evidence fetched before stays valid for its block.
 - Model certification, software transparency, SCITT receipts, C2PA and credentials are built on
   attestation types, relations and metadata, with no further consensus change expected.
+
+## ADR-097 - A Release Is Registered By An Object Attestation Of Its Folder
+
+**Date:** 2026-12-17 · **Status:** Accepted · Opens TASK-270 · No consensus rule change.
+
+### Context
+
+Since TASK-269 the Linux binaries of a release can be rebuilt byte for byte. The next step of
+software transparency is to write each release on the chain, so that anyone, and a node about
+itself, can tell in one command whether a binary is a release of the project. ADR-096 already
+gives the means: a release folder is a tree, a binary is a part of it, and an evidence file can
+carry the proof of that part.
+
+### Decision
+
+1. **A release is an object attestation by a release publisher.** The operator assembles
+   `pqcd-release-<tag>/linux-x86_64/{pqcd,viper-archival-sidecar}` and the release `SHA256SUMS`,
+   only after `scripts/repro-build.sh --ref <tag> --compare <tag>` gave `SAME`, and attests the
+   folder with `pqcd wallet attest <keystore> --object <folder>` (`scripts/attest-release.sh`).
+   No new transaction, schema or file format.
+2. **The publishers are compiled in, per network**, beside the fork digest and the rules schedule
+   (`viper_evidence::networks`, `release_publishers`). For `viper-testnet-7`: the account
+   `fbad2aa4…80d3`. The chain proves who attested; the build says whose attestation counts. A
+   network with no publisher registers nothing, and the check says so.
+3. **The proof of one binary is an evidence file with its object proof inside**, as
+   `pqcd evidence fetch --object-proof` writes it: `release-proofs/<tag>/<binary>.proof.json` in
+   the public repository (`release/` is not exported). `pqcd release verify` downloads it from
+   `raw.githubusercontent.com` when no `--proof` is given. GitHub is transport only: a changed
+   file fails verification, a missing one fails the check.
+4. **Registered means all of**: the evidence verifies offline, every check, against a known
+   network or a genesis given by the reader; the imprint of the binary is the imprint of the part
+   the object proof names; the attester is a publisher of that network; the attestation is active,
+   not expired and has no successor as of the state block of the file, and, unless `--offline`,
+   as of `GET /v1/attestations/<id>` on a node (which can only take a registration away, never
+   give one). The logic is `viper_evidence::release`; the command only finds the files.
+5. **A starting node logs one line** about its own binary (INFO registered, WARN not or unknown),
+   from a task of its own bounded to 90 seconds: nothing waits for it and nothing depends on it.
+   Debug builds and `VIPER_RELEASE_CHECK=off` skip it.
+6. Not chosen: a list of hashes signed by a key of the project (a second root of trust beside the
+   genesis); the tag on the chain (the binary carries its version, and the binary is what is
+   attested); refusing to start an unregistered binary (a later step, and a rule change).
+
+### Consequences
+
+- A release attested with `--previous <attestation of the release before>` supersedes that
+  release: from then on the older binaries are no longer reported as registered. The operator
+  uses `--previous` only for a release that must replace the one before.
+- Releases before 0.26.1 are not registered: they were not reproducible.
+- A node without a way out to GitHub logs WARN once at start; `VIPER_RELEASE_CHECK=off` silences
+  it.
+- A release publisher key is now a key whose loss or theft matters: a stolen key can register a
+  binary until a build with another list is released.

@@ -3,3 +3,6 @@
 # core.autocrlf=true, which turned testnet7-links-document.txt into CRLF and
 # failed the bundle test there (portability run of 2026-12-17).
 **/tests/fixtures/** -text
+# Release proofs (TASK-270) are evidence files read by `pqcd release verify`:
+# keep them as they were written.
+release-proofs/** -text

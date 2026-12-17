@@ -8,6 +8,16 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.26.2 — is this binary a registered release? (2026-12-17)
+
+No consensus rule change: a node on v0.26.1 stays on the network. The release itself is attested on the chain like v0.26.1, as its own object (no `--previous`: an older release keeps verifying until it is withdrawn).
+
+- **Releases registered on the chain** (TASK-270, ADR-097, `docs/reproducible-builds.md` "Registered on the chain"). The release publisher of `viper-testnet-7` (`fbad2aa4…80d3`, compiled in beside the fork digest: `viper_evidence::networks::release_publishers`) attested the folder of v0.26.1 (`linux-x86_64/pqcd`, `linux-x86_64/viper-archival-sidecar`, `SHA256SUMS`) as an object at block 24 901 (attestation `36c35e34…`).
+- **`pqcd release verify [--binary <path>] [--proof <file>] [--tag <tag>] [--node <url> | --offline] [--genesis <file>] [--json]`**: VERIFIED (exit 0) when the proof verifies offline, the imprint of the binary is the part the proof names, the attester is a publisher of the network and the attestation is active and not superseded (in the proof, and on the node unless `--offline`); NOT VERIFIED (exit 1) otherwise. Defaults: this pqcd, its version, the public node, the proof downloaded from `release-proofs/<tag>/` of the public repository (transport only). Logic in `viper_evidence::release`.
+- **`release-proofs/v0.26.1/`**: `pqcd.proof.json` and `viper-archival-sidecar.proof.json`, evidence files with the object proof of each binary inside (`pqcd evidence fetch --object-proof`).
+- **`scripts/attest-release.sh <tag>`** for the release operator: downloads the Linux tarballs and `SHA256SUMS`, refuses unless `scripts/repro-build.sh --ref <tag> --compare <tag>` gave the same binaries (`--repro-out`), assembles and attests the folder (`--previous` only for a release that must stop verifying), writes the proofs. `--attestation <id> --folder <dir>` only writes the proofs.
+- **A starting node logs whether its binary is registered** (`pqcd devnet-serve`): one INFO or WARN line from a background task bounded to 90 s; it never delays the start. `VIPER_RELEASE_CHECK=off` turns it off; debug builds skip it.
+
 ### 0.26.1 — Linux binaries anyone can rebuild byte for byte (2026-12-17)
 
 No consensus rule change and no change to the node's code: a node on v0.26.0 stays on the network.

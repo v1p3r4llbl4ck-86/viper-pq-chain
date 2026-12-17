@@ -49,6 +49,7 @@ mod hex;
 pub mod networks;
 pub mod object;
 pub mod ots;
+pub mod release;
 pub mod report;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -62,8 +63,11 @@ pub use bundle::{
     is_bundle, parse_bundle, verify_bundle, BundleReport, EvidenceBundle, PointerReport,
     BUNDLE_FORMAT, MAX_BUNDLE_LINKED,
 };
-pub use networks::{known_network, KnownNetwork, KNOWN_NETWORKS};
+pub use networks::{known_network, release_publishers, KnownNetwork, KNOWN_NETWORKS};
 pub use ots::BitcoinHeader;
+pub use release::{
+    check_live, judge_release, verify_release, verify_release_with, LiveAttestation, ReleaseReport,
+};
 pub use report::{
     long_range_limit, AnchorsReport, Check, CheckOutcome, CheckStatus, Report, VerifyError,
     TRUST_LIMITS,

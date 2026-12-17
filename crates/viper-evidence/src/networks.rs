@@ -7,6 +7,11 @@
 //! verifier has nothing to compare with and says so in the report; the
 //! person verifying must then get the genesis file from a source they trust
 //! and pass it in.
+//!
+//! A known network may also name its release publishers: the accounts whose
+//! attestations of a release folder make a binary a registered release
+//! (`crate::release`, ADR-097). The chain proves who attested; this list,
+//! compiled into the binary, says whose attestation counts.
 
 /// A network compiled into the verifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +21,10 @@ pub struct KnownNetwork {
     pub fork_digest: [u8; 4],
     /// `(rules_version, activation_height)`, oldest first.
     pub rules_schedule: &'static [(u16, u64)],
+    /// Addresses (64 lowercase hex characters) of the accounts that attest
+    /// the release folders of this network's software. Empty: this network
+    /// has no registered releases.
+    pub release_publishers: &'static [&'static str],
 }
 
 pub const KNOWN_NETWORKS: &[KnownNetwork] = &[KnownNetwork {
@@ -31,8 +40,17 @@ pub const KNOWN_NETWORKS: &[KnownNetwork] = &[KnownNetwork {
         (8, 21_000),
         (9, 22_400),
     ],
+    // The release publisher of the testnet (TASK-270): attested v0.26.1 as
+    // an object at block 24 901 (attestation 36c35e34…).
+    release_publishers: &["fbad2aa440a691a512daa046bed2cde544be453fb1b82490cdde7fda3e9e80d3"],
 }];
 
 pub fn known_network(chain_id: &str) -> Option<&'static KnownNetwork> {
     KNOWN_NETWORKS.iter().find(|n| n.chain_id == chain_id)
+}
+
+/// The release publishers of `chain_id`: empty for a network this build does
+/// not know, or one without registered releases.
+pub fn release_publishers(chain_id: &str) -> &'static [&'static str] {
+    known_network(chain_id).map_or(&[], |n| n.release_publishers)
 }

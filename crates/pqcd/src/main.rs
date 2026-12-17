@@ -180,6 +180,7 @@ async fn main() -> Result<()> {
         Some("renew") => cli::renew::cmd_renew(&args).await,
         Some("export") => cli::export::cmd_export(&args).await,
         Some("print") => cli::print::cmd_print(&args).await,
+        Some("release") => cli::release::cmd_release(&args).await,
         Some("gui") => cli::gui::cmd_gui(&args).await,
         Some("anchor") => cli::anchor::cmd_anchor(&args).await,
         Some("wallet") => {
@@ -223,7 +224,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, export, faucet-serve, fork-digest, gui, keygen, keystore, lists, migrate-store, peer-id, print, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, export, faucet-serve, fork-digest, gui, keygen, keystore, lists, migrate-store, peer-id, print, release, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }
@@ -287,5 +288,8 @@ async fn cmd_api_serve(config_path: &str, addr: &str) -> Result<()> {
 }
 
 async fn cmd_devnet_serve(config_path: &str) -> Result<()> {
+    // One log line on whether this binary is a registered release
+    // (TASK-270): a task of its own, bounded in time, that only logs.
+    tokio::spawn(cli::release::startup_self_check());
     run_from_config_path(config_path.as_ref()).await
 }
