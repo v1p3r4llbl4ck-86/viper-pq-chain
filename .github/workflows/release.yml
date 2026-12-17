@@ -36,7 +36,7 @@ jobs:
     # which the validators need: the release goes out with the desktop
     # packages that exist, and the missing one is added by re-running.
     if: ${{ !cancelled() }}
-    # The binaries are built inside release/repro/Dockerfile (Ubuntu 20.04,
+    # The binaries are built inside docker/repro/Dockerfile (Ubuntu 20.04,
     # glibc 2.31), not on the runner: they run on Ubuntu 20.04+, Debian 11+
     # and RHEL/Rocky/Alma 9, and anyone rebuilds the same bytes (TASK-269).
     runs-on: ubuntu-22.04
@@ -53,14 +53,14 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: release/repro
+          context: docker/repro
           load: true
           tags: ${{ steps.img.outputs.tag }}
           cache-from: type=gha,scope=repro
           cache-to: type=gha,mode=max,scope=repro
       - name: build (reproducible, TASK-269)
         # The same script anyone runs to check a release: the pinned image of
-        # release/repro/Dockerfile, the tagged tree only (git archive), fixed
+        # docker/repro/Dockerfile, the tagged tree only (git archive), fixed
         # paths. `scripts/repro-build.sh --ref <tag> --compare <tag>` on any
         # x86_64 Linux with Docker must give these bytes; docs/reproducible-builds.md.
         run: scripts/repro-build.sh --ref "$GITHUB_SHA" --out target/release --jobs 4 --memory 14g

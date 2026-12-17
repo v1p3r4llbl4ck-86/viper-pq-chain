@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Linux release binaries of a commit in the pinned environment of
-# release/repro/Dockerfile and, with --compare, checks them byte for byte
+# docker/repro/Dockerfile and, with --compare, checks them byte for byte
 # against the binaries published for a tag (TASK-269, docs/reproducible-builds.md).
 #
 #   scripts/repro-build.sh --ref v0.27.0 --compare v0.27.0
@@ -43,10 +43,10 @@ features=$(sed -n 's/^ *RELEASE_FEATURES: *//p' "$root/.github/workflows/release
 # The recipe of the commit being built, not of the working tree.
 recipe=$(mktemp -d)
 trap 'rm -rf "$recipe"' EXIT
-git -C "$root" archive "$commit" release/repro | tar -x -C "$recipe"
-image="viper-repro:$(cat "$recipe"/release/repro/* | sha256sum | cut -c1-16)"
+git -C "$root" archive "$commit" docker/repro | tar -x -C "$recipe"
+image="viper-repro:$(cat "$recipe"/docker/repro/* | sha256sum | cut -c1-16)"
 [ "$tag_only" = 0 ] || { echo "$image"; exit 0; }
-docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$recipe/release/repro" >/dev/null
+docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$recipe/docker/repro" >/dev/null
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)

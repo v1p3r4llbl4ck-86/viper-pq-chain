@@ -29,12 +29,12 @@ The binaries are left in `./repro-out` (or `--out <dir>`), with
 
 The release workflow (`.github/workflows/release.yml`, job `binaries`) runs
 the same script as above, so the published binaries and a local rebuild come
-out of one recipe, `release/repro/Dockerfile`:
+out of one recipe, `docker/repro/Dockerfile`:
 
 | Input | How it is fixed |
 |---|---|
 | Base system (glibc 2.31, so the binaries run on Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 9) | `ubuntu:20.04` by digest |
-| GCC, C runtime objects, OpenSSL headers, clang | every package at an exact version, `release/repro/packages.txt` (Ubuntu 20.04 is out of standard support: its archive no longer changes) |
+| GCC, C runtime objects, OpenSSL headers, clang | every package at an exact version, `docker/repro/packages.txt` (Ubuntu 20.04 is out of standard support: its archive no longer changes) |
 | Rust | 1.92.0 tarball, checked by sha256 |
 | Crates | `Cargo.lock` checksums, `vendor/` |
 | Source | `git archive` of the commit: local changes and untracked files never enter |
@@ -68,7 +68,7 @@ fixed.
 
 ## Changing the recipe
 
-Anything in `release/repro/` changes the binaries. Change it in a release of
+Anything in `docker/repro/` changes the binaries. Change it in a release of
 its own and say so in the CHANGELOG. The Ubuntu snapshot service
 (`snapshot.ubuntu.com`) was tried first and dropped: on 2026-12-17 it answered
 5xx for hours, which would have stopped a release.
