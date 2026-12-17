@@ -1,0 +1,5 @@
+# Test fixtures are compared byte for byte (hashes, signatures, evidence
+# files): never convert their line endings. Windows runners check out with
+# core.autocrlf=true, which turned testnet7-links-document.txt into CRLF and
+# failed the bundle test there (portability run of 2026-12-17).
+**/tests/fixtures/** -text
