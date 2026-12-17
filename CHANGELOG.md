@@ -10,6 +10,8 @@ KNOWN-ISSUES.md.
 
 ### 0.26.2 — is this binary a registered release? (2026-12-17)
 
+v0.26.2 itself is registered: attestation `073b6e36…` at block 25 177, proofs in `release-proofs/v0.26.2/` (written by `scripts/attest-release.sh v0.26.2` after `scripts/repro-build.sh --ref v0.26.2 --compare v0.26.2` gave SAME for both binaries).
+
 No consensus rule change: a node on v0.26.1 stays on the network. The release itself is attested on the chain like v0.26.1, as its own object (no `--previous`: an older release keeps verifying until it is withdrawn).
 
 - **Releases registered on the chain** (TASK-270, ADR-097, `docs/reproducible-builds.md` "Registered on the chain"). The release publisher of `viper-testnet-7` (`fbad2aa4…80d3`, compiled in beside the fork digest: `viper_evidence::networks::release_publishers`) attested the folder of v0.26.1 (`linux-x86_64/pqcd`, `linux-x86_64/viper-archival-sidecar`, `SHA256SUMS`) as an object at block 24 901 (attestation `36c35e34…`).
