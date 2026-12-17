@@ -16,7 +16,7 @@ as the release notes say) or the container image `ghcr.io/v1p3r4llbl4ck-86/pqcd`
 need to run a node: the wallet talks to the public API.
 
 Unpack the binary and put it on your `PATH`, or the shell answers `pqcd: command not found` (the
-release binary needs glibc 2.35 or later: Ubuntu 22.04+, Debian 12+; elsewhere use the image):
+release binary needs glibc 2.31 or later: Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 9; elsewhere use the image):
 
 ```bash
 tar -xzf pqcd-v*-linux-x86_64.tar.gz

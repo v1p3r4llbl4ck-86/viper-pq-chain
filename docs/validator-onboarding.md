@@ -10,7 +10,7 @@ height ([UPGRADES.md](../UPGRADES.md)), and a node left on an old release
 stops at the boundary and says so. No guarantees beyond that: it is run by
 one operator, who runs all four of its validators.
 
-**Fastest path (a `full` node on Linux x86_64 with glibc ≥ 2.35 — Ubuntu 22.04+, Debian 12+ — with [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) installed — the script verifies the release signature before trusting any checksum):**
+**Fastest path (a `full` node on Linux x86_64 with glibc ≥ 2.31 — Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 9 — with [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) installed — the script verifies the release signature before trusting any checksum):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh | bash
@@ -37,7 +37,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.26.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.26.1
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \

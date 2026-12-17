@@ -36,22 +36,34 @@ jobs:
     # which the validators need: the release goes out with the desktop
     # packages that exist, and the missing one is added by re-running.
     if: ${{ !cancelled() }}
-    # The oldest supported hosted image, on purpose: the binaries link the
-    # glibc and libstdc++ of the build host, and ubuntu-latest's (glibc 2.38+)
-    # would not start on Ubuntu 22.04 or Debian 12. Built here they need
-    # glibc >= 2.35 (Ubuntu 22.04+, Debian 12+).
+    # The binaries are built inside release/repro/Dockerfile (Ubuntu 20.04,
+    # glibc 2.31), not on the runner: they run on Ubuntu 20.04+, Debian 11+
+    # and RHEL/Rocky/Alma 9, and anyone rebuilds the same bytes (TASK-269).
     runs-on: ubuntu-22.04
     permissions:
       contents: read
       id-token: write   # keyless signing of the tarballs and SHA256SUMS
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
+      # The build image is built once per recipe and kept in the Actions
+      # cache: a release then needs no Ubuntu mirror and no Rust download.
+      - name: tag of the build image
+        id: img
+        run: echo "tag=$(scripts/repro-build.sh --ref "$GITHUB_SHA" --image-tag)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          toolchain: 1.92.0
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-      - name: build
-        run: cargo build --locked --release $RELEASE_FEATURES -p pqcd -p viper-archival-sidecar
+          context: release/repro
+          load: true
+          tags: ${{ steps.img.outputs.tag }}
+          cache-from: type=gha,scope=repro
+          cache-to: type=gha,mode=max,scope=repro
+      - name: build (reproducible, TASK-269)
+        # The same script anyone runs to check a release: the pinned image of
+        # release/repro/Dockerfile, the tagged tree only (git archive), fixed
+        # paths. `scripts/repro-build.sh --ref <tag> --compare <tag>` on any
+        # x86_64 Linux with Docker must give these bytes; docs/reproducible-builds.md.
+        run: scripts/repro-build.sh --ref "$GITHUB_SHA" --out target/release --jobs 4 --memory 14g
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: desktop-*
@@ -74,7 +86,7 @@ jobs:
             need=$(objdump -T "$out/$b" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
             echo "$b needs $need"
             # refuse a binary that the documented baseline cannot run
-            [ "$(printf '%s\nGLIBC_2.35\n' "$need" | sort -V | tail -1)" = "GLIBC_2.35" ] || { echo "$b requires $need > GLIBC_2.35" >&2; exit 1; }
+            [ "$(printf '%s\nGLIBC_2.31\n' "$need" | sort -V | tail -1)" = "GLIBC_2.31" ] || { echo "$b requires $need > GLIBC_2.31" >&2; exit 1; }
           done
           # The live network's genesis and node template travel with the release,
           # covered by the signed SHA256SUMS: join-testnet.sh then trusts nothing

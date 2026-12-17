@@ -35,6 +35,7 @@ an integrator or an auditor needs beyond that.
 | [gui.md](gui.md) | `pqcd gui`, the graphical interface on this computer: seal, verify, renew without a terminal; what a seal proves and what it does not (Italian and English) |
 | [print-qr.md](print-qr.md) | a QR on a printed document that points at the attestation of its digital original: `pqcd print stamp`, `qr`, `check`, the page a node serves at `/v/<id>`, and what none of it proves |
 | [browser-verifier.md](browser-verifier.md) | the evidence verifier as a WebAssembly module with no imports and the public page that runs it: what it checks, what leaves the browser, how to build it, its limits |
+| [reproducible-builds.md](reproducible-builds.md) | rebuilding the Linux release binaries byte for byte from a tag, and checking them against the published ones: the pinned recipe, what it fixes, what it does not cover |
 | [use-cases.md](use-cases.md) | what the chain is for: attestations, anchors, key-rotation records |
 | [multicodec-mapping.md](multicodec-mapping.md) | multicodec / multihash identifiers used on the wire |
 | [openapi.yaml](openapi.yaml) | OpenAPI 3.0 description of the HTTP API (served by the node at `/openapi.yaml`) |

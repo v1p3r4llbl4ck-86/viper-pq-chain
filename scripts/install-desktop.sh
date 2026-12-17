@@ -141,7 +141,7 @@ else
   install_release
 fi
 "$DIR/bin/pqcd" version >/dev/null 2>&1 \
-  || die "this system cannot run the release binary (on Linux it needs glibc 2.35 or later: Ubuntu 22.04+, Debian 12+)"
+  || die "this system cannot run the release binary (on Linux it needs glibc 2.31 or later: Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 9)"
 
 # The window the icon opens. It stays open when pqcd stops on an error, so
 # that the person can read why.

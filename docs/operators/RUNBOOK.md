@@ -67,9 +67,11 @@ state root and cannot follow `viper-testnet-7`.
 
 `scripts/install_vm.sh` installs the system packages and the Rust toolchain and builds `pqcd` on Ubuntu; creating the `pqchain` system user and copying the binary to `/usr/local/bin/pqcd` is left to you (`scripts/join-testnet.sh --systemd` does both for a node of the public network, from the signed release).
 
-Reproducibility: a release is a git tag; rebuild from the tag with the pinned
-toolchain and compare `sha256sum target/release/pqcd` with the value in the
-release notes before deploying a binary you did not build.
+Reproducibility: before deploying a Linux binary you did not build, rebuild it
+from its tag with `scripts/repro-build.sh --ref <tag> --compare <tag>`, which
+uses the same pinned environment as the release workflow and must print `SAME`
+for both binaries ([reproducible-builds.md](../reproducible-builds.md); releases
+built with this recipe only, TASK-269).
 
 Quality gates: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
 --all-features -- -D warnings`, `cargo test --workspace --all-features` (add

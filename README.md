@@ -41,7 +41,7 @@ chain can retire an algorithm without retiring its accounts.
 Everything above runs against `viper-testnet-7` with free test coins: nothing to buy, no account
 to open with anyone.
 
-**Run a node — one command, Linux x86_64 with glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+):**
+**Run a node — one command, Linux x86_64 with glibc ≥ 2.31 (Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 9):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh | bash

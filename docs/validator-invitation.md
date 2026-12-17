@@ -118,7 +118,7 @@ non entra un altro validatore la rete ha un margine in meno.
   esterno.
 - I numeri su memoria e disco sono quelli dei nostri validatori oggi, con poco traffico.
   Cresceranno con l'uso.
-- Il programma per Linux richiede glibc 2.35 o successiva. Su sistemi più vecchi si usa
+- Il programma per Linux richiede glibc 2.31 o successiva (Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 9). Su sistemi più vecchi si usa
   l'immagine del contenitore (vedi la guida tecnica).
 
 ---
@@ -232,5 +232,5 @@ another validator joins the network has one less to spare.
   returned). No outside validator has joined the public network yet.
 - The memory and disk figures are those of our validators today, with little traffic. They
   will grow with use.
-- The Linux program needs glibc 2.35 or later. On older systems use the container image (see
+- The Linux program needs glibc 2.31 or later (Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 9). On older systems use the container image (see
   the technical guide).
