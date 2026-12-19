@@ -12,6 +12,7 @@ pub mod consensus_rotate;
 pub mod governance;
 pub mod key_mgmt;
 pub mod proof_anchor;
+pub mod release;
 pub mod slashing;
 #[cfg(feature = "token_economics")]
 pub mod transfer;
@@ -202,6 +203,7 @@ fn apply_payload(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyEr
             archival::apply_validator_register_archival_key(store, tx)
         }
         MsgType::ValidatorRegisterClassicalKey => dispatch_register_classical_key(store, tx),
+        MsgType::ValidatorDeclareRelease => release::apply_validator_declare_release(store, tx),
         MsgType::ArchivalRecordSubmit => dispatch_archival_record_submit(store, tx),
         MsgType::ArchivalRecordAddAnchor => {
             let h = store.block_height();

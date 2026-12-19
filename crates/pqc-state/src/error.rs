@@ -259,6 +259,26 @@ pub enum ApplyError {
     #[error("VALIDATOR_CLASSICAL_KEY_REQUIRED: from rules version 6 a validator enters the active set only with a registered classical key and an ML-DSA-65 consensus key")]
     ValidatorClassicalKeyRequired,
 
+    // release declarations (ADR-098, rules version 10)
+    #[error("RELEASE_DECLARATION_NOT_ACTIVE: ValidatorDeclareRelease and ReleasePublisherUpdate are valid from rules version 10")]
+    ReleaseDeclarationNotActive,
+    #[error("RELEASE_VALIDATOR_NOT_ELIGIBLE: sender must be a candidate, active or jailed validator that is not tombstoned")]
+    ReleaseValidatorNotEligible,
+    #[error("RELEASE_ATTESTATION_NOT_FOUND: the declared attestation does not exist")]
+    ReleaseAttestationNotFound,
+    #[error("RELEASE_ATTESTER_NOT_PUBLISHER: the attestation was not made by a release publisher")]
+    ReleaseAttesterNotPublisher,
+    #[error(
+        "RELEASE_ATTESTATION_NOT_ACTIVE: the attestation of the release is revoked or expired"
+    )]
+    ReleaseAttestationNotActive,
+    #[error("RELEASE_NOT_A_TREE: the attestation does not anchor a tree (schema_id of a tree, 48-byte SHA3-384 long-lived fingerprint)")]
+    ReleaseNotATree,
+    #[error("RELEASE_PROOF_INVALID: {0}")]
+    ReleaseProofInvalid(String),
+    #[error("RELEASE_NOT_THE_BINARY: the steps must end at a blob named pqcd")]
+    ReleaseNotTheBinary,
+
     // payload decoding
     #[error("PAYLOAD_DECODE_ERROR: {0}")]
     PayloadDecode(String),

@@ -411,6 +411,31 @@ paths:
                   self_bond: "0"
                   registered_height: 0
 
+  /v1/release-publishers:
+    get:
+      tags: [Validators]
+      summary: Release publishers
+      description: |
+        Accounts whose attestation of a release folder registers a release (ADR-097, ADR-098).
+        From rules version 10 the list is in the state (`source: state`) and governance changes it;
+        before, it is the list compiled in for the network (`source: compiled`).
+      operationId: getReleasePublishers
+      responses:
+        "200":
+          description: Release publishers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      source: { type: string, enum: [state, compiled] }
+                      publishers:
+                        type: array
+                        items: { type: string, pattern: "^[0-9a-f]{64}$" }
+
   /v1/validators/{address}:
     get:
       tags: [Validators]
@@ -2061,6 +2086,22 @@ components:
           type: string
           nullable: true
           description: libp2p peer id bound on chain, when the validator registered one
+        release_attestation_id:
+          type: string
+          nullable: true
+          description: Attestation of the release folder this validator declared (ADR-098); null without a declaration
+        release_binary_imprint:
+          type: string
+          nullable: true
+          description: Imprint (SHA3-384 blob imprint, hex) of the pqcd binary the validator declared
+        release_declared_at:
+          type: integer
+          format: int64
+          nullable: true
+          description: Height of the block that recorded the declaration
+        release_valid:
+          type: boolean
+          description: The declaration counts for the next block (rules version 11 counts only these validators' votes)
 
     ValidatorDetail:
       description: |
@@ -2089,6 +2130,22 @@ components:
           format: int64
         tombstoned:
           type: boolean
+        release_attestation_id:
+          type: string
+          nullable: true
+          description: Attestation of the release folder this validator declared (ADR-098); null without a declaration
+        release_binary_imprint:
+          type: string
+          nullable: true
+          description: Imprint (SHA3-384 blob imprint, hex) of the pqcd binary the validator declared
+        release_declared_at:
+          type: integer
+          format: int64
+          nullable: true
+          description: Height of the block that recorded the declaration
+        release_valid:
+          type: boolean
+          description: The declaration counts for the next block (rules version 11 counts only these validators' votes)
 
     # ── Algorithms ─────────────────────────────────────────────────────────────
     AlgorithmEntry:

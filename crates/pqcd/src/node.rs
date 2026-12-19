@@ -1170,7 +1170,7 @@ pub fn render_status(report: &NodeBootstrapReport) -> String {
     )
 }
 
-pub(crate) fn load_node_config(config_path: &Path) -> Result<NodeConfig> {
+pub fn load_node_config(config_path: &Path) -> Result<NodeConfig> {
     let raw = fs::read_to_string(config_path)
         .with_context(|| format!("failed to read node config {}", config_path.display()))?;
     let is_toml = config_path

@@ -32,6 +32,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
+use crate::release_identity::CannotSign;
 use pqc_consensus::bft::{self, Action, Bft, BlockId, Input, TimeoutKind, ValidatorId, VoteType};
 use pqc_types::{SignedProposal, SignedVote};
 use tokio::sync::mpsc;
@@ -289,6 +290,53 @@ pub(super) async fn bft_owns_next_height(state: &SharedLiveNodeState) -> bool {
     bft_rules_at(&guard.config, guard.disk.height().saturating_add(1))
 }
 
+/// Rules version of `height` on this node (1 without a valid schedule).
+fn rules_version_at(config: &NodeConfig, height: u64) -> u16 {
+    config
+        .upgrade_schedule()
+        .map_or(pqc_types::RULES_VERSION_V1, |s| s.rules_version_at(height))
+}
+
+/// The last reason each local validator gave for not signing under rules
+/// version 11 (ADR-098 §5): the log says it again only when it changes.
+static RELEASE_REFUSALS: std::sync::Mutex<Option<HashMap<ValidatorId, String>>> =
+    std::sync::Mutex::new(None);
+
+/// Log `CANNOT SIGN` for `me`, once per reason (`None`: it signs again).
+fn note_release_refusal(height: u64, me: &ValidatorId, why: Option<&CannotSign>) {
+    let mut guard = RELEASE_REFUSALS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let refusals = guard.get_or_insert_with(HashMap::new);
+    match why {
+        None => {
+            if refusals.remove(me).is_some() {
+                tracing::info!(
+                    height,
+                    validator = %hex::encode(me),
+                    "RELEASE DECLARATION: this validator signs again"
+                );
+            }
+        }
+        Some(why) => {
+            let reason = why.to_string();
+            if refusals.get(me) == Some(&reason) {
+                return;
+            }
+            tracing::error!(
+                height,
+                validator = %hex::encode(me),
+                %reason,
+                "CANNOT SIGN: {reason}. From rules version 11 a validator signs only with the \
+                 binary of the registered release it declared on the chain. Declare it with \
+                 `pqcd release declare <node.json>` (a validator node does it by itself at \
+                 start); the node resumes by itself at the height after the declaration"
+            );
+            refusals.insert(*me, reason);
+        }
+    }
+}
+
 // ── The record of what was signed ───────────────────────────────────────────
 
 const STEP_PROPOSAL: u8 = 0;
@@ -434,6 +482,10 @@ struct HeightContext {
     me: ValidatorId,
     signer: LocalCommitSigner,
     validators: Vec<ValidatorId>,
+    /// Active validators whose votes do not count at this height: no
+    /// valid release declaration under rules version 11 (ADR-098 §4).
+    /// Empty below version 11.
+    ignored: Vec<ValidatorId>,
     alg_ids: HashMap<ValidatorId, AlgId>,
     /// Consensus messages of this height are composite (rules version 6).
     hybrid: bool,
@@ -616,6 +668,18 @@ impl Running {
     /// when this node has no part in it.
     async fn begin(state: &SharedLiveNodeState) -> Result<Option<Self>> {
         refresh_keystore_from_file(state).await;
+        // Rules version 11 (ADR-098 §5): the imprint of this binary, taken
+        // once per process, off the node lock.
+        let declared_quorum = {
+            let guard = state.lock().await;
+            let height = guard.disk.height().saturating_add(1);
+            pqc_types::declared_quorum(rules_version_at(&guard.config, height))
+        };
+        let local_imprint = if declared_quorum {
+            crate::release_identity::local_binary_imprint_async().await
+        } else {
+            None
+        };
         let ctx = {
             let guard = state.lock().await;
             let height = guard.disk.height().saturating_add(1);
@@ -689,10 +753,45 @@ impl Running {
                     );
                 }
             }
+            // Rules version 11 (ADR-098 §4-§5): only validators with a
+            // valid release declaration at this height count, and this one
+            // signs only the binary it declared. Version 11 comes after
+            // version 3, so only this two-phase engine runs under it: the
+            // loops of the earlier rules never see a height of version 11.
+            let rules_version = rules_version_at(&guard.config, height);
+            let mut ignored = Vec::new();
+            if pqc_types::declared_quorum(rules_version) {
+                let own = guard
+                    .state
+                    .get_release_declaration(&pqc_types::Address(me))
+                    .map(|d| {
+                        let valid = pqc_state::declaration_valid_at(
+                            &guard.state,
+                            &pqc_types::Address(me),
+                            height,
+                        );
+                        (d, valid)
+                    });
+                if let Err(why) = crate::release_identity::signing_verdict(
+                    rules_version,
+                    own,
+                    local_imprint.as_ref(),
+                ) {
+                    note_release_refusal(height, &me, Some(&why));
+                    return Ok(None);
+                }
+                ignored = active
+                    .iter()
+                    .filter(|v| !pqc_state::declaration_valid_at(&guard.state, &v.operator, height))
+                    .map(|v| v.operator.0)
+                    .collect();
+            }
+            note_release_refusal(height, &me, None);
             HeightContext {
                 height,
                 me,
                 signer,
+                ignored,
                 validators: active.iter().map(|v| v.operator.0).collect(),
                 alg_ids: active
                     .iter()
@@ -769,6 +868,10 @@ impl Running {
         } else {
             Bft::start(ctx.me, ctx.validators.clone(), ctx.height)
         };
+        // Rules version 11: votes of validators without a valid release
+        // declaration count toward nothing; the quorum stays over all.
+        let mut machine = machine;
+        machine.ignore_votes_of(ctx.ignored.iter().copied());
         // Test network condition `UnheardAtHeight:<h>`: the link that
         // dropped this validator's votes is back when the validator is. It
         // resumes in the round it was in, so a condition still on there

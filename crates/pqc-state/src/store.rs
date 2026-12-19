@@ -94,6 +94,12 @@ pub enum StateCategory {
     /// Keys of slashed validators, which no validator may register again
     /// — ADR-090. Written from rules version 7 only.
     TombstonedKey = 0x15,
+    /// The release publishers — ADR-098. A single leaf, present from the
+    /// first block of rules version 10.
+    ReleasePublishers = 0x16,
+    /// Release declarations of validators — ADR-098. Written from rules
+    /// version 10 only.
+    ReleaseDeclaration = 0x17,
 }
 
 /// Digest under which a tombstoned public key is kept (ADR-090): the
@@ -508,6 +514,18 @@ pub struct StateStore {
     /// keys of validators slashed under rules version 7. Permanent.
     tombstoned_keys: BTreeSet<[u8; 32]>,
 
+    // ── Release declarations (ADR-098, rules version 10) ─────────────────────
+    /// Accounts whose object attestations of a release folder count as
+    /// releases. `None` before the first block of rules version 10, which
+    /// takes the list compiled in for the network; governance changes it
+    /// from then on (`ReleasePublisherUpdate`). In the state root from that
+    /// block on, even when empty.
+    release_publishers: Option<BTreeSet<[u8; 32]>>,
+    /// The release each validator declared (`ValidatorDeclareRelease`).
+    release_declarations: HashMap<[u8; 32], pqc_types::ReleaseDeclaration>,
+    /// Cached leaf hash per declaration, domain `VIPER-RELEASE-DECLARATIONS-V1`.
+    release_declaration_leaf_hashes: HashMap<[u8; 32], [u8; 32]>,
+
     // ── Governance-scheduled software upgrades (ADR-031) ─────────────────────
     /// Pending binary upgrades voted through governance.  Keyed by proposal_id.
     /// Each entry is checked against `BlockHeader.timestamp` at its
@@ -692,6 +710,9 @@ impl StateStore {
             consensus_key_histories: HashMap::new(),
             consensus_key_history_leaf_hashes: HashMap::new(),
             tombstoned_keys: BTreeSet::new(),
+            release_publishers: None,
+            release_declarations: HashMap::new(),
+            release_declaration_leaf_hashes: HashMap::new(),
         }
     }
 
@@ -1768,6 +1789,65 @@ impl StateStore {
         keys
     }
 
+    // ── Release declarations (ADR-098) ───────────────────────────────────────
+
+    /// The release publishers, sorted; `None` before rules version 10.
+    pub fn release_publishers(&self) -> Option<&BTreeSet<[u8; 32]>> {
+        self.release_publishers.as_ref()
+    }
+
+    /// Is `address` a release publisher in this state?
+    pub fn is_release_publisher(&self, address: &[u8; 32]) -> bool {
+        self.release_publishers
+            .as_ref()
+            .is_some_and(|publishers| publishers.contains(address))
+    }
+
+    /// Set the release publishers (the first block of rules version 10,
+    /// checkpoint restore, tests). `None` is the state before version 10.
+    pub fn restore_release_publishers(&mut self, publishers: Option<BTreeSet<[u8; 32]>>) {
+        self.release_publishers = publishers;
+    }
+
+    /// Add (`add`) or remove a release publisher (governance,
+    /// `ReleasePublisherUpdate`). `false` when the list does not exist yet
+    /// or would not change.
+    pub(crate) fn update_release_publisher(&mut self, add: bool, address: [u8; 32]) -> bool {
+        let Some(publishers) = self.release_publishers.as_mut() else {
+            return false;
+        };
+        if add {
+            publishers.insert(address)
+        } else {
+            publishers.remove(&address)
+        }
+    }
+
+    /// The release `validator` declared, if any.
+    pub fn get_release_declaration(
+        &self,
+        validator: &Address,
+    ) -> Option<&pqc_types::ReleaseDeclaration> {
+        self.release_declarations.get(&validator.0)
+    }
+
+    /// Insert or replace a validator's release declaration. Used by the
+    /// declaration transaction and by checkpoint restore.
+    pub fn insert_release_declaration(&mut self, declaration: pqc_types::ReleaseDeclaration) {
+        let leaf = compute_release_declaration_leaf_hash(&declaration);
+        let validator = declaration.validator;
+        self.release_declaration_leaf_hashes.insert(validator, leaf);
+        self.release_declarations.insert(validator, declaration);
+    }
+
+    /// All release declarations, by validator address.
+    pub fn release_declarations_in_order(&self) -> Vec<&pqc_types::ReleaseDeclaration> {
+        let mut declarations: Vec<&pqc_types::ReleaseDeclaration> =
+            self.release_declarations.values().collect();
+        declarations.sort_by_key(|d| d.validator);
+        declarations
+    }
+
     /// Height of the first block under rules version 6, if it was executed.
     pub fn hybrid_consensus_since(&self) -> Option<u64> {
         self.hybrid_consensus_since
@@ -2102,6 +2182,14 @@ impl StateStore {
         if pqc_types::hybrid_consensus(rules_version) && self.hybrid_consensus_since.is_none() {
             self.hybrid_consensus_since = Some(self.block_height.saturating_add(1));
         }
+        // Rules version 10 (ADR-098 §1): the first block takes the release
+        // publishers compiled in for this network. Once taken, the list is
+        // state and only governance changes it.
+        if pqc_types::release_declarations(rules_version) && self.release_publishers.is_none() {
+            let builtin = std::str::from_utf8(&self.chain_id)
+                .map_or(&[][..], pqc_types::builtin_release_publishers);
+            self.release_publishers = Some(builtin.iter().copied().collect());
+        }
     }
 
     /// Rules version 4 (ADR-078): at a height that is a multiple of
@@ -2362,6 +2450,25 @@ impl StateStore {
         // version 7) — ADR-090. The payload is the digest itself.
         for digest in &self.tombstoned_keys {
             visit(StateCategory::TombstonedKey, digest, digest);
+        }
+
+        // category 0x16: release publishers (singleton, from rules version
+        // 10, even when empty) — ADR-098.
+        if let Some(publishers) = &self.release_publishers {
+            visit(
+                StateCategory::ReleasePublishers,
+                b"",
+                &compute_release_publishers_leaf_hash(publishers),
+            );
+        }
+
+        // category 0x17: release declarations (sort by 32-byte address,
+        // from rules version 10) — ADR-098.
+        let mut declaration_leaves: Vec<(&[u8; 32], &[u8; 32])> =
+            self.release_declaration_leaf_hashes.iter().collect();
+        declaration_leaves.sort_by_key(|(addr, _)| *addr);
+        for (addr, leaf) in &declaration_leaves {
+            visit(StateCategory::ReleaseDeclaration, *addr, *leaf);
         }
     }
 

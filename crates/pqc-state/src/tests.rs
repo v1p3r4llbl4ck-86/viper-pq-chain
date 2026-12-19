@@ -344,6 +344,9 @@ mod hybrid;
 // Validator accountability, rules version 7 (ADR-090).
 mod accountability;
 
+// Release publishers and declarations, rules version 10 (ADR-098).
+mod release;
+
 // ── Fee distribution accounting tests ────────────────────────────────────────
 
 #[test]

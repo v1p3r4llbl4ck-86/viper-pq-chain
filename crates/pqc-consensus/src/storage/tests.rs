@@ -622,6 +622,8 @@ fn write_versioned_checkpoint(dir: &Path, version: u16) {
             hybrid_consensus_since: None,
             consensus_key_histories: Vec::new(),
             tombstoned_keys: Vec::new(),
+            release_publishers: None,
+            release_declarations: Vec::new(),
         },
     };
     write_cbor(&checkpoints_dir.join(CHECKPOINT_FILE), &record).unwrap();
@@ -775,6 +777,70 @@ fn a_checkpoint_carries_key_histories_and_tombstoned_keys() {
     assert_eq!(restored.state_root(), root);
     assert_eq!(restored.consensus_key_history(&operator), Some(&history));
     assert!(restored.key_tombstoned(&[8; 1_952]));
+}
+
+/// A checkpoint carries what rules version 10 adds to the state (ADR-098):
+/// the release publishers, even when there are none, the release
+/// declarations, and a pending `ReleasePublisherUpdate`. Below version 10
+/// the checkpoint bytes do not name them.
+#[test]
+fn a_checkpoint_carries_release_publishers_and_declarations() {
+    use crate::storage::{record_into_state, state_into_record};
+    use pqc_types::governance::{PendingProposal, ProposalEffect, ProposalStatus};
+    let fork_digest = pqc_types::ForkDigest([7, 7, 7, 7]);
+    let mut state = StateStore::new();
+    state.set_fork_digest(fork_digest);
+    state.set_rules_version(pqc_types::RULES_VERSION_V9);
+
+    let before = state_into_record(&state);
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&before, &mut bytes).unwrap();
+    let named = |field: &str| bytes.windows(field.len()).any(|w| w == field.as_bytes());
+    assert!(!named("release_publishers") && !named("release_declarations"));
+    assert!(!named("effect_release_publisher"));
+
+    // The first block of version 10 on a network without publishers: an
+    // empty list, which is state and survives a checkpoint as such.
+    state.set_rules_version(pqc_types::RULES_VERSION_V10);
+    let empty = record_into_state(state_into_record(&state), &[], fork_digest).unwrap();
+    assert_eq!(empty.release_publishers(), Some(&Default::default()));
+    assert_eq!(empty.state_root(), state.state_root());
+
+    state.restore_release_publishers(Some([[0x9B; 32]].into_iter().collect()));
+    let declaration = pqc_types::ReleaseDeclaration {
+        validator: [3; 32],
+        attestation_id: pqc_types::AttestationId([4; 32]),
+        binary_imprint: [5; 48],
+        declared_at_height: 77,
+    };
+    state.insert_release_declaration(declaration.clone());
+    state.insert_pending_proposal(PendingProposal {
+        proposal_id: pqc_types::transaction::TxHash([6; 32]),
+        proposal_type: pqc_types::GovernanceProposalType::ReleasePublisherUpdate,
+        proposer: pqc_types::Address([3; 32]),
+        voting_deadline: 100,
+        execute_after: 200,
+        effect: ProposalEffect::ReleasePublisherUpdate {
+            add: false,
+            address: pqc_types::Address([0x9B; 32]),
+        },
+        votes: std::collections::HashMap::new(),
+        status: ProposalStatus::Voting,
+        rationale_hash: [1; 32],
+    });
+    let root = state.state_root();
+
+    let restored = record_into_state(state_into_record(&state), &[], fork_digest).unwrap();
+    assert_eq!(restored.state_root(), root);
+    assert!(restored.is_release_publisher(&[0x9B; 32]));
+    assert_eq!(
+        restored.get_release_declaration(&pqc_types::Address([3; 32])),
+        Some(&declaration)
+    );
+    assert!(matches!(
+        restored.pending_proposals_in_order()[0].effect,
+        ProposalEffect::ReleasePublisherUpdate { add: false, .. }
+    ));
 }
 
 /// A checkpoint carries what ADR-088 added to the state: the composite

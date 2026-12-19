@@ -23,6 +23,7 @@ pub mod keyset;
 pub mod multisig;
 pub mod proof_anchor;
 pub mod receipt;
+pub mod release;
 pub mod slashing;
 pub mod transaction;
 pub mod upgrade;
@@ -60,14 +61,20 @@ pub use multisig::{
 };
 pub use proof_anchor::{claim_type_name, is_supported_claim_type, AnchorId, ProofAnchor};
 pub use receipt::{compute_receipts_root, receipt_hash, Receipt};
+pub use release::{
+    DeclareReleasePayload, ReleaseDeclaration, RELEASE_BINARY_NAME, RELEASE_GRACE_BLOCKS,
+};
 pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
-    bonded_accountability, builtin_schedule, execution_rechecks_tx, hybrid_consensus,
-    object_relations, HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule,
-    MAX_SUPPORTED_RULES_VERSION, RULES_VERSION_V1, RULES_VERSION_V2, RULES_VERSION_V3,
+    bonded_accountability, builtin_release_publishers, builtin_schedule, declared_quorum,
+    execution_rechecks_tx, hybrid_consensus, object_relations, release_declarations,
+    HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule, MAX_SUPPORTED_RULES_VERSION,
+    RULES_VERSION_V1, RULES_VERSION_V10, RULES_VERSION_V11, RULES_VERSION_V2, RULES_VERSION_V3,
     RULES_VERSION_V4, RULES_VERSION_V5, RULES_VERSION_V6, RULES_VERSION_V7, RULES_VERSION_V8,
     RULES_VERSION_V9,
 };
+#[cfg(feature = "test-release-publishers")]
+pub use upgrade::{TEST_RELEASE_NETWORK, TEST_RELEASE_PUBLISHER};
 pub use validator::{
     unbonding_release_height, validator_unbonding_period, ValidatorRecord,
     ValidatorRegisterPayload, ValidatorStatus, VALIDATOR_ACTIVATION_PERIOD_BLOCKS,

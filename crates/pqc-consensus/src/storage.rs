@@ -1223,6 +1223,25 @@ pub(crate) struct StateSnapshotRecord {
     /// written while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tombstoned_keys: Vec<[u8; 32]>,
+    /// Release publishers (ADR-098), from the first block of rules version
+    /// 10 on, even when empty. Not written before, so that a checkpoint of
+    /// a state below rules version 10 is byte for byte what 0.27 wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_publishers: Option<Vec<[u8; 32]>>,
+    /// Release declarations of validators (ADR-098). Not written while
+    /// empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    release_declarations: Vec<ReleaseDeclarationSnapshotRecord>,
+}
+
+/// A validator's release declaration in a checkpoint (ADR-098).
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ReleaseDeclarationSnapshotRecord {
+    validator: [u8; 32],
+    attestation_id: [u8; 32],
+    #[serde(with = "pqc_types::cbor_bytes")]
+    binary_imprint: Vec<u8>,
+    declared_at_height: u64,
 }
 
 /// A validator's consensus key history in a checkpoint (ADR-090).
@@ -1276,6 +1295,10 @@ pub(crate) struct PendingProposalRecord {
     // SoftwareUpgrade fields (effect_type == 4, ADR-053 §T2.3):
     effect_activate_at_timestamp_ns: u64,
     effect_expected_version: u16,
+    // ReleasePublisherUpdate (effect_type == 9, ADR-098): `(add, address)`.
+    // Not written for any other effect, so older records are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effect_release_publisher: Option<(bool, [u8; 32])>,
 }
 
 /// Serialization record for a pending binary upgrade (ADR-031 / TASK-102,
@@ -1823,6 +1846,17 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                     ProposalEffect::AddAuthTemplate(_) => {
                         (8u8, 0, false, 0, false, 0, 0u16, 0u64, 0u64, 0u16)
                     }
+                    // ADR-098: add/remove and address go in
+                    // `effect_release_publisher` below.
+                    ProposalEffect::ReleasePublisherUpdate { .. } => {
+                        (9u8, 0, false, 0, false, 0, 0u16, 0u64, 0u64, 0u16)
+                    }
+                };
+                let effect_release_publisher = match &p.effect {
+                    ProposalEffect::ReleasePublisherUpdate { add, address } => {
+                        Some((*add, address.0))
+                    }
+                    _ => None,
                 };
                 let mut votes: Vec<([u8; 32], bool)> =
                     p.votes.iter().map(|(addr, &yes)| (addr.0, yes)).collect();
@@ -1846,6 +1880,7 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                     effect_activate_at_timestamp_ns,
                     effect_expected_version,
                     votes,
+                    effect_release_publisher,
                 }
             })
             .collect(),
@@ -1884,6 +1919,19 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
             })
             .collect(),
         tombstoned_keys: state.tombstoned_keys_in_order(),
+        release_publishers: state
+            .release_publishers()
+            .map(|publishers| publishers.iter().copied().collect()),
+        release_declarations: state
+            .release_declarations_in_order()
+            .into_iter()
+            .map(|d| ReleaseDeclarationSnapshotRecord {
+                validator: d.validator,
+                attestation_id: d.attestation_id.0,
+                binary_imprint: d.binary_imprint.to_vec(),
+                declared_at_height: d.declared_at_height,
+            })
+            .collect(),
     }
 }
 
@@ -2133,6 +2181,17 @@ pub(crate) fn record_into_state(
                 activate_at_timestamp_ns: rec.effect_activate_at_timestamp_ns,
                 expected_version: rec.effect_expected_version,
             },
+            9 => {
+                let (add, address) =
+                    rec.effect_release_publisher
+                        .ok_or(StorageError::InvalidPersistedValue(
+                            "release_publisher_update record without its address",
+                        ))?;
+                ProposalEffect::ReleasePublisherUpdate {
+                    add,
+                    address: Address(address),
+                }
+            }
             _ => {
                 return Err(StorageError::InvalidPersistedValue(
                     "unknown pending_proposal effect_type",
@@ -2207,6 +2266,24 @@ pub(crate) fn record_into_state(
     }
     for digest in record.tombstoned_keys {
         state.insert_tombstoned_key_digest(digest);
+    }
+
+    // Release publishers and declarations — ADR-098.
+    state.restore_release_publishers(
+        record
+            .release_publishers
+            .map(|publishers| publishers.into_iter().collect()),
+    );
+    for rec in record.release_declarations {
+        let binary_imprint = <[u8; 48]>::try_from(rec.binary_imprint.as_slice()).map_err(|_| {
+            StorageError::InvalidPersistedValue("release declaration imprint is not 48 bytes")
+        })?;
+        state.insert_release_declaration(pqc_types::ReleaseDeclaration {
+            validator: rec.validator,
+            attestation_id: pqc_types::AttestationId(rec.attestation_id),
+            binary_imprint,
+            declared_at_height: rec.declared_at_height,
+        });
     }
 
     // Identity, not state: a checkpoint does not carry it (see

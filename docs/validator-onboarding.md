@@ -46,7 +46,7 @@ already has one, edit those two fields by hand. Example on a host where 26656/26
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh \
-  | bash -s -- --version v0.27.0 --api-port 27657 --p2p-port 27656
+  | bash -s -- --version v0.28.0 --api-port 27657 --p2p-port 27656
 ```
 
 The script ends by suggesting to open the P2P port to the internet. That is for a `full`
@@ -72,7 +72,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.27.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.28.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -484,6 +484,48 @@ A validator without a registered key at the second height is not penalised, but 
 refuses to sign (`HYBRID CONSENSUS: this validator CANNOT SIGN` in the log,
 `hybrid.refusing_to_sign` in `/v1/status`) until the key is registered. The procedure for a
 whole network is in [`UPGRADES.md`](../UPGRADES.md), "Hybrid signatures".
+
+### 7.3 Release declarations (rules versions 10 and 11, ADR-098)
+
+From rules version 10 a validator says on the chain which registered release it runs: the
+attestation of the release folder by a release publisher (`GET /v1/release-publishers`) and the
+object proof of its `pqcd` (`release-proofs/<tag>/pqcd.proof.json`). From rules version 11
+only validators with a valid declaration vote: the quorum is still two thirds plus one of all
+active validators, but the votes and commit signatures of the others are ignored. A node also
+refuses to sign with a binary it did not declare.
+
+**Declaring.** A validator node does it by itself: at start, from rules version 10, when its
+validator has no valid declaration of the binary it runs, it downloads the proof of its own
+version, checks that it is about the running binary and puts the transaction in its own
+mempool, signed with the key of the node keystore (the consensus key is the operator account's
+key, §4); its API need not accept transactions. The log says
+`release declaration: DECLARE_OK` or, with WARN, why not. By hand, or from another machine:
+
+```
+pqcd release declare /etc/pqchain/node.json --dry-run   # what would be declared
+pqcd release declare /etc/pqchain/node.json --node <url of a node that accepts transactions>
+                                                        # DECLARE_OK <tx hash>
+pqcd release declare /etc/pqchain/node.json --proof pqcd.proof.json --node <url>
+curl -s <your node>/v1/validators/<address> | jq '.data | {release_attestation_id, release_binary_imprint, release_valid}'
+```
+
+The command refuses a proof whose binary is not the running `pqcd` (another version, a build of
+your own): a validator declares only what it runs. Debug builds and `VIPER_RELEASE_CHECK=off`
+do not declare by themselves; run the command.
+
+**On an upgrade:** install the new release and restart. The node declares the new binary at
+start and signs again a block or two later; until then the old declaration names another
+imprint and the node logs `CANNOT SIGN: this validator declared the binary … and runs …`. With
+four validators and a quorum of three, upgrade one at a time.
+
+**On a revocation:** when the publisher revokes a release, a declaration of it keeps counting
+for 1 440 blocks. Install the release that replaces it and restart within that window; after it
+the node logs `CANNOT SIGN: the release this validator declared … no longer counts` and the
+validator does not vote until it declares a valid release. Nothing is slashed.
+
+A validator without a valid declaration from rules version 11 is not penalised; its node follows
+the chain and logs `CANNOT SIGN` once per reason. If more than a third of the active validators
+have none, the chain stops until they declare.
 
 ## 8. Leaving
 

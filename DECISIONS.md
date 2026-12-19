@@ -4913,3 +4913,73 @@ carry the proof of that part.
   it.
 - A release publisher key is now a key whose loss or theft matters: a stolen key can register a
   binary until a build with another list is released.
+
+## ADR-098 - Validators Declare Their Release, And Only Their Votes Count
+
+**Date:** 2026-12-19 · **Status:** Accepted · Opens TASK-271 · Rules versions 10 and 11.
+
+### Context
+
+ADR-097 registers each release on the chain and lets a node say, in one log line, whether its own
+binary is registered. Nothing depends on that line: a validator that runs a changed binary still
+signs, and its signature counts like any other. The third step of software transparency is to make
+the registration matter to agreement: a vote counts only when its validator has said, on the
+chain, which registered release it runs. A validator cannot be forced to tell the truth about what
+it executes (that needs measured boot, a later step of the plan); what this step gives is that a
+validator who lies does so on the record, under its own key, and that an honest node never signs
+with a binary that is not the one it declared.
+
+### Decision
+
+1. **Release publishers move into the state (rules version 10).** At the first block of version 10
+   the state takes the publishers compiled in for the network (`pqc_types::upgrade`, the same list
+   `viper_evidence::networks` reads), as a sorted set under its own leaf of the state root
+   (domain `VIPER-RELEASE-PUBLISHERS-V1`). From then on governance changes it: proposal type
+   `0x09 ReleasePublisherUpdate { add | remove, address }`, two thirds of the active validators,
+   the usual voting window and timelock (1 440 + 1 440 blocks).
+2. **A validator declares its release (rules version 10).** Transaction `0x0407
+   ValidatorDeclareRelease { attestation_id, steps }`, sent by a validator (Candidate, Active or
+   Jailed, not tombstoned). The chain checks: the attestation exists, its attester is a publisher,
+   it is active and not expired, it anchors a tree (`schema_id` of a tree, long-lived fingerprint
+   of 48 bytes); `steps` are tree steps only and `pqc_types::imprint::follow_proof` walks them from
+   that root to a blob whose last name is `pqcd`. The state keeps, per validator, the attestation,
+   the imprint of the binary and the height of the declaration (leaf domain
+   `VIPER-RELEASE-DECLARATIONS-V1`). A new declaration replaces the old one. Fee lane and gas of
+   the other validator transactions.
+3. **A declaration is valid at height h** when the attestation's attester is still a publisher and
+   the attestation is neither revoked nor expired, or was revoked or expired less than **1 440
+   blocks** before h (the grace to install and declare the next release). A successor does not
+   end a release: a release that must stop is revoked.
+4. **Only valid declarations vote (rules version 11).** The quorum stays two thirds plus one of
+   **all** active validators, but a commit signature, a prevote or a precommit counts only when its
+   validator holds a valid declaration at that height. Votes of the others are ignored, not
+   punished. If more than a third of the active validators have no valid declaration the chain
+   stops until they declare: that is the point of the rule, and the reason version 11 activates
+   well after version 10.
+5. **An honest node does not sign what it did not declare (rules version 11).** At start the node
+   takes the imprint of its own executable. Before it signs at a height of version 11 it checks
+   that its validator holds a valid declaration and that the declared imprint is its own; if not it
+   logs `CANNOT SIGN: …` and stays silent, as it does today without a classical key under version 6.
+6. **Declaring is one command and is done by the node itself.** `pqcd release declare <node.json>
+   [--proof <file>]` builds and sends the transaction from the validator's keystore, with the
+   object proof of `release-proofs/<tag>/pqcd.proof.json` (downloaded when not given). A validator
+   node from version 10 on sends it by itself at start when its declaration is missing or names
+   another imprint; when that fails it logs why and goes on. So an upgrade is: install the new
+   binary, restart; the node declares and signs again a block or two later.
+
+### Consequences
+
+- The four validators of `viper-testnet-7` must declare before version 11 activates. The heights go
+  in `UPGRADES.md` with the release, version 11 at least 2 880 blocks after version 10.
+- A rolling upgrade costs each validator a few blocks without its vote; with four validators and a
+  quorum of three, one at a time.
+- Revoking a release stops, after 1 440 blocks, every validator still running it; revoking the only
+  release in use stops the chain after 1 440 blocks. The publisher revokes only a release that has
+  a successor already declared by enough validators.
+- A declaration is a claim, not a measurement: a validator that runs another binary and declares a
+  registered one is not caught by this rule. It is caught by nothing yet; measured boot is step 3
+  of the plan.
+- Not chosen: refusing to start an unregistered binary (a full node or a wallet need not run a
+  release); a quorum counted only over declared validators (a third of undeclared validators would
+  lower the bar instead of stopping the chain); slashing a vote without declaration (a missing
+  declaration is an operator's delay, not an attack).

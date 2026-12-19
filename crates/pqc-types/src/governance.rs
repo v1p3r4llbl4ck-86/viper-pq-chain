@@ -24,6 +24,8 @@ pub enum GovernanceProposalType {
     /// ADR-053 §T3.5: add a new auth template to the on-chain auth-template
     /// registry (used by `Account::verifier_template_id`).
     AddAuthTemplate = 0x08,
+    /// ADR-098 §1: add or remove a release publisher (rules version 10).
+    ReleasePublisherUpdate = 0x09,
 }
 
 impl GovernanceProposalType {
@@ -37,6 +39,7 @@ impl GovernanceProposalType {
             0x06 => Some(Self::AddSlashingVerifier),
             0x07 => Some(Self::AddHash),
             0x08 => Some(Self::AddAuthTemplate),
+            0x09 => Some(Self::ReleasePublisherUpdate),
             _ => None,
         }
     }
@@ -51,6 +54,7 @@ impl GovernanceProposalType {
             Self::AddSlashingVerifier => 0x06,
             Self::AddHash => 0x07,
             Self::AddAuthTemplate => 0x08,
+            Self::ReleasePublisherUpdate => 0x09,
         }
     }
 
@@ -64,6 +68,7 @@ impl GovernanceProposalType {
             Self::AddSlashingVerifier => "add_slashing_verifier",
             Self::AddHash => "add_hash",
             Self::AddAuthTemplate => "add_auth_template",
+            Self::ReleasePublisherUpdate => "release_publisher_update",
         }
     }
 }
@@ -144,6 +149,12 @@ pub enum ProposalEffect {
     /// Genesis ships only with `verifier_template_id = 0x0001`
     /// (EOA-equivalent — see [`crate::account::VERIFIER_TEMPLATE_ID_EOA`]).
     AddAuthTemplate(AddAuthTemplateProposal),
+    /// ADR-098 §1: add `address` to the release publishers (`add`) or
+    /// remove it. Valid from rules version 10.
+    ReleasePublisherUpdate {
+        add: bool,
+        address: Address,
+    },
 }
 
 /// Payload of a governance `AddAlgorithm` proposal — ADR-049.

@@ -133,6 +133,10 @@ pub struct Bft {
     /// Rounds in which line 36 already ran.
     polka_seen: HashSet<u32>,
     decided: Option<(u32, BlockId)>,
+    /// Validators of the set whose votes are not counted (rules version
+    /// 11, ADR-098 §4: no valid release declaration at this height). They
+    /// stay in the set: the quorum is still over all of them.
+    ignored: HashSet<ValidatorId>,
 }
 
 /// Votes needed for a quorum among `n` equal validators: more than two
@@ -179,6 +183,7 @@ impl Bft {
             precommit_timeout_armed: HashSet::new(),
             polka_seen: HashSet::new(),
             decided: None,
+            ignored: HashSet::new(),
         };
         let mut actions = Vec::new();
         machine.start_round(0, &mut actions);
@@ -250,6 +255,28 @@ impl Bft {
             None => machine.start_round(round, &mut actions),
         }
         (machine, actions)
+    }
+
+    /// Count no vote of `ignored` from now on (rules version 11, ADR-098
+    /// §4): validators of the set without a valid release declaration at
+    /// this height. They stay in the set — the quorum is still more than
+    /// two thirds of all of them, and the proposer rotation is unchanged —
+    /// but nothing they vote moves the machine, so no quorum, no round
+    /// skip and no commit certificate ([`Self::precommitters`]) holds a
+    /// vote of theirs. Votes of theirs already counted are dropped.
+    pub fn ignore_votes_of(&mut self, ignored: impl IntoIterator<Item = ValidatorId>) {
+        self.ignored.extend(ignored);
+        if self.ignored.is_empty() {
+            return;
+        }
+        for votes in self.votes.values_mut() {
+            votes.retain(|validator, _| !self.ignored.contains(validator));
+        }
+    }
+
+    /// Validators whose votes this machine does not count.
+    pub fn ignored(&self) -> &HashSet<ValidatorId> {
+        &self.ignored
     }
 
     pub fn height(&self) -> u64 {
@@ -327,7 +354,9 @@ impl Bft {
                 validator,
                 block,
             } => {
-                if self.validators.binary_search(&validator).is_err() {
+                if self.validators.binary_search(&validator).is_err()
+                    || self.ignored.contains(&validator)
+                {
                     return actions;
                 }
                 // The first vote of a validator per round and type counts;
@@ -531,11 +560,15 @@ impl Bft {
 
     /// Cast this validator's own vote: count it and tell the caller.
     fn cast(&mut self, vote_type: VoteType, block: Option<BlockId>, actions: &mut Vec<Action>) {
-        self.votes
-            .entry((self.round, vote_type))
-            .or_default()
-            .entry(self.me)
-            .or_insert(block);
+        // A validator whose votes do not count does not count its own
+        // either (its node stays silent before it gets here: ADR-098 §5).
+        if !self.ignored.contains(&self.me) {
+            self.votes
+                .entry((self.round, vote_type))
+                .or_default()
+                .entry(self.me)
+                .or_insert(block);
+        }
         actions.push(Action::Vote {
             round: self.round,
             vote_type,

@@ -128,6 +128,12 @@ pub const GAS_ARCHIVAL_RECORD_RENEW: u64 = 12;
 /// slower classical one.
 pub const GAS_VALIDATOR_REGISTER_CLASSICAL_KEY: u64 = 40;
 
+/// Gas cost for `ValidatorDeclareRelease` (ADR-098): an attestation read
+/// and an object proof of a few levels (one SHA3-384 per sibling, at most
+/// 64 steps of 64 siblings), record write, leaf hash. Same as the other
+/// validator registrations that check a proof.
+pub const GAS_VALIDATOR_DECLARE_RELEASE: u64 = 20;
+
 /// Return the deterministic scheduled gas for a supported operation.
 pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> {
     match msg_type {
@@ -151,6 +157,7 @@ pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> 
         MsgType::GovernanceVote => Ok(GAS_GOVERNANCE_VOTE),
         MsgType::ValidatorRegisterArchivalKey => Ok(GAS_VALIDATOR_REGISTER_ARCHIVAL_KEY),
         MsgType::ValidatorRegisterClassicalKey => Ok(GAS_VALIDATOR_REGISTER_CLASSICAL_KEY),
+        MsgType::ValidatorDeclareRelease => Ok(GAS_VALIDATOR_DECLARE_RELEASE),
         MsgType::ArchivalRecordSubmit => Ok(GAS_ARCHIVAL_RECORD_SUBMIT),
         MsgType::ArchivalRecordAddAnchor => Ok(GAS_ARCHIVAL_RECORD_ADD_ANCHOR),
         MsgType::ArchivalRecordRenew => Ok(GAS_ARCHIVAL_RECORD_RENEW),

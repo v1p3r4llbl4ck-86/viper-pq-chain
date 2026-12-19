@@ -46,6 +46,9 @@ pub enum MsgType {
     // Classical key of a validator, the ECDSA P-384 half of its composite
     // consensus signature (ADR-088). Valid from rules version 5.
     ValidatorRegisterClassicalKey = 0x0406,
+    // A validator declares the release it runs (ADR-098). Valid from rules
+    // version 10.
+    ValidatorDeclareRelease = 0x0407,
     // Archival-overlay transactions (ADR-045, SPEC-ARCHIVAL-001 §4.6, TASK-161).
     ArchivalRecordSubmit = 0x0700,
     ArchivalRecordAddAnchor = 0x0701,
@@ -75,6 +78,7 @@ impl MsgType {
             0x0404 => Some(Self::ValidatorRotatePeerId),
             0x0405 => Some(Self::ValidatorRegisterArchivalKey),
             0x0406 => Some(Self::ValidatorRegisterClassicalKey),
+            0x0407 => Some(Self::ValidatorDeclareRelease),
             0x0700 => Some(Self::ArchivalRecordSubmit),
             0x0701 => Some(Self::ArchivalRecordAddAnchor),
             0x0702 => Some(Self::ArchivalRecordRenew),
@@ -101,6 +105,7 @@ impl MsgType {
             | Self::ValidatorRotatePeerId
             | Self::ValidatorRegisterArchivalKey
             | Self::ValidatorRegisterClassicalKey
+            | Self::ValidatorDeclareRelease
             | Self::ArchivalRecordSubmit
             | Self::ArchivalRecordAddAnchor
             | Self::ArchivalRecordRenew => allowed_tx::GOVERNANCE,

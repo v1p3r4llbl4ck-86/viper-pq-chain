@@ -223,6 +223,9 @@ fn seed_voting_proposal(
         ProposalEffect::AddSlashingVerifier(_) => GovernanceProposalType::AddSlashingVerifier,
         ProposalEffect::AddHash(_) => GovernanceProposalType::AddHash,
         ProposalEffect::AddAuthTemplate(_) => GovernanceProposalType::AddAuthTemplate,
+        ProposalEffect::ReleasePublisherUpdate { .. } => {
+            GovernanceProposalType::ReleasePublisherUpdate
+        }
     };
     let prop = PendingProposal {
         proposal_id: id.clone(),

@@ -8,6 +8,41 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.28.0 — validators declare their release; only their votes count (TASK-271, ADR-098) (2026-12-19)
+
+Rules versions 10 and 11. On `viper-testnet-7` version 10 starts at block 29000 and version 11 at block 32000
+(`UPGRADES.md`); every validator must declare its release between the two.
+
+- **Added — rules version 10: release publishers in the state and release declarations.** At
+  the first block of version 10 the state takes the release publishers compiled in for the
+  network; governance changes them (`ReleasePublisherUpdate`, proposal type `0x09`). A validator
+  declares the registered release it runs with `ValidatorDeclareRelease` (`0x0407`): the
+  attestation of the release folder and the tree steps down to its `pqcd`, checked by the chain.
+  A declaration counts while the release is neither revoked nor expired, and 1 440 blocks more.
+- **Changed — rules version 11: only declared validators vote.** The quorum stays two thirds plus
+  one of all active validators; a commit signature (`CommitQuorumPolicy::counts_signer`), a
+  prevote or a precommit (`Bft::ignore_votes_of`) counts only when its validator holds a valid
+  declaration at that height. Below version 11 commit validation and the agreement machine
+  behave exactly as before.
+- **Changed — a node does not sign what it did not declare.** At a height of version 11 a
+  validator node checks that its validator's declaration is valid and names the imprint of its
+  own executable (taken once per process); if not it logs `CANNOT SIGN: …` once per reason and
+  stays silent.
+- **Added — `pqcd release declare <node.json> [--proof <file>] [--node <url>] [--fee <n>]
+  [--wait-secs <n>] [--dry-run]`.** Builds the declaration from the object proof of this `pqcd`
+  (downloaded from `release-proofs/<tag>/` when not given), refuses a proof of another binary,
+  signs with the node keystore and prints `DECLARE_OK <tx hash>`. A validator node runs the same
+  steps by itself at start from version 10 when its declaration is missing or names another
+  binary (release builds; `VIPER_RELEASE_CHECK=off` turns it off).
+- **Added — API:** `release_attestation_id`, `release_binary_imprint`, `release_declared_at`,
+  `release_valid` in `GET /v1/validators` and `GET /v1/validators/{address}`;
+  `GET /v1/release-publishers`.
+- **Added — test feature `test-release-publishers`** (pqc-types, pqcd): the local network
+  `viper-release-test` has a release publisher, for `crates/pqcd/tests/release_declaration.rs`.
+  Never part of a release build.
+- `KNOWN-ISSUES.md` R-26: a declaration is a claim, not a measurement; light and offline
+  verifiers still count every active signature.
+
 ### 0.27.0 — what a peer may take from a node, and a snapshot proven from the genesis (2026-12-18)
 
 No consensus rule change: a node on 0.26.x stays on the network. Closes `KNOWN-ISSUES.md` G-09, G-10 and G-11, the network issues left open by the review of 2026-12-14, before validators of other operators are invited.

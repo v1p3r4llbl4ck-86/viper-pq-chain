@@ -330,6 +330,70 @@ pub(super) async fn handle_archival_record_by_epoch(
     }
 }
 
+/// The release declaration of `operator` as the validator endpoints show
+/// it (ADR-098): attestation, binary imprint, height of the declaration,
+/// and whether it counts for the next block. All `null`/`false` without a
+/// declaration.
+pub(super) fn release_declaration_json(
+    state: &pqc_state::StateStore,
+    operator: &pqc_types::Address,
+) -> [(&'static str, serde_json::Value); 4] {
+    let declaration = state.get_release_declaration(operator);
+    let next = state.block_height().saturating_add(1);
+    [
+        (
+            "release_attestation_id",
+            serde_json::json!(declaration.map(|d| d.attestation_id.to_hex())),
+        ),
+        (
+            "release_binary_imprint",
+            serde_json::json!(declaration.map(|d| hex::encode(d.binary_imprint))),
+        ),
+        (
+            "release_declared_at",
+            serde_json::json!(declaration.map(|d| d.declared_at_height)),
+        ),
+        (
+            "release_valid",
+            serde_json::json!(
+                declaration.is_some() && pqc_state::declaration_valid_at(state, operator, next)
+            ),
+        ),
+    ]
+}
+
+/// GET /v1/release-publishers — the accounts whose attestation of a release
+/// folder registers a release (ADR-097, ADR-098 §1): the list in the state
+/// from rules version 10, else the one compiled in for the network.
+pub(super) async fn handle_release_publishers(
+    State(state): State<SharedLiveNodeState>,
+) -> Response {
+    let guard = state.lock().await;
+    let (source, publishers): (&str, Vec<String>) = match guard.state.release_publishers() {
+        Some(publishers) => ("state", publishers.iter().map(hex::encode).collect()),
+        None => {
+            let chain_id = String::from_utf8_lossy(guard.state.chain_id()).into_owned();
+            (
+                "compiled",
+                pqc_types::builtin_release_publishers(&chain_id)
+                    .iter()
+                    .map(hex::encode)
+                    .collect(),
+            )
+        }
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "data": {
+                "source": source,
+                "publishers": publishers,
+            }
+        })),
+    )
+        .into_response()
+}
+
 /// GET /v1/validators — returns all registered validators.
 /// Used by the block explorer Validators tab.
 pub(super) async fn handle_validators(State(state): State<SharedLiveNodeState>) -> Response {
@@ -355,7 +419,7 @@ pub(super) async fn handle_validators(State(state): State<SharedLiveNodeState>) 
                 .state
                 .get_validator_peer_id(&v.operator)
                 .map(hex::encode);
-            serde_json::json!({
+            let mut entry = serde_json::json!({
                 "address": hex::encode(v.operator.0),
                 "node_id": v.node_id,
                 "consensus_alg_id": v.consensus_alg_id.as_u16(),
@@ -363,7 +427,13 @@ pub(super) async fn handle_validators(State(state): State<SharedLiveNodeState>) 
                 "self_bond": v.self_bond.to_string(),
                 "registered_height": v.registered_height,
                 "peer_id_hex": peer_id,
-            })
+            });
+            if let Some(map) = entry.as_object_mut() {
+                for (key, value) in release_declaration_json(&guard.state, &v.operator) {
+                    map.insert(key.to_owned(), value);
+                }
+            }
+            entry
         })
         .collect();
     (StatusCode::OK, Json(serde_json::json!(validators))).into_response()
@@ -531,29 +601,31 @@ pub(super) async fn handle_validator_get(
                 .state
                 .get_validator_peer_id(&v.operator)
                 .map(hex::encode);
-            (
-                StatusCode::OK,
-                Json(serde_json::json!({
-                    "data": {
-                        "address": hex::encode(v.operator.0),
-                        "node_id": v.node_id,
-                        "consensus_alg_id": v.consensus_alg_id.as_u16(),
-                        "consensus_pk_hex": hex::encode(&v.consensus_pk),
-                        "self_bond": v.self_bond.to_string(),
-                        "status": validator_status_str(&v.status),
-                        "registered_height": v.registered_height,
-                        "tombstoned": v.tombstoned,
-                        "peer_id_hex": peer_id,
-                        // Classical key of the composite consensus
-                        // signature (ADR-088); `null` until registered.
-                        "classical_pk_hex": guard
-                            .state
-                            .get_classical_key(&v.operator)
-                            .map(|k| hex::encode(&k.classical_pk)),
-                    }
-                })),
-            )
-                .into_response()
+            let mut body = serde_json::json!({
+                "data": {
+                    "address": hex::encode(v.operator.0),
+                    "node_id": v.node_id,
+                    "consensus_alg_id": v.consensus_alg_id.as_u16(),
+                    "consensus_pk_hex": hex::encode(&v.consensus_pk),
+                    "self_bond": v.self_bond.to_string(),
+                    "status": validator_status_str(&v.status),
+                    "registered_height": v.registered_height,
+                    "tombstoned": v.tombstoned,
+                    "peer_id_hex": peer_id,
+                    // Classical key of the composite consensus
+                    // signature (ADR-088); `null` until registered.
+                    "classical_pk_hex": guard
+                        .state
+                        .get_classical_key(&v.operator)
+                        .map(|k| hex::encode(&k.classical_pk)),
+                }
+            });
+            if let Some(map) = body["data"].as_object_mut() {
+                for (key, value) in release_declaration_json(&guard.state, &v.operator) {
+                    map.insert(key.to_owned(), value);
+                }
+            }
+            (StatusCode::OK, Json(body)).into_response()
         }
         None => (
             StatusCode::NOT_FOUND,

@@ -112,7 +112,12 @@ default = ["token_economics"]
 ## Test only: the build also applies rules version 2 (a no-op upgrade that
 ## exists to exercise an upgrade boundary, `tests/upgrade_boundary.rs`).
 ## A node built with it says so at startup. Never part of a release build.
-test-rules-v10 = ["pqc-types/test-rules-v10"]
+test-rules-v12 = ["pqc-types/test-rules-v12"]
+
+## Test only: the local network `viper-release-test` has a release publisher
+## (`tests/release_declaration.rs`, ADR-098). A node built with it says so at
+## startup. Never part of a release build.
+test-release-publishers = ["pqc-types/test-release-publishers"]
 
 ## Cross-workspace `token_economics` propagation. Disabling at this
 ## level (via --no-default-features) cascades through every transitive
@@ -178,6 +183,10 @@ rqrr = { version = "0.11", default-features = false }
 
 # The malicious-node scenarios only inject faults when `attack-modes` is on;
 # without it every assertion is vacuously true. Never run them vacuously.
+[[test]]
+name = "release_declaration"
+required-features = ["test-release-publishers"]
+
 [[test]]
 name = "malicious_node"
 required-features = ["attack-modes"]

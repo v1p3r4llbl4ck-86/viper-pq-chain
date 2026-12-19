@@ -430,6 +430,12 @@ pub(super) fn compute_proposal_leaf_hash(proposal: &PendingProposal) -> [u8; 32]
             d.push_chunk(p.spec_ref.as_bytes());
             d.push_chunk(&[encode_lifecycle_byte(p.lifecycle)]);
         }
+        ProposalEffect::ReleasePublisherUpdate { add, address } => {
+            // ADR-098 §1, rules version 10.
+            d.push_chunk(&[0x09]);
+            d.push_chunk(&[u8::from(*add)]);
+            d.push_chunk(&address.0);
+        }
     }
 
     d.push_chunk(&proposal.rationale_hash);
@@ -511,6 +517,31 @@ pub(super) fn compute_classical_key_leaf_hash(key: &pqc_types::ValidatorClassica
         d.push_chunk(pk);
         d.push_chunk(&retired_at.to_be_bytes());
     }
+    d.finish()
+}
+
+/// Leaf of the release publishers (category `0x16`, ADR-098): the count,
+/// then the addresses in ascending order.
+pub(super) fn compute_release_publishers_leaf_hash(
+    publishers: &std::collections::BTreeSet<[u8; 32]>,
+) -> [u8; 32] {
+    let mut d = TaggedHasher::new(b"VIPER-RELEASE-PUBLISHERS-V1");
+    d.push_u64(publishers.len() as u64);
+    for address in publishers {
+        d.push_chunk(address);
+    }
+    d.finish()
+}
+
+/// Leaf of a validator's release declaration (category `0x17`, ADR-098).
+pub(super) fn compute_release_declaration_leaf_hash(
+    declaration: &pqc_types::ReleaseDeclaration,
+) -> [u8; 32] {
+    let mut d = TaggedHasher::new(b"VIPER-RELEASE-DECLARATIONS-V1");
+    d.push_chunk(&declaration.validator);
+    d.push_chunk(&declaration.attestation_id.0);
+    d.push_chunk(&declaration.binary_imprint);
+    d.push_chunk(&declaration.declared_at_height.to_be_bytes());
     d.finish()
 }
 

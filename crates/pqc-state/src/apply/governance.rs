@@ -22,7 +22,7 @@ use pqc_crypto::{
 };
 use pqc_tx::{codec::encode_tx, compute_tx_hash};
 use pqc_types::{
-    account::{VERIFIER_TEMPLATE_CORE_RESERVED_MAX, VERIFIER_TEMPLATE_GOV_MIN},
+    account::{Address, VERIFIER_TEMPLATE_CORE_RESERVED_MAX, VERIFIER_TEMPLATE_GOV_MIN},
     governance::{
         AddAlgorithmProposal, AddAuthTemplateProposal, AddHashProposal, GovernanceProposalType,
         GovernanceReceipt, PendingProposal, PendingUpgrade, ProposalEffect, ProposalStatus,
@@ -103,7 +103,7 @@ pub fn apply_governance_proposal(
         return Err(ApplyError::DuplicateProposal);
     }
 
-    let payload = decode_proposal_payload(&tx.payload)?;
+    let payload = decode_proposal_payload(&tx.payload, store.rules_version())?;
 
     let (voting_period, timelock) = governance_windows(store.rules_version());
     let voting_deadline = store.block_height().saturating_add(voting_period);
@@ -333,6 +333,25 @@ fn tally_one(store: &mut StateStore, id: TxHash, current_height: u64) {
             }
             ProposalEffect::AddHash(p) => execute_add_hash(store, id.clone(), p),
             ProposalEffect::AddAuthTemplate(p) => execute_add_auth_template(store, id.clone(), p),
+            ProposalEffect::ReleasePublisherUpdate { add, address } => {
+                let changed = store.update_release_publisher(*add, address.0);
+                if changed {
+                    tracing::info!(
+                        proposal_id = %id.to_hex(),
+                        add,
+                        address = %address,
+                        "governance release_publisher_update executed"
+                    );
+                } else {
+                    tracing::warn!(
+                        proposal_id = %id.to_hex(),
+                        add,
+                        address = %address,
+                        "release_publisher_update: the list would not change — skipping"
+                    );
+                }
+                changed
+            }
         };
 
         // Update proposal status: ExecutionFailed if the effect was skipped.
@@ -748,7 +767,13 @@ struct ProposalPayload {
     rationale_hash: [u8; 32],
 }
 
-fn decode_proposal_payload(payload: &[u8]) -> Result<ProposalPayload, ApplyError> {
+fn decode_proposal_payload(
+    payload: &[u8],
+    rules_version: u16,
+) -> Result<ProposalPayload, ApplyError> {
+    // Rules version 10 (ADR-098 §1): the keys of `ReleasePublisherUpdate`.
+    // Below it they are unknown keys, as they always were.
+    let release_keys = pqc_types::release_declarations(rules_version);
     if payload.is_empty() {
         return Err(ApplyError::PayloadDecode("empty payload".into()));
     }
@@ -794,6 +819,9 @@ fn decode_proposal_payload(payload: &[u8]) -> Result<ProposalPayload, ApplyError
     let mut add_hash_spec_ref: Option<String> = None;
     let mut add_hash_output_size_bytes: Option<u32> = None;
     let mut add_hash_initial_lifecycle: Option<Lifecycle> = None;
+    // ReleasePublisherUpdate fields (ADR-098 §1) — keys 50..=51:
+    let mut release_publisher_add: Option<bool> = None;
+    let mut release_publisher_address: Option<[u8; 32]> = None;
 
     for (k, v) in map {
         let key = match k {
@@ -966,6 +994,17 @@ fn decode_proposal_payload(payload: &[u8]) -> Result<ProposalPayload, ApplyError
                     _ => return Err(ApplyError::InvalidInitialLifecycle),
                 });
             }
+            50 if release_keys => {
+                release_publisher_add = Some(match v {
+                    Value::Bool(add) => add,
+                    _ => {
+                        return Err(ApplyError::PayloadDecode(
+                            "field 50 (add) must be a boolean".into(),
+                        ))
+                    }
+                });
+            }
+            51 if release_keys => release_publisher_address = Some(expect_hash32(v)?),
             _ => {
                 return Err(ApplyError::PayloadDecode(format!(
                     "unknown payload key: {key}"
@@ -1154,6 +1193,27 @@ fn decode_proposal_payload(payload: &[u8]) -> Result<ProposalPayload, ApplyError
             // `ProposalOutOfScope`. Genesis ships only with
             // `VERIFIER_TEMPLATE_ID_EOA`.
             return Err(ApplyError::ProposalOutOfScope);
+        }
+        GovernanceProposalType::ReleasePublisherUpdate => {
+            // Before rules version 10 the type does not exist: refused as
+            // an unknown type was.
+            if !release_keys {
+                return Err(ApplyError::ProposalOutOfScope);
+            }
+            let add = release_publisher_add.ok_or_else(|| {
+                ApplyError::PayloadDecode(
+                    "missing field 50 (add) for ReleasePublisherUpdate".into(),
+                )
+            })?;
+            let address = release_publisher_address.ok_or_else(|| {
+                ApplyError::PayloadDecode(
+                    "missing field 51 (address) for ReleasePublisherUpdate".into(),
+                )
+            })?;
+            ProposalEffect::ReleasePublisherUpdate {
+                add,
+                address: Address(address),
+            }
         }
     };
 

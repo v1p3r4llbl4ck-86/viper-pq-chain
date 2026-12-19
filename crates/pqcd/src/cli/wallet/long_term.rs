@@ -95,10 +95,10 @@ pub(crate) struct Node {
 
 pub(crate) struct AccountKey {
     /// Hex of the public key; empty from a node older than v0.16.0.
-    public_key: String,
-    alg_id: u16,
-    key_version: u32,
-    status: String,
+    pub(crate) public_key: String,
+    pub(crate) alg_id: u16,
+    pub(crate) key_version: u32,
+    pub(crate) status: String,
     allowed_tx_types: u32,
     valid_from_height: u64,
 }
@@ -106,7 +106,7 @@ pub(crate) struct AccountKey {
 pub(crate) struct AccountInfo {
     pub(crate) nonce: u64,
     balance: String,
-    keys: Vec<AccountKey>,
+    pub(crate) keys: Vec<AccountKey>,
 }
 
 impl Node {

@@ -1624,7 +1624,10 @@ pub(super) async fn handle_non_proposer_proposal_if_applicable(
     }
 
     // Threshold check: if the gossiped block already carries threshold
-    // sigs, it's a final block — fall through to import.
+    // sigs, it's a final block — fall through to import. A raw count: this
+    // path runs only below rules version 3, so never under version 11,
+    // where only declared validators' signatures count (ADR-098 §4); the
+    // import validates the block either way.
     let policy = match pqc_consensus::CommitQuorumPolicy::from_state_store(&guard.state, None)
         .expect("StateStore yields a valid CommitQuorumPolicy")
     {

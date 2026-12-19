@@ -901,7 +901,10 @@ pub(super) async fn consensus_loop(
                 // threshold, DROP this proposal and let the next tick
                 // retry — do not persist a partial block. In legacy
                 // mode the block inherently carries all needed sigs,
-                // so this check is skipped.
+                // so this check is skipped. A raw count: these loops run
+                // only below rules version 3, never under version 11 where
+                // only declared validators' signatures count (ADR-098 §4),
+                // and the append validates the block either way.
                 if matches!(preimage_mode, pqc_consensus::CommitPreimageMode::Distributed { .. }) {
                     let threshold_met = {
                         let guard = state.lock().await;

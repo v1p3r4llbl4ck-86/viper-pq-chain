@@ -39,8 +39,11 @@ pub const KNOWN_NETWORKS: &[KnownNetwork] = &[KnownNetwork {
         (7, 16_600),
         (8, 21_000),
         (9, 22_400),
+        (10, 29_000),
+        (11, 32_000),
     ],
     // The release publisher of the testnet (TASK-270): attested v0.26.1 as
+    // (equal to `pqc_types::builtin_release_publishers`, a test checks it)
     // an object at block 24 901 (attestation 36c35e34…).
     release_publishers: &["fbad2aa440a691a512daa046bed2cde544be453fb1b82490cdde7fda3e9e80d3"],
 }];
@@ -53,4 +56,27 @@ pub fn known_network(chain_id: &str) -> Option<&'static KnownNetwork> {
 /// not know, or one without registered releases.
 pub fn release_publishers(chain_id: &str) -> &'static [&'static str] {
     known_network(chain_id).map_or(&[], |n| n.release_publishers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The state of a network takes its release publishers from
+    /// `pqc_types::upgrade::BUILTIN_RELEASE_PUBLISHERS` at rules version 10
+    /// (ADR-098 §1); the offline check reads this table. They are one list.
+    #[test]
+    fn release_publishers_are_the_ones_the_state_takes() {
+        for (chain_id, publishers) in pqc_types::upgrade::BUILTIN_RELEASE_PUBLISHERS {
+            let hex: Vec<String> = publishers.iter().map(hex::encode).collect();
+            assert_eq!(release_publishers(chain_id), hex, "{chain_id}");
+        }
+        for network in KNOWN_NETWORKS {
+            let compiled: Vec<String> = pqc_types::builtin_release_publishers(network.chain_id)
+                .iter()
+                .map(hex::encode)
+                .collect();
+            assert_eq!(network.release_publishers, compiled, "{}", network.chain_id);
+        }
+    }
 }

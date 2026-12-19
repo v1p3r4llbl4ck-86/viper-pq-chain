@@ -67,6 +67,21 @@ pub struct CommitQuorumPolicy {
     /// whose commit signatures are composite (rules version 6, ADR-088).
     /// A validator absent from this map has no key under that rule.
     classical_keys: HashMap<Vec<u8>, Vec<u8>>,
+    /// Validators with a valid release declaration (ADR-098 §3) at the
+    /// block this policy was built for: the block after the state it was
+    /// built from. `None` for a policy not built from a state.
+    release_declared: Option<ReleaseDeclared>,
+}
+
+/// Who may count toward the commit quorum of one height under rules
+/// version 11 (ADR-098 §4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReleaseDeclared {
+    /// The height the set was computed at: the state's height plus one.
+    height: u64,
+    /// Operator addresses of the active validators that hold a valid
+    /// release declaration at `height`.
+    validators: HashSet<Vec<u8>>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -129,6 +144,7 @@ impl CommitQuorumPolicy {
             preimage_mode: CommitPreimageMode::Legacy,
             fork_digest: ForkDigest::viper_research_1(),
             classical_keys: HashMap::new(),
+            release_declared: None,
         })
     }
 
@@ -213,6 +229,49 @@ impl CommitQuorumPolicy {
         self.quorum_threshold
     }
 
+    /// Does a commit signature of `address` on a block at `height` with
+    /// header version `header_version` count toward the quorum (ADR-098
+    /// §4)?
+    ///
+    /// Up to rules version 10 every signature of an active validator
+    /// counts. From version 11 only the signatures of validators with a
+    /// valid release declaration at `height` do, while the threshold stays
+    /// the one of all active validators. The declarations are known only
+    /// for the height this policy was built for (from the parent state of
+    /// the block); a policy used for another height — the tail of a
+    /// checkpoint or of a snapshot checked against one state, a static
+    /// policy — counts every active signature, as a light client does
+    /// (KNOWN-ISSUES).
+    pub fn counts_signer(&self, address: &[u8], height: u64, header_version: u16) -> bool {
+        if !pqc_types::declared_quorum(header_version) {
+            return true;
+        }
+        match &self.release_declared {
+            Some(declared) if declared.height == height => declared.validators.contains(address),
+            _ => true,
+        }
+    }
+
+    /// Commit signatures of `block` that would count toward the quorum,
+    /// signatures not verified: a cheap "is this block final already"
+    /// estimate. [`validate_block_commit_quorum`] is the check.
+    pub fn counted_signatures(&self, block: &Block) -> usize {
+        let mut seen = HashSet::new();
+        block
+            .commit_signatures
+            .iter()
+            .filter(|c| seen.insert(c.validator_address.as_slice()))
+            .filter(|c| self.validator_by_address(&c.validator_address).is_some())
+            .filter(|c| {
+                self.counts_signer(
+                    &c.validator_address,
+                    block.header.height,
+                    block.header.header_version,
+                )
+            })
+            .count()
+    }
+
     pub fn validator_by_address(&self, address: &[u8]) -> Option<&CommitValidator> {
         self.validators
             .iter()
@@ -255,12 +314,29 @@ impl CommitQuorumPolicy {
             })
             .collect();
 
+        // ADR-098 §3-§4: who holds a valid release declaration at the next
+        // block. Computed whatever the rules version; only blocks of rules
+        // version 11 and later look at it.
+        let height = store.block_height().saturating_add(1);
+        let declared: HashSet<Vec<u8>> = validators
+            .iter()
+            .filter(|v| {
+                <[u8; 32]>::try_from(v.address.as_slice()).is_ok_and(|address| {
+                    pqc_state::declaration_valid_at(store, &pqc_types::Address(address), height)
+                })
+            })
+            .map(|v| v.address.clone())
+            .collect();
+
         CommitQuorumPolicy::new(validators, quorum_threshold).map(|policy| {
-            Some(
-                policy
-                    .with_fork_digest(store.fork_digest())
-                    .with_classical_keys(classical_keys),
-            )
+            let mut policy = policy
+                .with_fork_digest(store.fork_digest())
+                .with_classical_keys(classical_keys);
+            policy.release_declared = Some(ReleaseDeclared {
+                height,
+                validators: declared,
+            });
+            Some(policy)
         })
     }
 }
@@ -395,7 +471,15 @@ pub fn validate_block_commit_quorum(
                 validator_address_hex: signer_hex,
                 detail: err.to_string(),
             })?;
-        valid_commits += 1;
+        // Rules version 11 (ADR-098 §4): a valid signature of a validator
+        // without a valid release declaration is ignored, not refused.
+        if policy.counts_signer(
+            &commit.validator_address,
+            block.header.height,
+            block.header.header_version,
+        ) {
+            valid_commits += 1;
+        }
     }
 
     if valid_commits < policy.quorum_threshold() {
@@ -419,3 +503,6 @@ mod adr_051_preimage_mode_tests;
 
 #[cfg(test)]
 mod hybrid_tests;
+
+#[cfg(test)]
+mod release_tests;

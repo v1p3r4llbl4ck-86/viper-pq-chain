@@ -703,3 +703,81 @@ fn a_resumed_validator_does_not_vote_again_where_it_voted() {
         "{actions:?}"
     );
 }
+
+// ── Rules version 11: only declared validators' votes count (ADR-098) ─────
+
+/// `Net::new` with the votes of `ignored` not counted by anybody: they are
+/// up and vote, as a validator without a valid release declaration that
+/// did not refuse to sign would.
+fn net_ignoring(n: u8, ignored: &[u8]) -> Net {
+    let mut net = Net::new(n, &[]);
+    for node in &mut net.nodes {
+        node.ignore_votes_of(ignored.iter().map(|&i| id(i)));
+    }
+    net
+}
+
+#[test]
+fn the_votes_of_undeclared_validators_count_toward_no_quorum() {
+    // One of four undeclared: the three others are a quorum of four.
+    let mut net = net_ignoring(4, &[2]);
+    net.settle();
+    let decided = Some((0, block_of(id(4), 0)));
+    for node in [0, 2, 3] {
+        assert_eq!(net.decided[node], decided, "node {node}");
+    }
+    // The commit certificate holds no vote of the undeclared validator.
+    let precommitters = net.nodes[0].precommitters(0, block_of(id(4), 0));
+    assert!(!precommitters.contains(&id(2)));
+    assert!(precommitters.len() >= quorum(4));
+    net.assert_agreement();
+}
+
+#[test]
+fn two_undeclared_of_four_stop_the_height_though_everyone_votes() {
+    // Two of four undeclared: everybody votes for the same block, yet the
+    // two declared votes are not more than two thirds of four.
+    let mut net = net_ignoring(4, &[1, 2]);
+    net.settle();
+    for _ in 0..3 {
+        net.fire(TimeoutKind::Propose);
+        net.fire(TimeoutKind::Prevote);
+        net.fire(TimeoutKind::Precommit);
+    }
+    assert!(net.decided.iter().all(Option::is_none), "{:?}", net.decided);
+    // The threshold is still over all four: the set did not shrink.
+    assert_eq!(net.nodes[2].validators().len(), 4);
+    net.assert_nobody_signed_twice();
+}
+
+#[test]
+fn ignoring_a_validator_drops_the_votes_already_counted() {
+    let (mut machine, _) = Bft::start(id(1), vec![id(1), id(2), id(3), id(4)], 7);
+    for v in [2, 3] {
+        machine.step_with(Input::Vote {
+            round: 5,
+            vote_type: VoteType::Prevote,
+            validator: id(v),
+            block: None,
+        });
+    }
+    // Two of four in round 5 pull it forward (more than a third)...
+    assert_eq!(machine.round(), 5);
+    let (mut machine, _) = Bft::start(id(1), vec![id(1), id(2), id(3), id(4)], 7);
+    machine.step_with(Input::Vote {
+        round: 5,
+        vote_type: VoteType::Prevote,
+        validator: id(2),
+        block: None,
+    });
+    machine.ignore_votes_of([id(2)]);
+    machine.step_with(Input::Vote {
+        round: 5,
+        vote_type: VoteType::Prevote,
+        validator: id(3),
+        block: None,
+    });
+    // ...but not when one of them is ignored.
+    assert_eq!(machine.round(), 0);
+    assert!(machine.ignored().contains(&id(2)));
+}

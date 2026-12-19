@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v10"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V9;
-/// With `test-rules-v10` the build also knows a version 10 that changes
+#[cfg(not(feature = "test-rules-v12"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V11;
+/// With `test-rules-v12` the build also knows a version 12 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v10")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 10;
+#[cfg(feature = "test-rules-v12")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 12;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -126,6 +126,36 @@ pub const RULES_VERSION_V9: u16 = 9;
 /// attestations under `rules_version` (rules version 9)?
 pub fn object_relations(rules_version: u16) -> bool {
     rules_version >= RULES_VERSION_V9
+}
+
+/// Rules version 10 — release publishers and release declarations
+/// (ADR-098 §1-§3). At the first block of version 10 the state takes the
+/// release publishers compiled in for the network
+/// ([`builtin_release_publishers`]); from then on governance changes them
+/// (`ReleasePublisherUpdate`). A validator declares which registered
+/// release it runs (`ValidatorDeclareRelease`), and the chain checks the
+/// declaration against the attestation of the release and the object proof
+/// of the binary. Declarations do not change agreement yet. Up to version 9
+/// the proposal type and the transaction do not exist.
+pub const RULES_VERSION_V10: u16 = 10;
+
+/// Are release publishers and release declarations in the state under
+/// `rules_version` (rules version 10)?
+pub fn release_declarations(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V10
+}
+
+/// Rules version 11 — declared quorum (ADR-098 §4-§5). The quorum stays
+/// two thirds plus one of all active validators, but a commit signature, a
+/// prevote or a precommit counts only when its validator holds a valid
+/// release declaration at that height. Up to version 10 every vote of an
+/// active validator counts.
+pub const RULES_VERSION_V11: u16 = 11;
+
+/// Do only votes of validators with a valid release declaration count
+/// under `rules_version` (rules version 11)?
+pub fn declared_quorum(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V11
 }
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
@@ -426,6 +456,8 @@ pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
         (7, 16_600),
         (8, 21_000),
         (9, 22_400),
+        (10, 29_000),
+        (11, 32_000),
     ],
 )];
 
@@ -442,6 +474,45 @@ pub fn builtin_schedule(chain_id: &str) -> Option<UpgradeSchedule> {
     // A built-in schedule this build cannot apply is a release bug; the
     // `builtin_schedules_are_valid` test catches it before it ships.
     UpgradeSchedule::new(upgrades).ok()
+}
+
+/// Release publishers of the public networks (ADR-097 §2, ADR-098 §1):
+/// `(chain_id, &[account address])`. An attestation of a release folder
+/// counts only when one of these accounts made it. From rules version 10
+/// the state takes this list at the first block of the version and
+/// governance changes it from then on; before, and for offline checks,
+/// this table is the list (`viper_evidence::networks` reads it too).
+pub const BUILTIN_RELEASE_PUBLISHERS: &[(&str, &[[u8; 32]])] = &[(
+    "viper-testnet-7",
+    &[[
+        0xfb, 0xad, 0x2a, 0xa4, 0x40, 0xa6, 0x91, 0xa5, 0x12, 0xda, 0xa0, 0x46, 0xbe, 0xd2, 0xcd,
+        0xe5, 0x44, 0xbe, 0x45, 0x3f, 0xb1, 0xb8, 0x24, 0x90, 0xcd, 0xde, 0x7f, 0xda, 0x3e, 0x9e,
+        0x80, 0xd3,
+    ]],
+)];
+
+/// Test only (`test-release-publishers`): the release publisher of the
+/// local network [`TEST_RELEASE_NETWORK`], so that a test network can
+/// register a release and its validators declare it.
+#[cfg(feature = "test-release-publishers")]
+pub const TEST_RELEASE_PUBLISHER: [u8; 32] = [0x9B; 32];
+
+/// Test only (`test-release-publishers`): the network that has
+/// [`TEST_RELEASE_PUBLISHER`].
+#[cfg(feature = "test-release-publishers")]
+pub const TEST_RELEASE_NETWORK: &str = "viper-release-test";
+
+/// The compiled-in release publishers of `chain_id`; empty for a network
+/// that has none (it registers no release).
+pub fn builtin_release_publishers(chain_id: &str) -> &'static [[u8; 32]] {
+    #[cfg(feature = "test-release-publishers")]
+    if chain_id == TEST_RELEASE_NETWORK {
+        return std::slice::from_ref(&TEST_RELEASE_PUBLISHER);
+    }
+    BUILTIN_RELEASE_PUBLISHERS
+        .iter()
+        .find(|(id, _)| *id == chain_id)
+        .map_or(&[], |(_, publishers)| publishers)
 }
 
 #[cfg(test)]
@@ -462,6 +533,22 @@ mod tests {
         assert_eq!(s.rules_version_at(u64::MAX), 1);
         assert_eq!(s.next_after(0), None);
         assert_eq!(s.check_header(10, 1), Ok(()));
+    }
+
+    #[test]
+    fn release_publishers_are_per_network() {
+        let publishers = builtin_release_publishers("viper-testnet-7");
+        assert_eq!(publishers.len(), 1);
+        let hex: String = publishers[0].iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "fbad2aa440a691a512daa046bed2cde544be453fb1b82490cdde7fda3e9e80d3"
+        );
+        assert!(builtin_release_publishers("some-local-net").is_empty());
+        assert!(!release_declarations(RULES_VERSION_V9));
+        assert!(release_declarations(RULES_VERSION_V10));
+        assert!(!declared_quorum(RULES_VERSION_V10));
+        assert!(declared_quorum(RULES_VERSION_V11));
     }
 
     #[test]
@@ -534,7 +621,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v10"))]
+    #[cfg(not(feature = "test-rules-v12"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
@@ -547,25 +634,27 @@ mod tests {
                 up(7, 600),
                 up(8, 700),
                 up(9, 800),
-                up(10, 900)
+                up(10, 900),
+                up(11, 1_000),
+                up(12, 1_100)
             ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 10,
-                supported: 9
+                rules_version: 12,
+                supported: 11
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v10"))]
+    #[cfg(not(feature = "test-rules-v12"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 10),
+            s.check_header(50, 12),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 10,
-                supported: 9
+                found: 12,
+                supported: 11
             })
         );
         assert_eq!(

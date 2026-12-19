@@ -12,6 +12,7 @@ pub mod storage_fund;
 pub mod store;
 pub mod upgrade;
 
+pub use apply::release::declaration_valid_at;
 pub use apply::validator::{
     encode_empty_validator_payload, encode_register_payload, encode_rotate_peer_id_payload,
 };

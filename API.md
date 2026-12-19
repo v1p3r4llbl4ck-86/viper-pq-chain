@@ -56,8 +56,9 @@ Runtime router (`pqcd devnet-serve`), always on:
 | GET | `/v1/light-client/attestations/{height}` | the sync-committee signatures the node holds for the header at `height`, quorum or not (last 128 heights) |
 | GET | `/v/{attestation_id}` | HTML: the verification page a printed QR opens ([specs/print-qr.md](specs/print-qr.md)) (node runtime only) |
 | GET | `/v1/proofs/{anchor_id}` | proof anchor (`anchor_id` = tx hash hex) |
-| GET | `/v1/validators` | validator set with `peer_id_hex` |
-| GET | `/v1/validators/{address}` | one validator |
+| GET | `/v1/validators` | validator set with `peer_id_hex` and the release declaration (`release_*`, TASK-271) |
+| GET | `/v1/validators/{address}` | one validator, with its release declaration |
+| GET | `/v1/release-publishers` | accounts whose attestation of a release folder registers a release (node runtime only; TASK-271) |
 | GET | `/v1/algorithms` | algorithm registry |
 | GET | `/v1/algorithms/{alg_id}` | one registry entry |
 | GET | `/v1/governance/proposals` | proposals list |
@@ -920,6 +921,33 @@ Optional filter: `?status=active` (accepts any validator status value).
 ```
 
 Consensus public keys are NOT exposed via the public read API. Only the algorithm is shown.
+
+**Release declaration** (TASK-271, ADR-098). Every validator object of `GET /v1/validators`
+and the `data` of `GET /v1/validators/{address}` carry four more fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `release_attestation_id` | hex string or null | the attestation of the release folder the validator declared (`ValidatorDeclareRelease`, `0x0407`); null without a declaration |
+| `release_binary_imprint` | hex string or null | imprint of the `pqcd` binary the validator declared (blob imprint, `specs/imprint.md`) |
+| `release_declared_at` | integer or null | height of the block that recorded the declaration |
+| `release_valid` | bool | the declaration counts for the next block: its attester is still a release publisher and the release is neither revoked nor expired, or was less than 1 440 blocks ago. From rules version 11 only these validators' votes and commit signatures count |
+
+`pqcd release declare <node.json>` sends the declaration; a validator node sends it by itself at
+start from rules version 10 (`docs/validator-onboarding.md` §7.3).
+
+---
+
+### GET /v1/release-publishers
+
+**Implemented**: yes (`pqcd devnet-serve`, TASK-271). ADR-097, ADR-098 §1.
+
+```json
+{ "data": { "source": "state", "publishers": ["fbad2aa4…80d3"] } }
+```
+
+`source` is `state` from rules version 10 on (the list governance changes with
+`ReleasePublisherUpdate`), `compiled` before (the list built into the binary for the network).
+An empty list registers no release.
 
 ---
 

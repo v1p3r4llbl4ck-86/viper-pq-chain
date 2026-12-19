@@ -705,6 +705,19 @@ impl DevnetNodeHandle {
             .map(|block| block.header.timestamp)
     }
 
+    /// The release declaration of `validator` (ADR-098) and whether it
+    /// counts for the next block, as the validator endpoints show it.
+    pub async fn release_declaration(
+        &self,
+        validator: &pqc_types::account::Address,
+    ) -> Option<(pqc_types::ReleaseDeclaration, bool)> {
+        let guard = self.state.lock().await;
+        let declaration = guard.state.get_release_declaration(validator)?.clone();
+        let next = guard.state.block_height().saturating_add(1);
+        let valid = pqc_state::declaration_valid_at(&guard.state, validator, next);
+        Some((declaration, valid))
+    }
+
     /// Return true if an attestation with the given id exists in the live state.
     pub async fn attestation_exists(&self, id: &pqc_types::attestation::AttestationId) -> bool {
         let guard = self.state.lock().await;
@@ -1958,9 +1971,14 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v10")]
+    #[cfg(feature = "test-rules-v12")]
     tracing::warn!(
-        "built with test-rules-v10: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v12: this binary applies a test-only rules version and is not a release build"
+    );
+    #[cfg(feature = "test-release-publishers")]
+    tracing::warn!(
+        "built with test-release-publishers: the network viper-release-test has a test release \
+         publisher; this binary is not a release build"
     );
     match upgrade_schedule.upgrades() {
         [] => tracing::info!("upgrade schedule: rules version 1 at every height"),
@@ -2216,6 +2234,12 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         // The two-phase agreement of rules version 3 runs beside the loop
         // of the earlier rules: each stands down at the heights of the
         // other.
+        // From rules version 10 the node declares its release by itself
+        // (ADR-098 §6); release builds only.
+        tasks.push(tokio::spawn(release_declare::auto_declare_release(
+            state.clone(),
+            shutdown_rx.clone(),
+        )));
         let (bft_tx, bft_rx) = tokio::sync::mpsc::unbounded_channel();
         state.lock().await.bft_tx = Some(bft_tx);
         tasks.push(tokio::spawn(bft_loop(
@@ -2350,6 +2374,7 @@ mod consensus_loops;
 use consensus_loops::{consensus_loop, producer_loop};
 
 mod bft_driver;
+mod release_declare;
 use bft_driver::{
     bft_loop, bft_owns_next_height, bft_rules_at, consensus_message_key, proposer_had_a_turn,
     round_is_plausible, wall_clock_ns, BftEvent, BftSeen, InboundProposal, Seen,
@@ -2436,6 +2461,7 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
         .route("/v1/status", get(handle_status))
         .route("/v1/validators", get(handle_validators))
         .route("/v1/validators/{address}", get(handle_validator_get))
+        .route("/v1/release-publishers", get(handle_release_publishers))
         .route("/v1/blocks/latest", get(handle_block_latest))
         .route("/v1/blocks/{height}", get(handle_block))
         .route("/v1/attestations/{id}", get(handle_attestation))
@@ -2537,8 +2563,8 @@ use read_api::{
     handle_algorithms_list, handle_archival_record_by_epoch, handle_archival_records_list,
     handle_attestation, handle_block, handle_block_latest, handle_evidence, handle_fee_market,
     handle_light_client_attestation, handle_light_client_attestation_latest, handle_proposal_get,
-    handle_proposal_votes, handle_proposals_list, handle_status, handle_tx_lookup,
-    handle_validator_get, handle_validators,
+    handle_proposal_votes, handle_proposals_list, handle_release_publishers, handle_status,
+    handle_tx_lookup, handle_validator_get, handle_validators,
 };
 
 mod list_api;
