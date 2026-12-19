@@ -244,6 +244,10 @@ pub(super) fn p2p_router(state: SharedLiveNodeState) -> Router {
         .route("/internal/p2p/session", post(handle_p2p_session))
         .route("/internal/p2p/blocks/{height}", get(handle_p2p_block))
         .route("/internal/p2p/snapshot", get(handle_p2p_snapshot))
+        .route(
+            "/internal/p2p/snapshot-proof/{height}",
+            get(handle_p2p_snapshot_proof),
+        )
         .route("/internal/metrics", get(handle_metrics))
         .with_state(state)
 }
@@ -428,6 +432,47 @@ pub(super) async fn handle_p2p_snapshot(
     State(state): State<SharedLiveNodeState>,
     axum_headers: axum::http::HeaderMap,
 ) -> Result<Response, DevnetHttpError> {
+    check_snapshot_session(&state, &axum_headers).await?;
+    let bytes = {
+        let guard = state.lock().await;
+        guard
+            .disk
+            .export_checkpoint_bytes()
+            .map_err(|err| DevnetHttpError(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
+    };
+    let Some(bytes) = bytes else {
+        return Err(DevnetHttpError(
+            StatusCode::NOT_FOUND,
+            "no snapshot available yet".into(),
+        ));
+    };
+    Ok(([(header::CONTENT_TYPE, "application/cbor")], bytes).into_response())
+}
+
+/// The proof of the snapshot at `height` (G-09), JSON
+/// `viper-snapshot-proof-v1`, under the same session as the snapshot.
+/// 404 when this node cannot build it.
+pub(super) async fn handle_p2p_snapshot_proof(
+    State(state): State<SharedLiveNodeState>,
+    axum::extract::Path(height): axum::extract::Path<u64>,
+    axum_headers: axum::http::HeaderMap,
+) -> Result<Response, DevnetHttpError> {
+    check_snapshot_session(&state, &axum_headers).await?;
+    let proof = {
+        let guard = state.lock().await;
+        crate::evidence::build_snapshot_proof(&guard.disk, &guard.evidence_index, height)
+    }
+    .map_err(|e| DevnetHttpError(StatusCode::NOT_FOUND, e.to_string()))?;
+    let bytes = serde_json::to_vec(&proof)
+        .map_err(|e| DevnetHttpError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], bytes).into_response())
+}
+
+/// The ML-KEM-768 session and snapshot-domain token of a snapshot request.
+async fn check_snapshot_session(
+    state: &SharedLiveNodeState,
+    axum_headers: &axum::http::HeaderMap,
+) -> Result<(), DevnetHttpError> {
     let session_id = axum_headers
         .get("x-p2p-session")
         .and_then(|v| v.to_str().ok())
@@ -464,22 +509,7 @@ pub(super) async fn handle_p2p_snapshot(
             "invalid session token".into(),
         ));
     }
-
-    let bytes = {
-        let guard = state.lock().await;
-        guard
-            .disk
-            .export_checkpoint_bytes()
-            .map_err(|err| DevnetHttpError(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?
-    };
-    let Some(bytes) = bytes else {
-        return Err(DevnetHttpError(
-            StatusCode::NOT_FOUND,
-            "no snapshot available yet".into(),
-        ));
-    };
-
-    Ok(([(header::CONTENT_TYPE, "application/cbor")], bytes).into_response())
+    Ok(())
 }
 
 /// Fetch the snapshot (checkpoint bytes) from a peer via the authenticated P2P endpoint.
@@ -506,6 +536,40 @@ pub(super) async fn fetch_peer_snapshot(
         .map(|bytes| bytes.to_vec())
 }
 
+/// Fetch the proof of the snapshot at `height` (G-09) from a peer.
+pub(super) async fn fetch_peer_snapshot_proof(
+    client: &Client,
+    peer: &PeerConfig,
+    session: &PeerSession,
+    height: u64,
+) -> Result<Vec<u8>> {
+    let token = compute_snapshot_token(&session.shared_secret);
+    let url = format!(
+        "http://{}/internal/p2p/snapshot-proof/{height}",
+        peer.p2p_addr
+    );
+    let response = client
+        .get(url)
+        .header("X-P2P-Session", &session.session_id)
+        .header("X-P2P-Token", hex::encode(token))
+        .send()
+        .await
+        .with_context(|| format!("snapshot proof request to {} failed", peer.node_id))?
+        .error_for_status()
+        .with_context(|| {
+            format!(
+                "{} has no proof of its snapshot (a release before 0.27, or an index that does \
+                 not reach back to genesis)",
+                peer.node_id
+            )
+        })?;
+    response
+        .bytes()
+        .await
+        .context("failed to read the snapshot proof")
+        .map(|bytes| bytes.to_vec())
+}
+
 /// Perform a cold-start snapshot bootstrap from a trusted peer.
 ///
 /// Called when the local disk store is empty AND `devnet.snapshot_source` is configured.
@@ -518,12 +582,24 @@ pub(super) async fn fetch_peer_snapshot(
 ///
 /// After return, the disk store is at the peer's tip height and ready for
 /// `recover_tip_with_checkpoint` followed by normal tail sync.
+/// A network with no genesis validator set (a single-producer development
+/// network) has no quorum certificate to prove a block final, so no snapshot
+/// proof can exist there: its snapshot is taken as before G-09, said loudly.
+/// A network with validators never comes here, see `devnet.rs`.
+fn warn_unproven_snapshot_on_a_network_without_validators(snapshot_height: u64) {
+    tracing::warn!(
+        snapshot_height,
+        "cold-start: this network has no genesis validator set, the snapshot is taken without a proof"
+    );
+}
+
 pub(super) async fn cold_start_from_snapshot(
     disk: &mut RocksDbChainStore,
     snapshot_source_addr: &str,
     chain_id: &[u8],
     fork_digest: pqc_types::ForkDigest,
-) -> Result<()> {
+    anchor: Option<&viper_evidence::NetworkAnchor>,
+) -> Result<Vec<u8>> {
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
@@ -563,6 +639,23 @@ pub(super) async fn cold_start_from_snapshot(
             .context("cold-start: failed to parse snapshot metadata")?;
         record.0
     };
+    // G-09: the snapshot is taken only with a proof that makes its block
+    // final from this node's own genesis.
+    let proof_bytes = match anchor {
+        Some(anchor) => {
+            let proof_bytes =
+                fetch_peer_snapshot_proof(&client, &snapshot_peer, &session, snapshot_height)
+                    .await
+                    .context("cold-start: snapshot proof download failed")?;
+            crate::evidence::check_snapshot_proof(anchor, &snapshot_bytes, &proof_bytes)
+                .context("cold-start: snapshot refused, it is not proven from the genesis")?;
+            proof_bytes
+        }
+        None => {
+            warn_unproven_snapshot_on_a_network_without_validators(snapshot_height);
+            Vec::new()
+        }
+    };
 
     // Fetch tail blocks (snapshot_height+1)..peer_height.
     let mut tail_block_bytes: Vec<Vec<u8>> = Vec::new();
@@ -593,7 +686,7 @@ pub(super) async fn cold_start_from_snapshot(
         final_height = disk.height(),
         "cold-start: bootstrap complete",
     );
-    Ok(())
+    Ok(proof_bytes)
 }
 
 /// A node with an empty disk that is asked for a snapshot says so at once.
@@ -682,6 +775,9 @@ enum SnapshotAnswer {
     Unreachable,
     /// Connected, perhaps, and silent for the whole wait.
     Silent,
+    /// A snapshot without a proof that ties it to this node's genesis, or
+    /// with one that does not hold (G-09). The peer is not asked again.
+    Unproven,
 }
 
 /// A peer that could not be reached this many times is not asked again.
@@ -699,7 +795,7 @@ fn after_answer(
 ) {
     let settled = match answer {
         SnapshotAnswer::Snapshot(_) | SnapshotAnswer::Silent => false,
-        SnapshotAnswer::Empty => true,
+        SnapshotAnswer::Empty | SnapshotAnswer::Unproven => true,
         SnapshotAnswer::Unreachable => {
             let n = unreachable.entry(peer).or_insert(0);
             *n += 1;
@@ -736,6 +832,9 @@ fn after_answer(
 ///   * no peer left to ask: each one has no checkpoint or is unreachable
 ///   * no answer after the last attempt
 ///   * `bootstrap_from_external_snapshot` rejected the bytes
+///
+/// Returns the snapshot proof taken with the snapshot (empty on a network
+/// without validators), for the evidence index (G-09).
 pub(super) async fn cold_start_from_libp2p_snapshot(
     disk: &mut RocksDbChainStore,
     handle: &pqc_p2p::SwarmHandle,
@@ -743,7 +842,33 @@ pub(super) async fn cold_start_from_libp2p_snapshot(
     libp2p_cfg: &crate::node::Libp2pConfig,
     chain_id: &[u8],
     fork_digest: pqc_types::ForkDigest,
-) -> Result<()> {
+    anchor: Option<&viper_evidence::NetworkAnchor>,
+) -> Result<Vec<u8>> {
+    let response = fetch_proven_snapshot(handle, inbound_rx, libp2p_cfg, anchor).await?;
+    tracing::info!(
+        snapshot_height = response.snapshot_height,
+        snapshot_bytes_len = response.snapshot_bytes.len(),
+        "libp2p cold-start: snapshot received — bootstrapping"
+    );
+    disk.bootstrap_from_external_snapshot(&response.snapshot_bytes, &[], chain_id, fork_digest)
+        .context("libp2p cold-start: bootstrap_from_external_snapshot failed")?;
+    tracing::info!(
+        final_height = disk.height(),
+        "libp2p cold-start: bootstrap complete; tail catch-up will follow via block-fetch"
+    );
+    Ok(response.proof)
+}
+
+/// Ask the bootstrap peers for a snapshot until one gives a snapshot proven
+/// from this node's genesis (`anchor`; any snapshot when `None`, a network
+/// without validators). Used by the cold start and, on a node whose
+/// evidence index does not reach back to genesis, for the proof alone.
+pub(super) async fn fetch_proven_snapshot(
+    handle: &pqc_p2p::SwarmHandle,
+    inbound_rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::p2p::InboundP2pEvent>,
+    libp2p_cfg: &crate::node::Libp2pConfig,
+    anchor: Option<&viper_evidence::NetworkAnchor>,
+) -> Result<pqc_p2p::SnapshotFetchResponse> {
     let mut candidates = snapshot_candidates(&libp2p_cfg.bootstrap_peers);
     if candidates.is_empty() {
         anyhow::bail!("libp2p cold-start: no bootstrap peer with a /p2p/<peer_id> to ask");
@@ -806,28 +931,37 @@ pub(super) async fn cold_start_from_libp2p_snapshot(
                     .await
             }
         };
-        match &answer {
-            SnapshotAnswer::Snapshot(response) => {
-                tracing::info!(
-                    peer = %peer_id,
-                    snapshot_height = response.snapshot_height,
-                    snapshot_bytes_len = response.snapshot_bytes.len(),
-                    attempt,
-                    "libp2p cold-start: snapshot received — bootstrapping"
-                );
-                disk.bootstrap_from_external_snapshot(
-                    &response.snapshot_bytes,
-                    &[],
-                    chain_id,
-                    fork_digest,
-                )
-                .context("libp2p cold-start: bootstrap_from_external_snapshot failed")?;
-                tracing::info!(
-                    final_height = disk.height(),
-                    "libp2p cold-start: bootstrap complete; tail catch-up will follow via block-fetch"
-                );
-                return Ok(());
+        // G-09: a snapshot is taken only with a proof that makes its block
+        // final from this node's own genesis.
+        let answer = match answer {
+            SnapshotAnswer::Snapshot(response) if anchor.is_none() => {
+                warn_unproven_snapshot_on_a_network_without_validators(response.snapshot_height);
+                SnapshotAnswer::Snapshot(response)
             }
+            SnapshotAnswer::Snapshot(response) => match anchor
+                .ok_or_else(|| anyhow::anyhow!("no genesis anchor"))
+                .and_then(|anchor| {
+                    crate::evidence::check_snapshot_proof(
+                        anchor,
+                        &response.snapshot_bytes,
+                        &response.proof,
+                    )
+                }) {
+                Ok(_) => SnapshotAnswer::Snapshot(response),
+                Err(e) => {
+                    tracing::warn!(
+                        peer = %peer_id,
+                        snapshot_height = response.snapshot_height,
+                        error = %format!("{e:#}"),
+                        "libp2p cold-start: snapshot refused, it is not proven from the genesis"
+                    );
+                    SnapshotAnswer::Unproven
+                }
+            },
+            other => other,
+        };
+        match &answer {
+            SnapshotAnswer::Snapshot(_) => {}
             SnapshotAnswer::Empty => {
                 tracing::info!(peer = %peer_id, "libp2p cold-start: peer has no checkpoint");
             }
@@ -837,12 +971,23 @@ pub(super) async fn cold_start_from_libp2p_snapshot(
             SnapshotAnswer::Silent => {
                 tracing::warn!(peer = %peer_id, attempt, "libp2p cold-start: no response in {PER_ATTEMPT_RESPONSE_TIMEOUT:?}");
             }
+            SnapshotAnswer::Unproven => {}
+        }
+        if let SnapshotAnswer::Snapshot(response) = answer {
+            tracing::info!(
+                peer = %peer_id,
+                snapshot_height = response.snapshot_height,
+                attempt,
+                "libp2p: snapshot taken from a bootstrap peer"
+            );
+            return Ok(response);
         }
         let before = candidates.len();
         after_answer(&mut candidates, &mut unreachable, peer_id, &answer);
         if candidates.is_empty() {
             anyhow::bail!(
-                "libp2p cold-start: no bootstrap peer has a checkpoint to give (none yet, or not reachable)"
+                "libp2p cold-start: no bootstrap peer has a proven checkpoint to give (none yet, \
+                 not reachable, or none with a proof from the genesis)"
             );
         }
         if candidates.len() == before {

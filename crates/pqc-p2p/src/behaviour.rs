@@ -46,6 +46,8 @@ pub struct ViperBehaviour {
     pub block_fetch: BlockFetchBehaviour,
     pub snapshot_fetch: SnapshotFetchBehaviour,
     pub block_fetch_by_hash: BlockFetchByHashBehaviour,
+    /// Inbound and per-peer connection caps (G-11, [`crate::limits`]).
+    pub connection_limits: libp2p::connection_limits::Behaviour,
 }
 
 /// Events emitted by the composed behaviour.
@@ -87,6 +89,13 @@ impl From<ping::Event> for ViperBehaviourEvent {
         Self::Ping(e)
     }
 }
+/// The connection-limits behaviour emits no event.
+impl From<std::convert::Infallible> for ViperBehaviourEvent {
+    fn from(e: std::convert::Infallible) -> Self {
+        match e {}
+    }
+}
+
 impl From<request_response::Event<BlockFetchRequest, BlockFetchResponse>> for ViperBehaviourEvent {
     fn from(e: request_response::Event<BlockFetchRequest, BlockFetchResponse>) -> Self {
         Self::BlockFetch(e)
@@ -307,5 +316,8 @@ pub fn build_viper_behaviour(
         block_fetch,
         snapshot_fetch,
         block_fetch_by_hash,
+        connection_limits: libp2p::connection_limits::Behaviour::new(
+            crate::limits::connection_limits(),
+        ),
     })
 }

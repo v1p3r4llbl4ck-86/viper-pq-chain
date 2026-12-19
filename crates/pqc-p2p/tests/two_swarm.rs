@@ -579,6 +579,7 @@ async fn snapshot_fetch_request_response_roundtrip() {
     let response = SnapshotFetchResponse {
         snapshot_bytes: synthetic.clone(),
         snapshot_height: 100_000,
+        proof: Vec::new(),
     };
     handle_b
         .reply_snapshot_fetch(request_id_on_b, response)

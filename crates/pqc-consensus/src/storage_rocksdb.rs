@@ -885,6 +885,19 @@ impl RocksDbChainStore {
     // ── Snapshot / P2P sync ───────────────────────────────────────────────────
 
     /// Decode only the height and tip_hash from raw snapshot bytes (no full state decode).
+    /// Height, tip hash and state root a snapshot claims, without
+    /// rebuilding its state: what a proof of the snapshot is compared with
+    /// before the snapshot is taken (G-09).
+    pub fn decode_snapshot_claim(bytes: &[u8]) -> Result<TrustedCheckpointMetadata, StorageError> {
+        let record = decode_cbor_slice::<TrustedCheckpointRecord>(bytes, "<snapshot>")?;
+        super::storage::check_state_format_version(record.version)?;
+        Ok(TrustedCheckpointMetadata {
+            height: record.metadata.height,
+            tip_hash: BlockHash(record.metadata.tip_hash),
+            state_root: BlockHash(record.metadata.state_root),
+        })
+    }
+
     pub fn decode_snapshot_metadata(bytes: &[u8]) -> Result<(u64, BlockHash), StorageError> {
         let record = decode_cbor_slice::<TrustedCheckpointRecord>(bytes, "<snapshot>")?;
         super::storage::check_state_format_version(record.version)?;

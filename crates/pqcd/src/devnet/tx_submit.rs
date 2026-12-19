@@ -39,8 +39,11 @@ pub(super) struct TxSubmitErrorBody {
 // ── Tx submission handler ─────────────────────────────────────────────────────
 
 /// Client address for the per-IP limit: the configured proxy header when it
-/// holds a valid address (first entry of a comma-separated list), otherwise
-/// the TCP peer.
+/// holds a valid address, otherwise the TCP peer. Of a comma-separated list
+/// (`X-Forwarded-For`) the LAST entry is taken: it is the one the proxy in
+/// front of the node wrote. The first is whatever the client sent, and a
+/// proxy that appends instead of overwriting would let it choose its own
+/// bucket (G-10).
 pub(super) fn client_ip(
     header: Option<&str>,
     headers: &axum::http::HeaderMap,
@@ -49,7 +52,7 @@ pub(super) fn client_ip(
     header
         .and_then(|name| headers.get(name))
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
+        .and_then(|v| v.rsplit(',').next())
         .and_then(|v| v.trim().parse::<IpAddr>().ok())
         .unwrap_or(peer)
 }
@@ -281,6 +284,13 @@ mod client_ip_tests {
             client_ip(Some("cf-connecting-ip"), &h, peer),
             "203.0.113.9".parse::<IpAddr>().unwrap()
         );
+        // The last entry is the one the proxy wrote; the first is the
+        // client's own claim (G-10).
+        assert_eq!(
+            client_ip(Some("x-forwarded-for"), &h, peer),
+            "10.42.0.1".parse::<IpAddr>().unwrap()
+        );
+        h.insert("x-forwarded-for", "1.2.3.4, 198.51.100.4".parse().unwrap());
         assert_eq!(
             client_ip(Some("x-forwarded-for"), &h, peer),
             "198.51.100.4".parse::<IpAddr>().unwrap()

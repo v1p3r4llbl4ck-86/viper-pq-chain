@@ -1020,6 +1020,42 @@ fn a_handoff_that_changes_nothing_is_rejected() {
 }
 
 #[test]
+fn a_finalized_block_behind_a_handoff_that_changes_nothing_is_refused() {
+    let unchanged = build(&Scenario {
+        handoff_active: vec![0],
+        tip_active: vec![0],
+        signers_h: vec![0],
+        signers_t: vec![0],
+        ..Scenario::default()
+    });
+    let err = crate::verify_finalized_block(
+        &unchanged.network,
+        &unchanged.handoffs,
+        &unchanged.state.block,
+    )
+    .expect_err("a handoff that changes nothing");
+    assert_eq!(err.check, Check::HandoffsChange);
+    // The same file with a real change gives the set that signed the block.
+    let good = build(&Scenario::default());
+    let finalized = crate::verify_finalized_block(&good.network, &good.handoffs, &good.state.block)
+        .expect("final");
+    let after_handoff = crate::validator_set_of(
+        &good.handoffs[0].validators,
+        &good.handoffs[0]
+            .block
+            .header
+            .state_root
+            .0
+            .clone()
+            .try_into()
+            .expect("32 bytes"),
+        good.handoffs[0].block.header.height,
+    )
+    .expect("set");
+    assert_eq!(finalized.signers, after_handoff);
+}
+
+#[test]
 fn the_set_at_the_state_block_must_be_the_one_the_handoffs_lead_to() {
     // The state block says validator 4 is no longer active, but no handoff
     // tells when that happened.

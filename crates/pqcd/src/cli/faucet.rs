@@ -400,8 +400,10 @@ fn client_ip(f: &Faucet, headers: &HeaderMap, peer: SocketAddr) -> String {
         .as_deref()
         .and_then(|name| headers.get(name))
         .and_then(|v| v.to_str().ok())
-        // `X-Forwarded-For` style lists: the first entry is the client.
-        .and_then(|v| v.split(',').next())
+        // `X-Forwarded-For` style lists: the last entry is the one the proxy
+        // in front of the faucet wrote; the first is whatever the client sent
+        // (G-10).
+        .and_then(|v| v.rsplit(',').next())
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| peer.ip().to_string())
@@ -428,6 +430,18 @@ struct Target {
     vault_payload: Option<Vec<u8>>,
 }
 
+/// The public-key size of a signing algorithm the chain knows, from the
+/// same registry the state checks keys against.
+fn signing_pk_size(alg: AlgId) -> Option<usize> {
+    pqc_crypto::registry::phase1_registry()
+        .into_iter()
+        .chain(std::iter::once(
+            pqc_crypto::registry::composite_mldsa65_ecdsa_p384_entry(),
+        ))
+        .find(|e| e.alg_id == alg && e.sig_class.is_some())
+        .map(|e| e.pk_size)
+}
+
 fn resolve_target(chain_id: &[u8], req: &DripRequest) -> Result<Target, ApiError> {
     let bad = |m: String| ApiError(StatusCode::BAD_REQUEST, "BAD_REQUEST", m);
     if let Some(pk_hex) = req.public_key_hex.as_deref() {
@@ -436,8 +450,16 @@ fn resolve_target(chain_id: &[u8], req: &DripRequest) -> Result<Target, ApiError
             AlgId::from_u16(alg_raw).ok_or_else(|| bad(format!("unknown alg_id {alg_raw}")))?;
         let pk = hex::decode(pk_hex.trim())
             .map_err(|_| bad("public_key_hex is not valid hex".into()))?;
-        if pk.is_empty() || pk.len() > 8192 {
-            return Err(bad("public_key_hex has an implausible length".into()));
+        // The size the chain will check at execution, checked here: a drip
+        // built on a key of the wrong size passes the pool, fails in the
+        // block and holds the faucet's turn for nothing (G-10).
+        let expected = signing_pk_size(alg)
+            .ok_or_else(|| bad(format!("alg_id {alg_raw} is not a signing algorithm")))?;
+        if pk.len() != expected {
+            return Err(bad(format!(
+                "public_key_hex is {} bytes, alg_id {alg_raw} keys are {expected}",
+                pk.len()
+            )));
         }
         let address = pqc_crypto::derive_address(chain_id, alg, &pk);
         if let Some(given) = req.address.as_deref() {
@@ -694,6 +716,22 @@ mod tests {
         // The same key on another chain is another address: a wallet created
         // for the wrong network is told so instead of being funded elsewhere.
         assert!(resolve_target(b"another-chain", &req).is_err());
+    }
+
+    #[test]
+    fn a_key_of_the_wrong_size_is_refused_before_any_drip() {
+        let req = DripRequest {
+            public_key_hex: Some(hex::encode(vec![7u8; 1_951])),
+            alg_id: None,
+            address: None,
+        };
+        let err = resolve_target(b"viper-testnet-7", &req)
+            .err()
+            .expect("refused");
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert_eq!(signing_pk_size(AlgId::MlDsa65), Some(1_952));
+        // A key-agreement algorithm is not an account key.
+        assert_eq!(signing_pk_size(AlgId::MlKem768), None);
     }
 
     #[test]

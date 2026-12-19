@@ -284,18 +284,15 @@ fn a_forged_attestation_on_the_tip_is_refused_with_a_penalty() {
     )
     .expect("sign");
 
-    for forged in [
-        wrong_signer,
-        tampered,
-        outside,
-        twice,
-        other_epoch,
-        aggregated,
-        empty,
-        other_chain,
-    ] {
+    for forged in [wrong_signer, tampered, outside, other_chain] {
         assert_eq!(lc_verdict(&forged, true), GossipVerdict::Reject);
-        // Behind the tip the active set may have changed: no penalty.
+        // Behind the tip the active set may have changed: no penalty by
+        // itself (the handler charges a peer that keeps sending them).
         assert_eq!(lc_verdict(&forged, false), GossipVerdict::Ignore);
+    }
+    // Faults of the frame itself cost the sender at any height (G-11).
+    for forged in [twice, other_epoch, aggregated, empty] {
+        assert_eq!(lc_verdict(&forged, true), GossipVerdict::Reject);
+        assert_eq!(lc_verdict(&forged, false), GossipVerdict::Reject);
     }
 }

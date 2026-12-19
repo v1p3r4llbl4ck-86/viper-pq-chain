@@ -106,6 +106,20 @@ pub struct DevnetNodeSnapshot {
     pub last_sync_error: Option<String>,
 }
 
+/// Most client windows the per-IP limiter keeps at once (G-10).
+const IP_RATE_LIMITER_CAP: usize = 16_384;
+
+/// The client as the per-IP limit counts it: an IPv4 address (an IPv4
+/// address mapped into IPv6 counts as itself), or the /64 of an IPv6 one. A
+/// single host is routinely given a whole /64, so a limit per IPv6 address
+/// would be no limit (G-10; the faucet counts the same way).
+pub(crate) fn rate_limit_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        v4 => v4,
+    }
+}
+
 struct LiveNodeState {
     config: NodeConfig,
     fee_params: FeeParams,
@@ -120,6 +134,8 @@ struct LiveNodeState {
     /// Verified light-client signatures of the most recent headers, served
     /// as one attestation per height (SPEC-LIGHT-CLIENT-001 §4.2).
     light_client_pool: pqc_consensus::light_client::AttestationPool,
+    /// Light-client attestations refused below the tip, per peer (G-11).
+    lc_refusals: dispatch::LcRefusals,
     proposer: Option<LocalProposer>,
     /// D-06: per-validator signing material, queried per-block by the
     /// producer/consensus loops against the currently-Active validator
@@ -807,11 +823,28 @@ impl LiveNodeState {
         }
         let window = Duration::from_secs(self.rate_limit.window_secs);
         let now = Instant::now();
-        if self.ip_rate_limiter.len() >= 16_384 {
+        let key = rate_limit_key(ip);
+        if self.ip_rate_limiter.len() >= IP_RATE_LIMITER_CAP
+            && !self.ip_rate_limiter.contains_key(&key)
+        {
             self.ip_rate_limiter
                 .retain(|_, (_, start)| now.duration_since(*start) < window);
+            // Still full of live windows: forget the oldest one rather than
+            // grow without bound. That client starts a fresh window, which
+            // only loosens the limit for it; no client is ever refused
+            // because the table is full (G-10).
+            if self.ip_rate_limiter.len() >= IP_RATE_LIMITER_CAP {
+                if let Some(oldest) = self
+                    .ip_rate_limiter
+                    .iter()
+                    .min_by_key(|(_, (_, start))| *start)
+                    .map(|(k, _)| *k)
+                {
+                    self.ip_rate_limiter.remove(&oldest);
+                }
+            }
         }
-        let entry = self.ip_rate_limiter.entry(ip).or_insert((0, now));
+        let entry = self.ip_rate_limiter.entry(key).or_insert((0, now));
         // Reset the window if it has expired.
         if now.duration_since(entry.1) >= window {
             *entry = (0, now);
@@ -1673,47 +1706,81 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
     //     path (Phase 6 fallback; preserved verbatim when libp2p is
     //     off).
     //   * otherwise skip (node genesis-replays from scratch).
+    // What a snapshot and its proof are checked against (G-09): this node's
+    // own genesis validators and rules schedule. A network without
+    // validators has no proof to give (`Ok(None)`); on a network with
+    // validators whose anchor cannot be built, no snapshot is taken.
+    let genesis_anchor = if config.devnet.validators.is_empty() {
+        Ok(None)
+    } else {
+        decode_hex_bytes(&config.chain_id_hex, "chain_id_hex")
+            .map_err(|e| crate::evidence::EvidenceError::Unavailable(format!("{e:#}")))
+            .and_then(|chain_id| crate::evidence::network_anchor_for(&config, &chain_id))
+            .map(Some)
+    };
+    // The proof that came with the snapshot this node started from, if any:
+    // it seeds the evidence index below.
+    let mut cold_start_proof: Vec<u8> = Vec::new();
     if disk.height() == 0 && !disk.has_checkpoint() {
         let chain_id = decode_hex_bytes(&config.chain_id_hex, "chain_id_hex")?;
         let fork_digest = crate::node::chain_fork_digest(&config)?;
-        if libp2p_enabled {
-            if let (Some(handle), Some(rx), Some(libp2p_cfg)) = (
-                p2p_handle.as_ref(),
-                inbound_block_rx.as_mut(),
-                config.libp2p.as_ref(),
-            ) {
-                if !libp2p_cfg.bootstrap_peers.is_empty() {
-                    if let Err(e) = cold_start_from_libp2p_snapshot(
-                        &mut disk,
-                        handle,
-                        rx,
-                        libp2p_cfg,
-                        &chain_id,
-                        fork_digest,
-                    )
-                    .await
-                    {
-                        // A libp2p cold-start failure is non-fatal: the
-                        // node continues with genesis replay, then the
-                        // steady-state gossip + block-fetch path closes
-                        // the resulting gap incrementally. A cascade of
-                        // these in logs is the signal to check
-                        // bootstrap_peer health.
-                        tracing::warn!(
-                            error = %e,
-                            "libp2p cold-start failed — falling back to genesis replay"
-                        );
-                    }
-                } else {
-                    tracing::info!(
+        let anchor = genesis_anchor.as_ref();
+        if let Err(e) = anchor {
+            tracing::warn!(
+                error = %e,
+                "no genesis anchor to check a snapshot against: snapshot cold-start skipped"
+            );
+        }
+        if let Ok(anchor) = anchor.map(Option::as_ref) {
+            if libp2p_enabled {
+                if let (Some(handle), Some(rx), Some(libp2p_cfg)) = (
+                    p2p_handle.as_ref(),
+                    inbound_block_rx.as_mut(),
+                    config.libp2p.as_ref(),
+                ) {
+                    if !libp2p_cfg.bootstrap_peers.is_empty() {
+                        match cold_start_from_libp2p_snapshot(
+                            &mut disk,
+                            handle,
+                            rx,
+                            libp2p_cfg,
+                            &chain_id,
+                            fork_digest,
+                            anchor,
+                        )
+                        .await
+                        {
+                            Ok(proof) => cold_start_proof = proof,
+                            Err(e) => {
+                                // A libp2p cold-start failure is non-fatal: the
+                                // node continues with genesis replay, then the
+                                // steady-state gossip + block-fetch path closes
+                                // the resulting gap incrementally. A cascade of
+                                // these in logs is the signal to check
+                                // bootstrap_peer health.
+                                tracing::warn!(
+                                    error = %e,
+                                    "libp2p cold-start failed — falling back to genesis replay"
+                                );
+                            }
+                        }
+                    } else {
+                        tracing::info!(
                         "libp2p enabled but no bootstrap_peers configured — skipping snapshot cold-start"
                     );
+                    }
                 }
-            }
-        } else if let Some(ref snapshot_source_addr) = config.devnet.snapshot_source {
-            cold_start_from_snapshot(&mut disk, snapshot_source_addr, &chain_id, fork_digest)
+            } else if let Some(ref snapshot_source_addr) = config.devnet.snapshot_source {
+                cold_start_proof = cold_start_from_snapshot(
+                    &mut disk,
+                    snapshot_source_addr,
+                    &chain_id,
+                    fork_digest,
+                    anchor,
+                )
                 .await
                 .context("cold-start snapshot bootstrap failed")?;
+            }
         }
     }
 
@@ -1739,17 +1806,61 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
     // `GET /v1/evidence/{id}`.
     let mut evidence_index = crate::evidence::index::ValidatorSetIndex::open(&config.data_dir)
         .context("failed to open the evidence index")?;
-    crate::evidence::sync_index_at_startup(
-        &mut evidence_index,
-        &disk,
-        &recovery,
-        &crate::evidence::ReplayParams {
-            genesis_state: &genesis_state,
-            anchor_prev_hash: &anchor_prev_hash,
-            fee_params: &config.fee_params,
-            validator_pool: &validator_pool,
-        },
-    );
+    let replay_params = crate::evidence::ReplayParams {
+        genesis_state: &genesis_state,
+        anchor_prev_hash: &anchor_prev_hash,
+        fee_params: &config.fee_params,
+        validator_pool: &validator_pool,
+    };
+    crate::evidence::sync_index_at_startup(&mut evidence_index, &disk, &recovery, &replay_params);
+    // G-09: a node whose own blocks do not reach back to genesis (it started
+    // from a snapshot, here or before this release) completes its index
+    // with a snapshot proof: the one it started from, or one asked of the
+    // bootstrap peers. Then it can prove the snapshots it gives in turn.
+    if !evidence_index.is_contiguous() && disk.height() > 0 {
+        if let Ok(Some(anchor)) = genesis_anchor.as_ref() {
+            if cold_start_proof.is_empty() {
+                if let (Some(handle), Some(rx), Some(libp2p_cfg)) = (
+                    p2p_handle.as_ref(),
+                    inbound_block_rx.as_mut(),
+                    config.libp2p.as_ref(),
+                ) {
+                    match fetch_proven_snapshot(handle, rx, libp2p_cfg, Some(anchor)).await {
+                        Ok(response) => cold_start_proof = response.proof,
+                        Err(e) => tracing::warn!(
+                            error = %format!("{e:#}"),
+                            "evidence index: no snapshot proof from the bootstrap peers to complete it"
+                        ),
+                    }
+                }
+            }
+            if !cold_start_proof.is_empty() {
+                match crate::evidence::seed_index_from_proof(
+                    &mut evidence_index,
+                    &disk,
+                    anchor,
+                    &cold_start_proof,
+                    &replay_params,
+                ) {
+                    Ok(height) => tracing::info!(
+                        seeded_at = height,
+                        height = evidence_index.last_height(),
+                        validator_set_changes = evidence_index.handoff_heights().len(),
+                        "evidence index: complete from genesis, seeded from a snapshot proof"
+                    ),
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %format!("{e:#}"),
+                            "evidence index: seeding from a snapshot proof failed"
+                        );
+                        evidence_index.mark_incomplete(format!(
+                            "seeding from a snapshot proof failed: {e:#}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
 
     // List index (`GET /v1/txs`, `GET /v1/attestations`): the same, from
     // the stored blocks alone. Never fatal: without it the lists answer 503.
@@ -1977,6 +2088,7 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
         state: recovery.replay.state,
         mempool: Mempool::new(),
         disk,
+        lc_refusals: dispatch::LcRefusals::default(),
         light_client_pool: pqc_consensus::light_client::AttestationPool::new(
             dispatch::LIGHT_CLIENT_POOL_HEIGHTS,
         ),
@@ -2518,5 +2630,29 @@ mod signing_material_tests {
         for role in [NodeRole::Full, NodeRole::Sentry, NodeRole::SingleNode] {
             ensure_signing_material(role, 1, false).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod rate_limit_key_tests {
+    use super::rate_limit_key;
+    use std::net::IpAddr;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn ipv6_counts_by_64_and_mapped_ipv4_as_itself() {
+        assert_eq!(
+            rate_limit_key(ip("2001:db8:1:2:aaaa::1")),
+            rate_limit_key(ip("2001:db8:1:2:bbbb::9"))
+        );
+        assert_ne!(
+            rate_limit_key(ip("2001:db8:1:2::1")),
+            rate_limit_key(ip("2001:db8:1:3::1"))
+        );
+        assert_eq!(rate_limit_key(ip("::ffff:203.0.113.9")), ip("203.0.113.9"));
+        assert_eq!(rate_limit_key(ip("203.0.113.9")), ip("203.0.113.9"));
     }
 }

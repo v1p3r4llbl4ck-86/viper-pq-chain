@@ -406,7 +406,7 @@ local alerts in depth.
 
 ```
 <data_dir>/rocksdb/        # chain store: blocks, hash index, tx index, checkpoints, tip metadata
-<data_dir>/evidence-index/ # validator-set history for evidence files (derived: `pqcd evidence reindex`)
+<data_dir>/evidence-index/ # validator-set history for evidence files (derived: `pqcd evidence reindex`, or `pqcd evidence seed`)
 <data_dir>/list-index/     # transactions in chain order for GET /v1/txs and /v1/attestations (derived: `pqcd lists reindex`)
 <data_dir>/anchors/        # external anchors, one JSON per window (§3; NOT derived: back it up)
 /var/log/pqchain/audit/    # audit-YYYYMMDD.jsonl (hash-chained)
@@ -421,6 +421,24 @@ v0.16.0 on a chain store more than 50,000 blocks long does not build it at start
 stopped, `pqcd lists reindex /etc/pqchain/node.json` has run once. It reads the blocks
 and executes none; the node does everything else without it. A binary older than
 v0.16.0 ignores the directory, so a downgrade needs nothing.
+
+`evidence-index/` must reach back to genesis for the node to serve
+`GET /v1/evidence/<id>` and to prove the snapshots it gives (from v0.27.0 a new
+node takes a snapshot only with that proof). A node that starts from a proven
+snapshot completes it on its own, from the proof. A node that started from a
+snapshot before v0.27.0 (`/v1/status` shows `evidence.index_contiguous_from_genesis:
+false`) asks its bootstrap peers for a proof at start-up; when none of them has one,
+complete it by hand, from the evidence file of any attestation served by a node whose
+index is complete:
+
+```
+pqcd evidence fetch --node https://<node with a complete index> --attestation <id> --out ev.json
+# while this node runs and is in sync; then stop it
+pqcd evidence seed /etc/pqchain/node.json --proof ev.json   # SEED_OK
+```
+
+The proof is checked against this node's genesis and must end in a block of this
+node's own chain.
 
 The trusted checkpoint is written inside the store after commits; it is a local
 acceleration only. Deleting `rocksdb/` on a non-validator forces a snapshot cold

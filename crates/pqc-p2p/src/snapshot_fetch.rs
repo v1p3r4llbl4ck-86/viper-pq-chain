@@ -54,6 +54,14 @@ pub struct SnapshotFetchResponse {
     /// `state_root`-bound height decoded from `snapshot_bytes` before
     /// writing, to catch a peer that ships a mismatched pair.
     pub snapshot_height: u64,
+    /// What ties the snapshot to the genesis (G-09): a JSON
+    /// `viper-snapshot-proof-v1` (the block at `snapshot_height` with its
+    /// commit signatures and every validator-set change before it). Empty
+    /// from a node that cannot build it, or from a release before 0.27:
+    /// the asking node then tries another peer, never takes the snapshot
+    /// on trust.
+    #[serde(default, with = "pqc_types::cbor_bytes")]
+    pub proof: Vec<u8>,
 }
 
 impl SnapshotFetchResponse {
@@ -108,6 +116,7 @@ mod tests {
         let r = SnapshotFetchResponse {
             snapshot_bytes: payload.clone(),
             snapshot_height: 100_000,
+            proof: b"{}".to_vec(),
         };
         let mut bytes = Vec::new();
         ciborium::into_writer(&r, &mut bytes).unwrap();
@@ -115,5 +124,27 @@ mod tests {
         assert_eq!(r, decoded);
         assert_eq!(decoded.snapshot_bytes, payload);
         assert!(!decoded.is_empty());
+    }
+
+    #[test]
+    fn an_answer_of_an_older_release_reads_with_an_empty_proof() {
+        #[derive(serde::Serialize)]
+        struct Before {
+            #[serde(with = "pqc_types::cbor_bytes")]
+            snapshot_bytes: Vec<u8>,
+            snapshot_height: u64,
+        }
+        let mut bytes = Vec::new();
+        ciborium::into_writer(
+            &Before {
+                snapshot_bytes: vec![1, 2, 3],
+                snapshot_height: 7,
+            },
+            &mut bytes,
+        )
+        .unwrap();
+        let decoded: SnapshotFetchResponse = ciborium::from_reader(bytes.as_slice()).unwrap();
+        assert_eq!(decoded.snapshot_height, 7);
+        assert!(decoded.proof.is_empty());
     }
 }

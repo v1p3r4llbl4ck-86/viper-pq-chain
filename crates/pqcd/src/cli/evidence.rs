@@ -18,6 +18,9 @@
 //! - `pqcd evidence reindex <node-config.json>` rebuilds, with the node
 //!   stopped, the validator-set history index a node needs to serve
 //!   evidence.
+//! - `pqcd evidence seed <node-config.json> --proof <file>` completes, with
+//!   the node stopped, the index of a node that started from a snapshot,
+//!   from a snapshot proof or an evidence file of another node (G-09).
 
 use std::path::{Path, PathBuf};
 
@@ -35,6 +38,7 @@ pub const EVIDENCE_USAGE: &str = "Usage:
   pqcd evidence verify <evidence.json> [--file <document or folder> | --fingerprint <hex>] \
 [--genesis <genesis.json>] [--bitcoin-header <hex|file>]... [--tsa-cert <file>]... [--json]
   pqcd evidence reindex <node-config.json>
+  pqcd evidence seed <node-config.json> --proof <proof.json | evidence.json>
 
 fetch    asks a node for the evidence of an attestation and writes it to a file.
          --attestation may be left out when the proof names one.
@@ -53,7 +57,11 @@ verify   checks an evidence file, or a bundle of them, offline, against the
          --tsa-cert        a certificate you trust for time-stamps (PEM or DER): the
                            one of the authority, or of a certification authority
                            above it. At least one time-stamp must lead to it.
-reindex  rebuilds the validator-set history index of a stopped node.";
+reindex  rebuilds the validator-set history index of a stopped node.
+seed     completes that index on a stopped node that started from a snapshot,
+         from a proof checked against its genesis: a snapshot proof, or the
+         evidence file of any attestation from a node with a complete index
+         (`fetch` it while this node runs and is in sync, then stop it).";
 
 fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str> {
     args.get(i + 1)
@@ -796,12 +804,42 @@ fn cmd_evidence_reindex(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `pqcd evidence <fetch|verify|reindex>`.
+fn cmd_evidence_seed(args: &[String]) -> Result<()> {
+    let config_path = args
+        .get(3)
+        .with_context(|| format!("no node configuration given\n{EVIDENCE_USAGE}"))?;
+    let proof_path = match args.get(4).map(String::as_str) {
+        Some("--proof") => flag_value(args, 4, "--proof")?,
+        _ => bail!("{EVIDENCE_USAGE}"),
+    };
+    if args.len() > 6 {
+        bail!("{EVIDENCE_USAGE}");
+    }
+    eprintln!("checking the proof against this node's genesis (the node must be stopped)...");
+    let report =
+        pqcd::evidence::seed_from_config_path(Path::new(config_path), Path::new(proof_path))?;
+    println!("SEED_OK");
+    println!("index complete from genesis to height: {}", report.height);
+    println!(
+        "validator-set changes: {}",
+        report
+            .validator_set_changes
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!("Start the node again: it serves GET /v1/evidence/<attestation_id> and proves its snapshots.");
+    Ok(())
+}
+
+/// `pqcd evidence <fetch|verify|reindex|seed>`.
 pub async fn cmd_evidence(args: &[String]) -> Result<()> {
     match args.get(2).map(String::as_str) {
         Some("fetch") => cmd_evidence_fetch(args).await,
         Some("verify") => cmd_evidence_verify(args),
         Some("reindex") => cmd_evidence_reindex(args),
+        Some("seed") => cmd_evidence_seed(args),
         _ => bail!("{EVIDENCE_USAGE}"),
     }
 }

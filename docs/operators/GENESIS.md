@@ -31,7 +31,7 @@ pqcd ceremony \
   --chain-id viper-testnet-7 \
   --validators 1 \
   --block-time-ms 6000 \
-  --image-repository ghcr.io/v1p3r4llbl4ck-86 --image-tag v0.26.2 \
+  --image-repository ghcr.io/v1p3r4llbl4ck-86 --image-tag v0.27.0 \
   --release-name pqchain --namespace pqchain \
   --output values-viper-testnet-7.json --secrets-output secrets-viper-testnet-7.yaml
 ```

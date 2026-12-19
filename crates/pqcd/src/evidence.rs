@@ -37,7 +37,7 @@ use crate::node::{
     build_genesis_state, decode_hex_array, decode_hex_bytes, load_node_config,
     open_disk_store_from_config, NodeConfig,
 };
-use index::{validator_set_proof, witness_to_evidence, Recorded, ValidatorSetIndex};
+use index::{validator_set_proof, witness_to_evidence, Recorded, StoredHandoff, ValidatorSetIndex};
 
 /// In a bulk replay the coverage metadata is written every this many blocks.
 const BULK_PERSIST_INTERVAL: u64 = 1_000;
@@ -342,6 +342,71 @@ pub fn reindex_from_config_path(
     })
 }
 
+/// Complete the validator-set history index of a stopped node whose blocks
+/// do not reach back to genesis (it started from a snapshot) with a proof
+/// from another node (G-09): a snapshot proof (`viper-snapshot-proof-v1`),
+/// or an evidence file of any attestation (`GET /v1/evidence/<id>` of a node
+/// whose index is complete), which carries the same chain of trust. The
+/// proof is checked against this node's genesis and must end in a block of
+/// this node's own chain: take it while this node runs and is in sync, then
+/// stop the node and run this. See [`seed_index_from_proof`].
+pub fn seed_from_config_path(config_path: &Path, proof_path: &Path) -> Result<ReindexReport> {
+    let config = load_node_config(config_path)?;
+    let genesis_state = build_genesis_state(&config)?;
+    let anchor = network_anchor_for(&config, genesis_state.chain_id())
+        .map_err(|e| anyhow!("this node's genesis cannot check a proof: {e}"))?;
+    let bytes =
+        std::fs::read(proof_path).with_context(|| format!("reading {}", proof_path.display()))?;
+    let proof_bytes = match parse_snapshot_proof(&bytes) {
+        Ok(_) => bytes,
+        Err(_) => {
+            let evidence = viper_evidence::parse_evidence(&bytes).map_err(|e| {
+                anyhow!(
+                    "{} is neither a snapshot proof nor an evidence file: {e}",
+                    proof_path.display()
+                )
+            })?;
+            let height = evidence.state.block.header.height;
+            serde_json::to_vec(&viper_evidence::SnapshotProof {
+                format: viper_evidence::SNAPSHOT_PROOF_FORMAT.to_string(),
+                handoffs: evidence
+                    .handoffs
+                    .into_iter()
+                    .filter(|h| h.block.header.height < height)
+                    .collect(),
+                block: evidence.state.block,
+            })
+            .context("encoding the proof")?
+        }
+    };
+    let anchor_prev_hash = BlockHash(decode_hex_array::<32>(
+        &config.anchor_prev_hash_hex,
+        "anchor_prev_hash_hex",
+    )?);
+    let disk = open_disk_store_from_config(&config, anchor_prev_hash.clone())
+        .context("opening the chain store (is the node still running?)")?;
+    let validator_pool = validator_pool_from_config(&config);
+    let params = ReplayParams {
+        genesis_state: &genesis_state,
+        anchor_prev_hash: &anchor_prev_hash,
+        fee_params: &config.fee_params,
+        validator_pool: &validator_pool,
+    };
+    let mut index = ValidatorSetIndex::open(&config.data_dir)?;
+    if let Err(e) = seed_index_from_proof(&mut index, &disk, &anchor, &proof_bytes, &params) {
+        index.mark_incomplete(format!("seeding from a proof failed: {e:#}"));
+        return Err(e.context("seeding failed; the index is left marked incomplete"));
+    }
+    let tip = disk.height();
+    index
+        .covers(tip)
+        .map_err(|reason| anyhow!("seeding ended with an incomplete index: {reason}"))?;
+    Ok(ReindexReport {
+        height: tip,
+        validator_set_changes: index.handoff_heights(),
+    })
+}
+
 /// Why no evidence file was built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EvidenceError {
@@ -383,17 +448,53 @@ fn stored_block(
     }
 }
 
+/// One indexed validator-set change as evidence carries it: with the block
+/// from the chain store, or the one kept in the index when the change was
+/// seeded from a snapshot proof (its block is older than this node's store).
+fn handoff_of(
+    disk: &RocksDbChainStore,
+    stored: StoredHandoff,
+) -> std::result::Result<Handoff, EvidenceError> {
+    let block = match stored.block {
+        Some(block) => block,
+        None => {
+            EvidenceBlock::from(&stored_block(disk, stored.height, "a validator-set change")?.block)
+        }
+    };
+    if block.header.height != stored.height
+        || hex::encode(&block.header.state_root.0) != stored.state_root
+    {
+        return Err(EvidenceError::Inconsistent(format!(
+            "the index entry of block {} was taken from another block or state root",
+            stored.height
+        )));
+    }
+    Ok(Handoff {
+        block,
+        validators: stored.validators,
+    })
+}
+
 /// The network anchor of an evidence file: what the genesis file says.
 fn network_anchor(
     config: &NodeConfig,
     state: &StateStore,
+) -> std::result::Result<NetworkAnchor, EvidenceError> {
+    network_anchor_for(config, state.chain_id())
+}
+
+/// The network anchor of `config` for the chain `chain_id`: the genesis
+/// validators and rules schedule this node was configured with.
+pub fn network_anchor_for(
+    config: &NodeConfig,
+    chain_id: &[u8],
 ) -> std::result::Result<NetworkAnchor, EvidenceError> {
     if config.devnet.validators.is_empty() {
         return Err(EvidenceError::Unavailable(
             "this network has no genesis validator set to anchor evidence to".to_string(),
         ));
     }
-    let chain_id = String::from_utf8(state.chain_id().to_vec()).map_err(|_| {
+    let chain_id = String::from_utf8(chain_id.to_vec()).map_err(|_| {
         EvidenceError::Unavailable("the chain id of this network is not text".to_string())
     })?;
     if chain_id.is_empty() {
@@ -431,6 +532,224 @@ fn network_anchor(
         genesis_validators,
         rules_schedule,
     })
+}
+
+/// The proof that ties the snapshot taken at `height` to the genesis
+/// (G-09): block `height` with its commit signatures, and every
+/// validator-set change before it, as the evidence index holds them.
+/// Unavailable when the index does not reach `height` (a node that itself
+/// started from a snapshot, before its index caught up).
+pub fn build_snapshot_proof(
+    disk: &RocksDbChainStore,
+    index: &ValidatorSetIndex,
+    height: u64,
+) -> std::result::Result<viper_evidence::SnapshotProof, EvidenceError> {
+    if !index.is_contiguous() || index.last_height() < height {
+        return Err(EvidenceError::Unavailable(format!(
+            "the validator-set history index of this node does not cover block {height} \
+             from genesis (contiguous: {}, at {})",
+            index.is_contiguous(),
+            index.last_height()
+        )));
+    }
+    // A node that started from this very snapshot has the block in its
+    // index only (`ValidatorSetIndex::seed`).
+    let block = match disk.read_stored_block_at_height(height) {
+        Ok(Some(stored)) => EvidenceBlock::from(&stored.block),
+        Ok(None) => index.seeded_block(height).ok_or_else(|| {
+            EvidenceError::Unavailable(format!(
+                "block {height} (the snapshot block) is not in this node's chain store (pruned)"
+            ))
+        })?,
+        Err(e) => {
+            return Err(EvidenceError::Inconsistent(format!(
+                "block {height} (the snapshot block) could not be read: {e}"
+            )))
+        }
+    };
+    let mut handoffs = Vec::new();
+    for stored in index
+        .handoffs()
+        .map_err(|e| EvidenceError::Inconsistent(format!("reading the index: {e:#}")))?
+        .into_iter()
+        .filter(|stored| stored.height < height)
+    {
+        handoffs.push(handoff_of(disk, stored)?);
+    }
+    Ok(viper_evidence::SnapshotProof {
+        format: viper_evidence::SNAPSHOT_PROOF_FORMAT.to_string(),
+        handoffs,
+        block,
+    })
+}
+
+/// [`build_snapshot_proof`] as the bytes a snapshot answer carries; empty
+/// (with a log line) when this node cannot build it.
+pub fn snapshot_proof_bytes(
+    disk: &RocksDbChainStore,
+    index: &ValidatorSetIndex,
+    snapshot_bytes: &[u8],
+) -> Vec<u8> {
+    let built = RocksDbChainStore::decode_snapshot_claim(snapshot_bytes)
+        .map_err(|e| EvidenceError::Inconsistent(format!("own snapshot unreadable: {e}")))
+        .and_then(|claim| build_snapshot_proof(disk, index, claim.height));
+    match built.map(|proof| serde_json::to_vec(&proof)) {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "snapshot proof: encoding failed, sent without");
+            Vec::new()
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "snapshot proof unavailable, snapshot sent without one");
+            Vec::new()
+        }
+    }
+}
+
+/// Check a snapshot against its proof before taking it (G-09): the proof
+/// must make its block final from this node's own genesis (`anchor`), and
+/// the snapshot must claim exactly that block's height, hash and state
+/// root. Without a proof, or with one that does not hold, the snapshot is
+/// refused: the node asks another peer or replays from genesis.
+pub fn check_snapshot_proof(
+    anchor: &NetworkAnchor,
+    snapshot_bytes: &[u8],
+    proof_bytes: &[u8],
+) -> Result<u64> {
+    let proof = parse_snapshot_proof(proof_bytes)?;
+    let finalized = viper_evidence::verify_finalized_block(anchor, &proof.handoffs, &proof.block)
+        .map_err(|e| anyhow!("the snapshot proof does not hold: {e}"))?;
+    let claim = RocksDbChainStore::decode_snapshot_claim(snapshot_bytes)
+        .context("the snapshot is not readable")?;
+    if claim.height != finalized.height
+        || claim.tip_hash.0 != finalized.hash
+        || claim.state_root.0 != finalized.state_root
+    {
+        bail!(
+            "the snapshot claims block {} ({}), its proof finalizes block {} ({})",
+            claim.height,
+            hex::encode(claim.tip_hash.0),
+            finalized.height,
+            hex::encode(finalized.hash)
+        );
+    }
+    Ok(finalized.height)
+}
+
+/// Read a snapshot proof (`viper-snapshot-proof-v1`).
+fn parse_snapshot_proof(proof_bytes: &[u8]) -> Result<viper_evidence::SnapshotProof> {
+    if proof_bytes.is_empty() {
+        bail!("the snapshot came without a proof that ties it to the genesis");
+    }
+    let proof: viper_evidence::SnapshotProof =
+        serde_json::from_slice(proof_bytes).context("the snapshot proof is not readable")?;
+    if proof.format != viper_evidence::SNAPSHOT_PROOF_FORMAT {
+        bail!(
+            "snapshot proof format {:?} is not one this build reads",
+            proof.format
+        );
+    }
+    Ok(proof)
+}
+
+/// Make the validator-set history index of this node complete from genesis
+/// again with a snapshot proof (G-09), when the node's own blocks do not go
+/// back that far: it started from a snapshot, or its index has a gap.
+///
+/// The proof is verified against `anchor` (this node's genesis); the block
+/// it proves final must be this node's own block at that height. The
+/// changes of the proof up to the latest checkpoint of this node are kept,
+/// each with its block, and the index then indexes this node's blocks from
+/// that checkpoint to the tip. Returns the height the index was seeded at.
+///
+/// A node whose index is complete can then build proofs for the snapshots
+/// it gives in turn, so that proofs keep travelling as nodes start from
+/// snapshots.
+pub fn seed_index_from_proof(
+    index: &mut ValidatorSetIndex,
+    disk: &RocksDbChainStore,
+    anchor: &NetworkAnchor,
+    proof_bytes: &[u8],
+    params: &ReplayParams<'_>,
+) -> Result<u64> {
+    let proof = parse_snapshot_proof(proof_bytes)?;
+    let finalized = viper_evidence::verify_finalized_block(anchor, &proof.handoffs, &proof.block)
+        .map_err(|e| anyhow!("the snapshot proof does not hold: {e}"))?;
+    let (checkpoint, state) = disk
+        .latest_checkpoint_state(params.genesis_state)
+        .context("reading the latest checkpoint")?
+        .ok_or_else(|| anyhow!("this node has no checkpoint to seed the index at"))?;
+    let base = state.block_height();
+    if finalized.height < base {
+        bail!(
+            "the proof finalizes block {}, older than this node's checkpoint at {base}",
+            finalized.height
+        );
+    }
+    // The proven block is this node's own block: same height, same hash.
+    let own_hash = if finalized.height == base {
+        checkpoint.tip_hash.0
+    } else {
+        disk.read_stored_block_at_height(finalized.height)
+            .with_context(|| format!("reading block {}", finalized.height))?
+            .ok_or_else(|| {
+                anyhow!(
+                    "block {} of the proof is not in this node's chain store yet",
+                    finalized.height
+                )
+            })?
+            .metadata
+            .block_hash
+            .0
+    };
+    if own_hash != finalized.hash {
+        bail!(
+            "the proof finalizes block {} {}, this node has {} at that height",
+            finalized.height,
+            hex::encode(finalized.hash),
+            hex::encode(own_hash)
+        );
+    }
+    let base_block = (finalized.height == base).then(|| proof.block.clone());
+    let mut seeded: Vec<StoredHandoff> = proof
+        .handoffs
+        .into_iter()
+        .filter(|h| h.block.header.height <= base)
+        .map(|h| StoredHandoff {
+            height: h.block.header.height,
+            state_root: hex::encode(&h.block.header.state_root.0),
+            validators: h.validators,
+            block: Some(h.block),
+        })
+        .collect();
+    // A change in the checkpoint block itself: in the proof's list when the
+    // proof is of a later block; otherwise found by comparing the set after
+    // the checkpoint block with the set that finalized it.
+    if finalized.height == base {
+        let root = finalized.state_root;
+        let after = validator_set_proof(&state, &root)
+            .context("the validator records of the checkpoint state")?;
+        let after_set = viper_evidence::validator_set_of(&after, &root, base)
+            .map_err(|e| anyhow!("the validator set of the checkpoint state: {e}"))?;
+        if after_set != finalized.signers {
+            seeded.push(StoredHandoff {
+                height: base,
+                state_root: hex::encode(root),
+                validators: after,
+                block: Some(proof.block),
+            });
+        }
+    }
+    index
+        .seed(base, &checkpoint.tip_hash.0, &seeded, base_block.as_ref())
+        .context("writing the seeded index")?;
+    let tip = disk.height();
+    replay_into_index(index, disk, state, checkpoint.tip_hash, tip, params, |_| {})
+        .with_context(|| format!("indexing blocks {}..={tip}", base.saturating_add(1)))?;
+    index
+        .persist_meta(true)
+        .context("persisting the seeded index")?;
+    Ok(base)
 }
 
 /// Build the evidence file of `attestation_id` as of the current tip.
@@ -523,17 +842,7 @@ pub fn build_evidence(
         .map_err(|e| EvidenceError::Inconsistent(format!("reading the index: {e:#}")))?;
     let mut handoffs = Vec::with_capacity(stored_handoffs.len());
     for stored in stored_handoffs {
-        let block = stored_block(disk, stored.height, "a validator-set change")?;
-        if hex::encode(block.block.header.state_root.0) != stored.state_root {
-            return Err(EvidenceError::Inconsistent(format!(
-                "the index entry of block {} was taken from another state root",
-                stored.height
-            )));
-        }
-        handoffs.push(Handoff {
-            block: EvidenceBlock::from(&block.block),
-            validators: stored.validators,
-        });
+        handoffs.push(handoff_of(disk, stored)?);
     }
 
     Ok(Evidence {

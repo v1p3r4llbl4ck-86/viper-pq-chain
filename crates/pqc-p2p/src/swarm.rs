@@ -56,6 +56,44 @@ const SILENT_PEER_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 struct PeerLinks {
     connected_since: HashMap<PeerId, std::time::Instant>,
     resting_until: HashMap<PeerId, std::time::Instant>,
+    /// Requests each peer made this minute (G-11).
+    budgets: crate::limits::RequestBudgets,
+    /// Inbound connections from one public /24 or /48 allowed at once
+    /// (`max_peers_per_asn`, G-11). Zero: no limit.
+    max_inbound_per_subnet: usize,
+    /// Bootstrap peers: never counted against their subnet.
+    exempt: std::collections::HashSet<PeerId>,
+    /// The subnet each counted inbound connection holds a place in.
+    inbound_subnet: HashMap<libp2p::swarm::ConnectionId, std::net::IpAddr>,
+}
+
+impl PeerLinks {
+    /// Whether a new inbound connection from `peer` at `remote` takes a
+    /// place in its subnet (and records it), or must be closed because
+    /// the subnet is full.
+    fn admit_inbound(
+        &mut self,
+        connection: libp2p::swarm::ConnectionId,
+        peer: &PeerId,
+        remote: &Multiaddr,
+    ) -> bool {
+        if self.max_inbound_per_subnet == 0 || self.exempt.contains(peer) {
+            return true;
+        }
+        let Some(subnet) = crate::limits::subnet_of(remote) else {
+            return true;
+        };
+        let taken = self
+            .inbound_subnet
+            .values()
+            .filter(|s| **s == subnet)
+            .count();
+        if taken >= self.max_inbound_per_subnet {
+            return false;
+        }
+        self.inbound_subnet.insert(connection, subnet);
+        true
+    }
 }
 
 /// A connected peer that has told this node of no subscription for longer
@@ -589,6 +627,7 @@ pub fn spawn(config: P2pConfig, keypair: Keypair) -> Result<(SwarmHandle, SwarmE
         gossip_topics,
         topics,
         bootstrap_peers,
+        config.max_peers_per_asn,
     ));
 
     Ok((SwarmHandle { cmd_tx }, event_rx))
@@ -601,6 +640,7 @@ async fn run_loop(
     subscribed_topics: Vec<IdentTopic>,
     topics: Topics,
     bootstrap_peers: Vec<(PeerId, Multiaddr)>,
+    max_inbound_per_subnet: usize,
 ) {
     // Pending inbound block-fetch requests: from the moment the swarm
     // surfaces a `BlockFetchRequestReceived` event until the application
@@ -659,7 +699,11 @@ async fn run_loop(
 
     let mut silent_peer_ticker = tokio::time::interval(SILENT_PEER_CHECK_INTERVAL);
     silent_peer_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut links = PeerLinks::default();
+    let mut links = PeerLinks {
+        max_inbound_per_subnet,
+        exempt: bootstrap_peers.iter().map(|(peer, _)| *peer).collect(),
+        ..PeerLinks::default()
+    };
 
     loop {
         tokio::select! {
@@ -999,7 +1043,14 @@ async fn handle_swarm_event(
                 debug!("kademlia: {ev:?}");
             }
             ViperBehaviourEvent::BlockFetch(ev) => {
-                handle_block_fetch_event(ev, event_tx, pending_inbound, next_request_id).await;
+                handle_block_fetch_event(
+                    ev,
+                    event_tx,
+                    pending_inbound,
+                    next_request_id,
+                    &mut links.budgets,
+                )
+                .await;
             }
             ViperBehaviourEvent::SnapshotFetch(ev) => {
                 handle_snapshot_fetch_event(
@@ -1007,6 +1058,7 @@ async fn handle_swarm_event(
                     event_tx,
                     pending_inbound_snapshot,
                     next_snapshot_request_id,
+                    &mut links.budgets,
                 )
                 .await;
             }
@@ -1016,6 +1068,7 @@ async fn handle_swarm_event(
                     event_tx,
                     pending_inbound_block_fetch_by_hash,
                     next_block_fetch_by_hash_id,
+                    &mut links.budgets,
                 )
                 .await;
             }
@@ -1025,10 +1078,22 @@ async fn handle_swarm_event(
         }
         SwarmEvent::ConnectionEstablished {
             peer_id,
+            connection_id,
             endpoint,
             num_established,
             ..
         } => {
+            if endpoint.is_listener()
+                && !links.admit_inbound(connection_id, &peer_id, endpoint.get_remote_address())
+            {
+                warn!(
+                    peer = %peer_id,
+                    remote = %endpoint.get_remote_address(),
+                    "inbound connection closed: its subnet already holds max_peers_per_asn"
+                );
+                swarm.close_connection(connection_id);
+                return;
+            }
             // Count peers, not connections: a peer reached over both QUIC
             // and TCP holds two connections but is one node.
             if num_established.get() == 1 {
@@ -1046,10 +1111,16 @@ async fn handle_swarm_event(
         }
         SwarmEvent::ConnectionClosed {
             peer_id,
-            num_established: 0,
+            connection_id,
+            num_established,
             ..
         } => {
+            links.inbound_subnet.remove(&connection_id);
+            if num_established > 0 {
+                return;
+            }
             links.connected_since.remove(&peer_id);
+            links.budgets.forget(&peer_id);
             let _ = event_tx
                 .send(ViperSwarmEvent::PeerDisconnected(peer_id))
                 .await;
@@ -1070,12 +1141,24 @@ async fn handle_block_fetch_event(
         request_response::ResponseChannel<BlockFetchResponse>,
     >,
     next_request_id: &mut BlockFetchRequestId,
+    budgets: &mut crate::limits::RequestBudgets,
 ) {
     match ev {
         request_response::Event::Message { peer, message, .. } => match message {
             request_response::Message::Request {
                 request, channel, ..
             } => {
+                if !budgets.admit(
+                    peer,
+                    crate::limits::RequestKind::Blocks,
+                    std::time::Instant::now(),
+                ) {
+                    // Over its budget for the minute: no answer (G-11).
+                    // The peer sees a failed request and backs off.
+                    warn!(%peer, "inbound Blocks request over the per-peer budget, dropped");
+                    drop(channel);
+                    return;
+                }
                 // Reject malformed requests without surfacing them to
                 // the application — a peer that ships bad frames should
                 // not be able to force a chain-store lookup for
@@ -1136,12 +1219,24 @@ async fn handle_snapshot_fetch_event(
         request_response::ResponseChannel<SnapshotFetchResponse>,
     >,
     next_snapshot_request_id: &mut SnapshotFetchRequestId,
+    budgets: &mut crate::limits::RequestBudgets,
 ) {
     match ev {
         request_response::Event::Message { peer, message, .. } => match message {
             request_response::Message::Request {
                 request, channel, ..
             } => {
+                if !budgets.admit(
+                    peer,
+                    crate::limits::RequestKind::Snapshot,
+                    std::time::Instant::now(),
+                ) {
+                    // Over its budget for the minute: no answer (G-11).
+                    // The peer sees a failed request and backs off.
+                    warn!(%peer, "inbound Snapshot request over the per-peer budget, dropped");
+                    drop(channel);
+                    return;
+                }
                 let request_id = *next_snapshot_request_id;
                 *next_snapshot_request_id = next_snapshot_request_id.wrapping_add(1);
                 pending_inbound_snapshot.insert(request_id, channel);
@@ -1187,12 +1282,24 @@ async fn handle_block_fetch_by_hash_event(
         request_response::ResponseChannel<BlockFetchByHashResponse>,
     >,
     next_block_fetch_by_hash_id: &mut BlockFetchByHashRequestId,
+    budgets: &mut crate::limits::RequestBudgets,
 ) {
     match ev {
         request_response::Event::Message { peer, message, .. } => match message {
             request_response::Message::Request {
                 request, channel, ..
             } => {
+                if !budgets.admit(
+                    peer,
+                    crate::limits::RequestKind::BlockByHash,
+                    std::time::Instant::now(),
+                ) {
+                    // Over its budget for the minute: no answer (G-11).
+                    // The peer sees a failed request and backs off.
+                    warn!(%peer, "inbound BlockByHash request over the per-peer budget, dropped");
+                    drop(channel);
+                    return;
+                }
                 let request_id = *next_block_fetch_by_hash_id;
                 *next_block_fetch_by_hash_id = next_block_fetch_by_hash_id.wrapping_add(1);
                 pending_inbound_block_fetch_by_hash.insert(request_id, channel);

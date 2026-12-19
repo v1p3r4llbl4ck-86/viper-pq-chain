@@ -760,3 +760,19 @@ impl GenesisValidator {
         }
     }
 }
+
+/// Format name of a [`SnapshotProof`].
+pub const SNAPSHOT_PROOF_FORMAT: &str = "viper-snapshot-proof-v1";
+
+/// What ties a state snapshot to the genesis (G-09): the block the snapshot
+/// was taken at, with its commit signatures, and every validator-set change
+/// before it. The node that serves a snapshot sends it beside the snapshot;
+/// the node that takes it checks it with [`crate::verify_finalized_block`]
+/// against its own genesis, then requires the snapshot's state root and tip
+/// hash to be the block's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotProof {
+    pub format: String,
+    pub handoffs: Vec<Handoff>,
+    pub block: EvidenceBlock,
+}

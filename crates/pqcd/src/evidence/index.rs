@@ -58,6 +58,10 @@ const META_DURABLE_FILE: &str = "meta.durable.json";
 /// the index can follow a chain store that lost its last blocks.
 const RECENT_BLOCKS: usize = 32;
 const META_FORMAT: &str = "viper-evidence-index-v1";
+/// The block of the height an index was seeded at, when the seeding proof
+/// carried it (G-09): a node that started from a snapshot has no such block
+/// in its chain store, and needs it to prove that snapshot to others.
+const SEED_BLOCK_FILE: &str = "seed-block.json";
 const HANDOFF_PREFIX: &str = "handoff-";
 const HANDOFF_SUFFIX: &str = ".json";
 
@@ -141,6 +145,11 @@ pub struct StoredHandoff {
     pub state_root: String,
     /// All validator records of that state and the completeness witness.
     pub validators: ValidatorSetProof,
+    /// The block itself, for a change this node took from a verified
+    /// snapshot proof (G-09) and whose block is not in its chain store.
+    /// `None` for a change the node indexed from its own blocks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<viper_evidence::EvidenceBlock>,
 }
 
 /// What the index covers right now.
@@ -358,6 +367,50 @@ impl ValidatorSetIndex {
         Ok(())
     }
 
+    /// Start the index over at `height` from history this node did not
+    /// index itself: `handoffs` are every validator-set change up to and
+    /// including `height`, each with its block, taken from a snapshot proof
+    /// that `crate::evidence::seed_index_from_proof` verified against the
+    /// genesis. The index is complete from genesis again, and waits for
+    /// [`Self::prime`] with the state at `height` before the next block.
+    pub fn seed(
+        &mut self,
+        height: u64,
+        block_hash: &[u8; 32],
+        handoffs: &[StoredHandoff],
+        block: Option<&viper_evidence::EvidenceBlock>,
+    ) -> Result<()> {
+        if block.is_some_and(|b| b.header.height != height) {
+            bail!("the seed block is not the block at height {height}");
+        }
+        if let Some(stray) = handoffs
+            .iter()
+            .find(|h| h.height > height || h.block.is_none())
+        {
+            bail!(
+                "a seeded change must come with its block and be at most at height {height} \
+                 (change at {})",
+                stray.height
+            );
+        }
+        self.reset()?;
+        for handoff in handoffs {
+            self.write_handoff(handoff)?;
+        }
+        if let Some(block) = block {
+            let mut bytes = serde_json::to_vec_pretty(block).context("encoding the seed block")?;
+            bytes.push(b'\n');
+            write_atomic(&self.dir.join(SEED_BLOCK_FILE), &bytes, true)?;
+        }
+        self.meta.last_height = height;
+        self.meta.last_block_hash = hex::encode(block_hash);
+        self.meta.recent_blocks = vec![RecentBlock {
+            height,
+            block_hash: self.meta.last_block_hash.clone(),
+        }];
+        self.persist_meta(true)
+    }
+
     /// Forget everything: an empty index that has seen no block. It is
     /// complete again once every block from height 1 has gone through
     /// [`Self::record_block`].
@@ -367,9 +420,22 @@ impl ValidatorSetIndex {
         for height in all {
             self.remove_handoff(height)?;
         }
+        match fs::remove_file(self.dir.join(SEED_BLOCK_FILE)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).context("removing the seed block"),
+        }
         self.meta = IndexMeta::fresh();
         self.current = None;
         self.persist_meta(true)
+    }
+
+    /// The block at `height` kept by [`Self::seed`], if the index was seeded
+    /// at that height with it.
+    pub fn seeded_block(&self, height: u64) -> Option<viper_evidence::EvidenceBlock> {
+        let bytes = fs::read(self.dir.join(SEED_BLOCK_FILE)).ok()?;
+        let block: viper_evidence::EvidenceBlock = serde_json::from_slice(&bytes).ok()?;
+        (block.header.height == height).then_some(block)
     }
 
     /// Write the coverage metadata to disk. `durable` also fsyncs it and
@@ -559,6 +625,7 @@ impl ValidatorSetIndex {
                     height,
                     state_root: hex::encode(state_root),
                     validators,
+                    block: None,
                 })
             });
             if let Err(e) = stored {
@@ -823,6 +890,92 @@ mod tests {
         let reopened = ValidatorSetIndex::open(&dir.0).expect("reopen");
         assert!(!reopened.is_contiguous());
         assert!(reopened.coverage().gap_reason.is_some());
+    }
+
+    fn evidence_block(height: u64, state_root: [u8; 32]) -> viper_evidence::EvidenceBlock {
+        viper_evidence::EvidenceBlock {
+            header: viper_evidence::types::EvidenceHeader {
+                header_version: 1,
+                height,
+                prev_hash: [0u8; 32].into(),
+                state_root: state_root.into(),
+                tx_root: [0u8; 32].into(),
+                timestamp: 0,
+                proposer: [0u8; 32].into(),
+                extension_root: [0u8; 32].into(),
+            },
+            tx_hashes: Vec::new(),
+            commit_signatures: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_seeded_index_is_complete_from_genesis_and_goes_on_from_the_seed() {
+        let dir = TempDir::new("seed");
+        // History this node never indexed: a change at block 3 (validator 2
+        // joins), taken from a verified proof with its block.
+        let mut state = genesis(&[1, 2]);
+        for _ in 0..5 {
+            state.advance_height();
+        }
+        let root = state.state_root();
+        let at_3 = StoredHandoff {
+            height: 3,
+            state_root: hex::encode(root),
+            validators: validator_set_proof(&state, &root).expect("proof"),
+            block: Some(evidence_block(3, root)),
+        };
+        let mut index = ValidatorSetIndex::open(&dir.0).expect("open");
+        index.mark_incomplete("came from a snapshot".to_string());
+        index
+            .seed(
+                5,
+                &[5u8; 32],
+                std::slice::from_ref(&at_3),
+                Some(&evidence_block(5, root)),
+            )
+            .expect("seed");
+        assert_eq!(index.seeded_block(5), Some(evidence_block(5, root)));
+        assert_eq!(index.seeded_block(4), None);
+        assert!(index.is_contiguous());
+        assert_eq!(index.last_height(), 5);
+        assert_eq!(index.handoff_heights(), vec![3]);
+        assert_eq!(index.handoffs().expect("handoffs"), vec![at_3.clone()]);
+        // Primed with the state at the seed, it indexes the next blocks.
+        index.prime(&state);
+        state.insert_validator(validator(3, ValidatorStatus::Active));
+        assert_eq!(commit(&mut index, &mut state), Recorded::Handoff);
+        assert_eq!(index.handoff_heights(), vec![3, 6]);
+        assert!(index.covers(6).is_ok());
+        // It survives a reopen, the seeded block with it.
+        drop(index);
+        let reopened = ValidatorSetIndex::open(&dir.0).expect("reopen");
+        assert!(reopened.is_contiguous());
+        assert_eq!(reopened.handoffs().expect("handoffs")[0], at_3);
+    }
+
+    #[test]
+    fn a_seed_without_blocks_or_past_its_height_is_refused() {
+        let dir = TempDir::new("seed-refused");
+        let state = genesis(&[1]);
+        let root = state.state_root();
+        let without_block = StoredHandoff {
+            height: 1,
+            state_root: hex::encode(root),
+            validators: validator_set_proof(&state, &root).expect("proof"),
+            block: None,
+        };
+        let mut index = ValidatorSetIndex::open(&dir.0).expect("open");
+        assert!(index
+            .seed(5, &[5u8; 32], std::slice::from_ref(&without_block), None)
+            .is_err());
+        let past = StoredHandoff {
+            height: 6,
+            block: Some(evidence_block(6, root)),
+            ..without_block
+        };
+        assert!(index.seed(5, &[5u8; 32], &[past], None).is_err());
+        assert_eq!(index.last_height(), 0);
     }
 
     #[test]

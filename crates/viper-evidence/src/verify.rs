@@ -2183,3 +2183,133 @@ fn check_attestation_matches_tx(
     }
     Ok(())
 }
+
+/// A block proven final from a genesis: what [`verify_finalized_block`]
+/// gives back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalizedBlock {
+    pub height: u64,
+    pub hash: [u8; 32],
+    pub state_root: [u8; 32],
+    /// The validator set that finalized the block: the one in force at its
+    /// height, before the block's own changes.
+    pub signers: SignerSet,
+}
+
+/// An active validator set as commit signatures are checked against it,
+/// comparable and nothing more: a node seeding its evidence index from a
+/// snapshot proof (G-09) asks whether the set after the snapshot block
+/// differs from the set that finalized it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignerSet(ValidatorSet);
+
+/// The active set the validator records of `proof` give, checked against
+/// `state_root` (the state of block `height`).
+pub fn validator_set_of(
+    proof: &ValidatorSetProof,
+    state_root: &[u8; 32],
+    height: u64,
+) -> Result<SignerSet, VerifyError> {
+    check_validator_set_proof(
+        proof,
+        state_root,
+        height,
+        Check::HandoffsWitness,
+        Check::HandoffsRecords,
+    )
+    .map(SignerSet)
+}
+
+/// Is `block` final on the network of `anchor`? The same chain of trust as
+/// [`verify`], without an attestation at the end: the genesis validators of
+/// the anchor, every validator-set change in `handoffs` finalized by the set
+/// before it, and `block` finalized by the set in force at its height.
+///
+/// The caller supplies the anchor from what it already trusts (a node's own
+/// genesis configuration); the handoffs and the block may come from anyone.
+/// A node that starts empty checks a snapshot with this before taking it
+/// (G-09): the snapshot's state root and tip hash must be those of the
+/// returned block.
+pub fn verify_finalized_block(
+    anchor: &NetworkAnchor,
+    handoffs: &[crate::types::Handoff],
+    block: &EvidenceBlock,
+) -> Result<FinalizedBlock, VerifyError> {
+    let genesis_set = check_anchor(anchor)?;
+    check_schedule(&anchor.rules_schedule)?;
+    let genesis_root = hashing::genesis_validators_root(&anchor.genesis_validators);
+    let fork_digest = hashing::fork_digest(anchor.fork_version, &genesis_root);
+    // The upgrades this build knows for the network, when the anchor lists
+    // fewer of them (as in `verify`).
+    let mut schedule: Vec<RulesUpgrade> = anchor.rules_schedule.clone();
+    if let Some(network) = known_network(&anchor.chain_id) {
+        ensure(
+            network.fork_digest == fork_digest,
+            Check::NetworkKnown,
+            || {
+                format!(
+                    "the genesis validators give fork digest {}, {} has {}",
+                    hex::encode(fork_digest),
+                    network.chain_id,
+                    hex::encode(network.fork_digest)
+                )
+            },
+        )?;
+        if network.rules_schedule.len() > schedule.len() {
+            schedule = network
+                .rules_schedule
+                .iter()
+                .map(|&(rules_version, activation_height)| RulesUpgrade {
+                    rules_version,
+                    activation_height,
+                })
+                .collect();
+        }
+    }
+    let target = block.header.height;
+    let mut history: Vec<(u64, ValidatorSet)> = vec![(0, genesis_set)];
+    for handoff in handoffs {
+        let height = handoff.block.header.height;
+        let (previous_height, set) = history
+            .last()
+            .ok_or_else(|| VerifyError::new(Check::HandoffsOrder, "empty history"))?;
+        ensure(height > *previous_height, Check::HandoffsOrder, || {
+            format!("the change at block {height} is listed after block {previous_height}")
+        })?;
+        ensure(height < target, Check::HandoffsOrder, || {
+            format!("the change at block {height} is not before block {target}")
+        })?;
+        let checked = check_header(&handoff.block, &schedule, Check::HandoffsHeader)?;
+        check_quorum(
+            &handoff.block,
+            &checked,
+            set,
+            &fork_digest,
+            Check::HandoffsQuorum,
+        )?;
+        let new_set = check_validator_set_proof(
+            &handoff.validators,
+            &checked.state_root,
+            height,
+            Check::HandoffsWitness,
+            Check::HandoffsRecords,
+        )?;
+        // As in `verify`: an entry that changes nothing is not a handoff,
+        // and an evidence file built from it would not verify.
+        ensure(&new_set != set, Check::HandoffsChange, || {
+            format!("the change at block {height} leaves the validator set as it was")
+        })?;
+        history.push((height, new_set));
+    }
+    let checked = check_header(block, &schedule, Check::StateHeader)?;
+    let (_, set) = history
+        .last()
+        .ok_or_else(|| VerifyError::new(Check::HandoffsOrder, "empty history"))?;
+    check_quorum(block, &checked, set, &fork_digest, Check::StateQuorum)?;
+    Ok(FinalizedBlock {
+        height: checked.height,
+        hash: checked.hash,
+        state_root: checked.state_root,
+        signers: SignerSet(set.clone()),
+    })
+}

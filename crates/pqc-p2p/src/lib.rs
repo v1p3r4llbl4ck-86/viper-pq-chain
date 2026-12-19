@@ -38,6 +38,8 @@ pub mod topics;
 #[cfg(feature = "libp2p-backend")]
 pub mod behaviour;
 #[cfg(feature = "libp2p-backend")]
+pub mod limits;
+#[cfg(feature = "libp2p-backend")]
 pub mod peer_score;
 #[cfg(feature = "libp2p-backend")]
 pub mod swarm;

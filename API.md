@@ -271,7 +271,7 @@ The evidence file of an attestation (`viper-evidence-v1`, [specs/evidence.md](sp
 | 404 | `{"error": "NOT_FOUND", "attestation_id": ...}` | no such attestation (also on a node that cannot build evidence) |
 | 403 | `{"error": "TOKEN_STATE_HIDDEN", "message": ...}` | the node has `api.expose_token_state` off (from v0.16.0). An evidence file proves the attester's keys with the whole account leaf, balance and nonce included, and a leaf cannot be cut without breaking the proof: ask a node that exposes token state |
 | 429 | `{"error": "RATE_LIMITED", "message": ...}` | per-IP limit, the counter of `POST /v1/txs` (`rate_limit` in `node.json`) |
-| 503 | `{"error": "EVIDENCE_UNAVAILABLE", "message": ...}` | the node's validator-set history does not reach back to genesis (run `pqcd evidence reindex <node.json>` with the node stopped), is a block behind (ask again), or a block it needs was pruned |
+| 503 | `{"error": "EVIDENCE_UNAVAILABLE", "message": ...}` | the node's validator-set history does not reach back to genesis (run `pqcd evidence reindex <node.json>` with the node stopped, or, on a node that started from a snapshot, `pqcd evidence seed <node.json> --proof <file>`), is a block behind (ask again), or a block it needs was pruned |
 | 500 | `{"error": "EVIDENCE_INCONSISTENT", "message": ...}` | state, chain store and index disagree; nothing is served |
 
 The state block of the file is the tip at the time of the request: the status in it is as of that block. `GET /v1/status` carries `evidence: { available, index_contiguous_from_genesis, index_height, validator_set_changes, gap_reason }`.

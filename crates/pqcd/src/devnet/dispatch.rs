@@ -480,6 +480,39 @@ pub(super) const MAX_PROPOSAL_CLOCK_LEAD_NS: u64 = 10 * 1_000_000_000;
 /// a node a few blocks behind or ahead still recognises it.
 const LIGHT_CLIENT_ATTESTATION_LOOKBACK: u64 = 8;
 
+/// Refused light-client attestations below the tip a peer may send per
+/// minute before they cost it gossip score (G-11).
+const LC_REFUSALS_PER_MINUTE: u32 = 4;
+
+/// Per-peer count of light-client attestations refused below the tip.
+#[derive(Debug, Default)]
+pub(crate) struct LcRefusals {
+    by_peer: std::collections::HashMap<pqc_p2p::PeerId, (u32, std::time::Instant)>,
+}
+
+impl LcRefusals {
+    /// Most peers tracked at once; past it the table starts over.
+    const CAP: usize = 4_096;
+
+    /// Count one refusal from `peer`; `true` once it is over the budget.
+    pub(crate) fn charge(&mut self, peer: pqc_p2p::PeerId, now: std::time::Instant) -> bool {
+        let window = std::time::Duration::from_secs(60);
+        if self.by_peer.len() >= Self::CAP && !self.by_peer.contains_key(&peer) {
+            self.by_peer
+                .retain(|_, (_, start)| now.duration_since(*start) < window);
+            if self.by_peer.len() >= Self::CAP {
+                self.by_peer.clear();
+            }
+        }
+        let entry = self.by_peer.entry(peer).or_insert((0, now));
+        if now.duration_since(entry.1) >= window {
+            *entry = (0, now);
+        }
+        entry.0 += 1;
+        entry.0 > LC_REFUSALS_PER_MINUTE
+    }
+}
+
 /// A committee member as the verifier needs it: consensus algorithm and
 /// public key, in committee order.
 pub(super) type CommitteeKey = pqc_consensus::light_client::CommitteeMember;
@@ -546,26 +579,31 @@ pub(super) fn light_client_attestation_verdict(
     let Some((header, committee)) = known else {
         return GossipVerdict::Ignore;
     };
+    // Faults of the frame itself are wrong whatever the active set: the
+    // epoch is the header's by its height, and an empty list, an unknown
+    // aggregation proof or an index listed twice are never valid. They cost
+    // the sender at any height (G-11).
+    let mut seen = std::collections::HashSet::new();
+    if attestation.epoch != header.epoch
+        || attestation.agg_proof.is_some()
+        || attestation.sigs.is_empty()
+        || !attestation
+            .sigs
+            .iter()
+            .all(|(index, _)| seen.insert(*index))
+    {
+        return GossipVerdict::Reject;
+    }
     let refused = if at_tip {
         GossipVerdict::Reject
     } else {
         GossipVerdict::Ignore
     };
-    if attestation.epoch != header.epoch
-        || attestation.agg_proof.is_some()
-        || attestation.sigs.is_empty()
-    {
-        return refused;
-    }
     let preimage = header.preimage(fork_digest);
-    let mut seen = std::collections::HashSet::new();
     for (index, signature) in &attestation.sigs {
         let Some(member) = committee.get(usize::from(*index)) else {
             return refused;
         };
-        if !seen.insert(*index) {
-            return refused;
-        }
         let pk = pqc_crypto::PublicKey {
             alg_id: member.alg_id,
             bytes: member.public_key.clone(),
@@ -658,6 +696,7 @@ pub(super) async fn handle_inbound_light_client_attestation(
         attestation.sigs.len(),
         attestation.header_root,
     );
+    let known_below_tip = matches!(known, Some((_, _, false)));
     let (verdict, verified) = tokio::task::spawn_blocking(move || match known {
         Some((compact, committee, at_tip)) => {
             let verdict = light_client_attestation_verdict(
@@ -677,6 +716,25 @@ pub(super) async fn handle_inbound_light_client_attestation(
     })
     .await
     .unwrap_or((pqc_p2p::GossipVerdict::Ignore, None));
+    // A refusal below the tip carries no penalty by itself (the active set
+    // may have changed since), but each one cost this node ML-DSA
+    // verifications. A peer that keeps sending them is charged after a few
+    // (G-11).
+    let verdict = match (verdict, known_below_tip, source) {
+        (pqc_p2p::GossipVerdict::Ignore, true, Some(peer)) => {
+            if state
+                .lock()
+                .await
+                .lc_refusals
+                .charge(peer, std::time::Instant::now())
+            {
+                pqc_p2p::GossipVerdict::Reject
+            } else {
+                pqc_p2p::GossipVerdict::Ignore
+            }
+        }
+        (verdict, _, _) => verdict,
+    };
     // Every signature verified: keep them, so that the node can hand a
     // light client one attestation with the quorum.
     if let Some((compact, committee, sigs)) = verified {
@@ -2754,9 +2812,15 @@ pub(super) async fn handle_inbound_snapshot_request(
                             0
                         }
                     };
+                let proof = crate::evidence::snapshot_proof_bytes(
+                    &guard.disk,
+                    &guard.evidence_index,
+                    &bytes,
+                );
                 pqc_p2p::SnapshotFetchResponse {
                     snapshot_bytes: bytes,
                     snapshot_height,
+                    proof,
                 }
             }
             Ok(None) => {
@@ -2783,6 +2847,7 @@ pub(super) async fn handle_inbound_snapshot_request(
         at_height = ?request.at_height,
         snapshot_height = response.snapshot_height,
         snapshot_bytes_len = response.snapshot_bytes.len(),
+        proof_bytes_len = response.proof.len(),
         "libp2p: serving snapshot request"
     );
 
