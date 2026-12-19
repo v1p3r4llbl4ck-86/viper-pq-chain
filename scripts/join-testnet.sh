@@ -23,9 +23,13 @@
 #   --dir DIR        where config, data and the binary go (default: ~/.viper-testnet,
 #                    or /var/lib/viper-testnet with --systemd)
 #   --network NAME   network to join (default: viper-testnet-7)
-#   --version vX.Y.Z release to download (default: latest)
+#   --version vX.Y.Z release to download (default: latest, read from the GitHub API);
+#                    pin it, e.g. --version v0.27.0, to install a known release
 #   --systemd        install and start a systemd unit (root only)
 #   --api-public     bind the read API on 0.0.0.0 instead of 127.0.0.1
+#   --api-port PORT  read API port, written to `api_listen_addr` in node.json (default: 26657)
+#   --p2p-port PORT  libp2p port (QUIC/udp and TCP/TLS), written to `libp2p.public_listen`
+#                    in node.json (default: 26656)
 #   --skip-signature run without cosign: the tarball is then checked only against a
 #                    SHA256SUMS served from the same place (integrity, not authenticity)
 set -euo pipefail
@@ -37,6 +41,8 @@ VERSION="latest"
 SYSTEMD=0
 API_BIND="127.0.0.1"
 SKIP_SIG=0
+API_PORT=26657
+P2P_PORT=26656
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,11 +51,18 @@ while [ $# -gt 0 ]; do
     --version) VERSION=$2; shift 2 ;;
     --systemd) SYSTEMD=1; shift ;;
     --api-public) API_BIND="0.0.0.0"; shift ;;
+    --api-port) API_PORT=$2; shift 2 ;;
+    --p2p-port) P2P_PORT=$2; shift 2 ;;
     --skip-signature) SKIP_SIG=1; shift ;;
-    -h|--help) sed -n '3,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,34p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+for port in "$API_PORT" "$P2P_PORT"; do
+  case "$port" in ''|*[!0-9]*) echo "invalid port: $port" >&2; exit 2 ;; esac
+  if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then echo "invalid port: $port" >&2; exit 2; fi
+done
+[ "$API_PORT" != "$P2P_PORT" ] || { echo "--api-port and --p2p-port must differ" >&2; exit 2; }
 # A systemd service runs as the unprivileged `pqchain` user, which cannot enter
 # /root: default to /var/lib there, to the caller's home otherwise.
 if [ -z "$DIR" ]; then
@@ -164,13 +177,15 @@ else
   fi
   cp "$FULL_TEMPLATE" "$DIR/node.json"
   NODE_ID="full-$(hostname -s | tr -cd 'a-zA-Z0-9-' | cut -c1-20)-$(head -c3 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  python3 - "$DIR/node.json" "$NODE_ID" "$DIR/data" "$API_BIND" <<'EOF'
+  python3 - "$DIR/node.json" "$NODE_ID" "$DIR/data" "$API_BIND" "$API_PORT" "$P2P_PORT" <<'EOF'
 import json, sys
-p, node_id, data, api = sys.argv[1:]
+p, node_id, data, api, api_port, p2p_port = sys.argv[1:]
 c = json.load(open(p))
 c["node_id"] = node_id
 c["data_dir"] = data
-c["api_listen_addr"] = f"{api}:26657"
+c["api_listen_addr"] = f"{api}:{api_port}"
+host = c["libp2p"].get("public_listen", "0.0.0.0:26656").rsplit(":", 1)[0]
+c["libp2p"]["public_listen"] = f"{host}:{p2p_port}"
 json.dump(c, open(p, "w"), indent=2)
 EOF
   VIPER_AUDIT_LOG_DIR="$DIR/audit" "$DIR/bin/pqcd" wallet libp2p-init --node-config "$DIR/node.json" >/dev/null
@@ -218,8 +233,11 @@ else
 fi
 cat <<EOF
 
-Open 26656/udp (QUIC) and 26656/tcp (TCP/TLS fallback) if you want other nodes to reach you;
-outbound-only works too. Check progress with:
-    curl -s http://127.0.0.1:26657/v1/status
+Open ${P2P_PORT}/udp (QUIC) and ${P2P_PORT}/tcp (TCP/TLS fallback) if you want other nodes to
+reach you; outbound-only works too. If you later apply to become a VALIDATOR, close that port
+again first: join-validator.sh and docs/validator-onboarding.md ask a validator to stay
+outbound-only and reachable through its sentry/seed peers, not on an open ${P2P_PORT}.
+Check progress with:
+    curl -s http://127.0.0.1:${API_PORT}/v1/status
 and compare the height with https://pqchain.agwswebconsulting.it/v1/status
 EOF

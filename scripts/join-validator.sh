@@ -5,7 +5,8 @@
 # for an operator the network has invited. It works on the directory that
 # scripts/join-testnet.sh made (the program, the node's config, its data).
 #
-#   join-validator.sh request  [--name NAME]   wallet, node keys, the four lines to send
+#   join-validator.sh request  [--name NAME] [--dry-run]
+#                                              wallet, node keys, the request file to send
 #   join-validator.sh register                 after the network's operator sent the bond
 #   join-validator.sh status                   where the validator stands
 #   join-validator.sh leave                    leave the set (the bond comes back later)
@@ -14,8 +15,12 @@
 #   request   makes the operator wallet (a passphrase and 24 words to write on paper),
 #             opens its account with the faucet, writes the key the node signs with,
 #             switches the node's config to the validator role (the old one is kept as
-#             node.json.full) and prints what the network's operator needs to admit you:
-#             name, address, public key, PeerId. Restart the node afterwards.
+#             node.json.full) and writes validator-request.txt in the node's directory:
+#             five fields (network, name, address, public key, PeerId), about 4 KB
+#             because the ML-DSA-65 public key is long. Attach that FILE, as it is, to
+#             your request (docs/validator-invitation.md says where); do not retype it.
+#             Restart the node afterwards. With --dry-run nothing is written or sent:
+#             it prints what request would do and the node's current config.
 #   register  checks that the node is at the tip and that the bond has arrived, then
 #             sends the registration. The validator is a candidate until the next
 #             activation height (a multiple of 60 blocks) and active from there.
@@ -39,13 +44,14 @@
 #   --faucet URL     faucet (default: <node>/faucet)
 #   --bond N         bond in venom (default: 1000000000000, the minimum)
 #   --no-faucet      do not ask the faucet (the account is opened some other way)
+#   --dry-run        request only: change nothing, print what would be done
 #
 # The passphrase is asked once per run; VIPER_PASSPHRASE in the environment answers it.
 set -euo pipefail
 
 CMD=${1:-}; [ $# -gt 0 ] && shift
 DIR=""; NAME=""; NODE="https://pqchain.agwswebconsulting.it"; FAUCET=""
-BOND=1000000000000; USE_FAUCET=1
+BOND=1000000000000; USE_FAUCET=1; DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR=$2; shift 2 ;;
@@ -54,7 +60,8 @@ while [ $# -gt 0 ]; do
     --faucet) FAUCET=$2; shift 2 ;;
     --bond) BOND=$2; shift 2 ;;
     --no-faucet) USE_FAUCET=0; shift ;;
-    -h|--help) sed -n '3,43p' "$0"; exit 0 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) sed -n '3,48p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -68,7 +75,7 @@ die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 case "$CMD" in
   request|register|status|leave) ;;
-  ""|-h|--help) sed -n '3,43p' "$0"; exit 0 ;;
+  ""|-h|--help) sed -n '3,48p' "$0"; exit 0 ;;
   *) die "unknown command: $CMD (request, register, status, leave)" ;;
 esac
 for t in curl python3; do command -v "$t" >/dev/null || die "missing tool: $t"; done
@@ -120,6 +127,37 @@ net_height() { api "$NODE/v1/status" | field height; }
 
 case "$CMD" in
 request)
+  if [ "$DRY_RUN" = 1 ]; then
+    say "dry run: nothing is written, created or sent"
+    if [ -f "$WALLET" ]; then
+      echo "wallet:   keep $WALLET (address $(address || true))"
+    else
+      echo "wallet:   would create $WALLET (asks a passphrase, prints 24 words to write on paper)"
+    fi
+    if [ "$USE_FAUCET" = 1 ]; then
+      echo "faucet:   would ask $FAUCET to open the account, if it is not open yet"
+    else
+      echo "faucet:   skipped (--no-faucet)"
+    fi
+    if [ -f "$KEYS" ]; then echo "keystore: keep $KEYS"
+    else echo "keystore: would write $KEYS (0600) from the wallet seed"; fi
+    python3 - "$CONF" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+lp = c.get("libp2p", {})
+role = c.get("devnet", {}).get("role")
+new_vl = lp.get("validator_listen") or lp.get("public_listen") or "0.0.0.0:26656"
+print(f"node.json: {sys.argv[1]}")
+print(f"  devnet.role              {role!r}" + ("" if role == "validator" else "  -> 'validator' (old file kept as node.json.full)"))
+print(f"  libp2p.public_listen     {lp.get('public_listen')!r}  -> None")
+print(f"  libp2p.validator_listen  {lp.get('validator_listen')!r}  -> {new_vl!r}")
+api = c.get("api_listen_addr", "")
+print(f"  api_listen_addr          {api!r}" + (f"  -> '127.0.0.1:{api.rpartition(':')[2]}'" if api.startswith("0.0.0.0:") else ""))
+print(f"  api.public_tx_submission {c.get('api', {}).get('public_tx_submission')!r}  -> False")
+PY
+    echo "request:  would write $REQ (network, name, address, public key, PeerId) to attach to your request"
+    exit 0
+  fi
   if [ ! -f "$WALLET" ]; then
     say "the operator wallet: $WALLET"
     passphrase new
@@ -134,8 +172,11 @@ request)
 
   if [ "$USE_FAUCET" = 1 ] && [ -z "$(api "$NODE/v1/accounts/$ADDR" | field nonce)" ]; then
     say "opening the account with the faucet"
-    "$PQCD" wallet faucet "$WALLET" --url "$FAUCET" >/dev/null 2>&1 \
-      || echo "the faucet did not answer (it gives once a day per address): the network's operator can open the account with the bond"
+    if ! FAUCET_OUT=$("$PQCD" wallet faucet "$WALLET" --url "$FAUCET" 2>&1); then
+      echo "the faucet refused or did not answer; its reply:"
+      printf '%s\n' "$FAUCET_OUT" | tail -n 5 | sed 's/^/    /'
+      echo "(it gives once per address and per IP every 24 h.) Not blocking: the network's operator can open the account with the bond."
+    fi
   fi
 
   if [ ! -f "$KEYS" ]; then
@@ -179,6 +220,7 @@ PY
   fi
 
   [ -n "$NAME" ] || NAME=$(conf 'c["node_id"]')
+  VPORT=$(conf '(c["libp2p"].get("validator_listen") or "0.0.0.0:26656").rpartition(":")[2]')
   PK=$("$PQCD" wallet public-key "$WALLET" 2>/dev/null | awk '/Public key/ {print $4}' | head -1)
   # One line per identity algorithm; the networks from viper-testnet-7 on use ML-DSA-65.
   PEERS=$("$PQCD" peer-id --node-config "$CONF" 2>/dev/null || true)
@@ -191,14 +233,14 @@ PY
     echo "public key: $PK"
     echo "peer id:    ${PEER:-unknown}"
   } > "$REQ"
-  say "send these lines to the network's operator (they are in $REQ; nothing in them is secret)"
+  say "attach the file $REQ to your request (docs/validator-invitation.md: the GitHub issue form); nothing in it is secret"
   cat "$REQ"
   cat <<EOF
 
 Then restart the node so that it runs with the new config:
     systemd:    sudo systemctl restart viper-testnet
     by hand:    stop it, then  VIPER_AUDIT_LOG_DIR=$DIR/audit $PQCD devnet-serve $CONF
-Do not open port 26656 to the internet: a validator dials out and takes no incoming connections.
+Do not open port ${VPORT} to the internet (close it if join-testnet.sh had you open it): a validator dials out and takes no incoming connections.
 When the operator tells you the bond has been sent:  $0 register
 Keep safe, and never copy to a second machine: $KEYS
 EOF

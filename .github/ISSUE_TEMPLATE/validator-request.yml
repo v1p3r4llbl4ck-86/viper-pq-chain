@@ -1,0 +1,68 @@
+name: Validator request
+description: Ask to run a validator of the public test network (admission by invitation, decided case by case by the network's operator).
+title: "[validator request] "
+labels: ["validator-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [docs/validator-invitation.md](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/blob/main/docs/validator-invitation.md) first.
+        Run a `full` node with `scripts/join-testnet.sh`, then `scripts/join-validator.sh request`:
+        it writes `validator-request.txt` in the node's directory. Nothing in it is secret.
+        **Never paste** the 24 words, the passphrase, `operator.json`, `validator-keystore.json` or `node.json`.
+        This is a test network: its coins have no value; nobody will ask you for money.
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network
+      options:
+        - viper-testnet-7
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Name / organisation
+      description: The name shown in the validator list (`--name`), and the organisation behind it.
+    validations:
+      required: true
+  - type: input
+    id: address
+    attributes:
+      label: Operator address
+      description: The `address:` line of validator-request.txt (64 hex characters).
+    validations:
+      required: true
+  - type: input
+    id: peer_id
+    attributes:
+      label: PeerId
+      description: The `peer id:` line of validator-request.txt.
+    validations:
+      required: true
+  - type: textarea
+    id: request_file
+    attributes:
+      label: validator-request.txt
+      description: Paste the whole file as it is (five fields, about 4 KB; the public key is long). Do not retype it.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Contact
+      description: How the network's operator can reach you besides this issue (optional). It will be public.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: My node is in sync with the network (`/v1/status` height within a block or two of the public API).
+          required: true
+        - label: The node's P2P port is closed to incoming connections (a validator dials out only).
+          required: false
+        - label: I understand this is a test network and that admission is decided case by case.
+          required: true

@@ -18,6 +18,41 @@ curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/mai
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh | sudo bash -s -- --systemd
 ```
 
+**Tools the script needs.** On a minimal Debian/Ubuntu (e.g. the `ubuntu:24.04` image):
+
+```bash
+sudo apt-get update && sudo apt-get install -y curl ca-certificates jq python3
+```
+
+`cosign` is not in the Ubuntu archive: take the static binary from the Sigstore releases
+and check it against the checksum list of the same release
+([other ways to install it](https://docs.sigstore.dev/cosign/system_config/installation/)):
+
+```bash
+COSIGN_VERSION=v2.4.1   # or the latest release of github.com/sigstore/cosign
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign_checksums.txt"
+grep ' cosign-linux-amd64$' cosign_checksums.txt | sha256sum -c -
+sudo install -m 0755 cosign-linux-amd64 /usr/local/bin/cosign && cosign version
+```
+
+**Script options** (after `| bash -s --`): `--version vX.Y.Z` pins the release (default:
+the latest one, read from the GitHub API); `--api-port PORT` sets the read API port, i.e.
+the `api_listen_addr` field of `node.json` (default `127.0.0.1:26657`); `--p2p-port PORT`
+sets the libp2p port, i.e. `libp2p.public_listen` (default `0.0.0.0:26656`, QUIC on udp and
+TCP/TLS on tcp); `--dir`, `--systemd`, `--api-public`, `--skip-signature`: see
+`join-testnet.sh --help`. The ports are written when `node.json` is created; on a node that
+already has one, edit those two fields by hand. Example on a host where 26656/26657 are taken:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh \
+  | bash -s -- --version v0.27.0 --api-port 27657 --p2p-port 27656
+```
+
+The script ends by suggesting to open the P2P port to the internet. That is for a `full`
+node. If you then apply to be a **validator**, close it again: a validator dials out only
+(`join-validator.sh` says so too).
+
 **Container** (the image's entrypoint is `pqcd`):
 
 ```bash
@@ -283,6 +318,28 @@ set with its `status`, and `/v1/metrics` exposes Prometheus counters.
 Run `pqcd status /etc/pqchain/node.json` when the node is stopped to
 read the store directly.
 
+**Index warnings at the first start of a node seeded from a snapshot.** Such a node does
+not hold the blocks before the snapshot, so its two auxiliary indexes cannot be built by
+reading them, and the first lines of the log may carry a warning:
+
+- `evidence index: INCOMPLETE …` — from release 0.27.0 the node then seeds the evidence index
+  from the proof that came with the snapshot, and the next line reads
+  `evidence index: complete from genesis, seeded from a snapshot proof`. Nothing to do.
+  Only if that line is missing (instead: `evidence index: seeding from a snapshot proof
+  failed`) does `GET /v1/evidence` keep answering 503 on this node; the rest works.
+- `list index: catching up from=1 to=<snapshot height>`, then `list index: INCOMPLETE — the
+  list endpoints answer 503` and `list index: not available` with the reason `the chain store
+  holds no block up to its tip`. This one does **not** resolve itself: the list index
+  (`GET /v1/txs`, `GET /v1/attestations`) is built from the blocks in the store, and a store
+  seeded from a snapshot holds none up to the snapshot height. Those two endpoints answer 503
+  `LIST_INDEX_UNAVAILABLE` (and an incomplete index records nothing more) until you rebuild
+  it: let the node sync some blocks past the snapshot, stop it, run
+  `pqcd lists reindex <node.json>`, start it again. The rebuilt index starts at the first block
+  from which the store is whole up to the tip, and every list says so in
+  `meta.index.first_height`; transactions before it are not listed by this node (ask a node
+  that holds them, e.g. the public API). Consensus, sync, `/v1/status` and every other
+  endpoint are not affected.
+
 ## 7. Becoming a validator
 
 What the code implements today (`crates/pqc-state/src/apply/validator.rs`,
@@ -331,10 +388,11 @@ next epoch boundary. No validator outside the operator was to be
 admitted before the rules version that closes the weaknesses listed in
 [SPEC-ACCOUNTABILITY-001 §8](../specs/validator-accountability.md) was in
 force: that is rules version 7, in force on `viper-testnet-7` from block
-16 600. Admission still stays closed until the operator announces it. Until the operator has published the concrete
-admission procedure with the genesis, run a `full` or `rpc` node first:
-it is the same binary, and the operator will want to see it in sync
-before admitting you.
+16 600. **Admission is now open, by invitation**: you ask through the channel in
+[validator-invitation.md](validator-invitation.md) (a GitHub issue opened with the
+"Validator request" form, with `validator-request.txt` attached), and the network's
+operator decides case by case. Run a `full` node first: it is the same binary, and the
+operator will want to see it in sync before admitting you.
 
 An operator who has been invited does all of this with
 `scripts/join-validator.sh` (request, register, status, leave) on the

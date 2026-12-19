@@ -5,6 +5,11 @@ work with blockchains. What it takes, what it costs, what happens when the machi
 to leave. Italian first, [English below](#english). The technical guide is
 [validator-onboarding.md](validator-onboarding.md).
 
+Admission is **open, by invitation**: you ask with the *Validator request* issue form of the
+repository ([open it](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/issues/new?template=validator-request.yml)), and the network's operator decides case by case.
+L'ammissione è **aperta su invito**: si chiede con il modulo di issue *Validator request* del
+repository ([aprilo](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/issues/new?template=validator-request.yml)) e l'operatore della rete decide caso per caso.
+
 ---
 
 ## Italiano
@@ -44,11 +49,19 @@ non si comprano e non si vendono. Non vi si chiede denaro e non ne ricevete.
    ```
 
 2. **La richiesta.** Un secondo comando crea il vostro portafoglio (una passphrase e 24 parole
-   da scrivere su carta), prepara la chiave con cui il nodo firma e stampa quattro righe: nome,
-   indirizzo, chiave pubblica, identificativo di rete. Ce le mandate. Non contengono segreti.
+   da scrivere su carta), prepara la chiave con cui il nodo firma e scrive il file
+   `validator-request.txt` nella cartella del nodo: cinque campi (rete, nome, indirizzo, chiave
+   pubblica, identificativo di rete), circa 4 KB perché la chiave pubblica ML-DSA-65 è lunga.
+   Ce lo mandate aprendo una issue con il modulo
+   [*Validator request*](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/issues/new?template=validator-request.yml) e incollando il file com'è,
+   come testo, nel campo apposito: non ricopiatelo a mano. Non contiene segreti. Prima di
+   toccare qualcosa potete vedere che cosa farà con `request --dry-run`. Se il faucet rifiuta
+   (una richiesta per indirizzo e per IP ogni 24 ore) lo script mostra la sua risposta e va
+   avanti: il conto lo apriamo noi con il deposito.
 
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-validator.sh
+   sudo bash join-validator.sh request --name "nome-della-vostra-organizzazione" --dry-run   # facoltativo: solo mostra
    sudo bash join-validator.sh request --name "nome-della-vostra-organizzazione"
    sudo systemctl restart viper-testnet
    ```
@@ -159,11 +172,18 @@ sold. You are not asked for money and you receive none.
    ```
 
 2. **The request.** A second command makes your wallet (a passphrase and 24 words to write on
-   paper), prepares the key the node signs with and prints four lines: name, address, public
-   key, network identifier. You send them to us. Nothing in them is secret.
+   paper), prepares the key the node signs with and writes the file `validator-request.txt`
+   in the node's directory: five fields (network, name, address, public key, network
+   identifier), about 4 KB because the ML-DSA-65 public key is long. You send it to us by
+   opening an issue with the [*Validator request*](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/issues/new?template=validator-request.yml) form
+   and pasting the file as it is, as text, in its field: do not retype it. Nothing in it is
+   secret. To see what the command will do before it touches anything, run `request
+   --dry-run`. If the faucet refuses (one request per address and per IP every 24 hours) the
+   script shows its answer and goes on: we open the account with the bond.
 
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-validator.sh
+   sudo bash join-validator.sh request --name "your-organisation" --dry-run   # optional: only shows
    sudo bash join-validator.sh request --name "your-organisation"
    sudo systemctl restart viper-testnet
    ```

@@ -34,7 +34,7 @@ chain can retire an algorithm without retiring its accounts.
 | **seal a document without a terminal** | install `pqcd` with an icon — Linux and macOS (Apple silicon): [`scripts/install-desktop.sh`](scripts/install-desktop.sh); Windows 64-bit: [`scripts/install-desktop.ps1`](scripts/install-desktop.ps1) — open "Viper", make the wallet in the window, take free test coins, choose a PDF | 10 min | [docs/gui.md](docs/gui.md) (IT + EN) |
 | **use the command line or the API** | wallet, faucet, transfer, attestation, batch of documents, renewal of signed documents, a folder that seals and renews itself (`pqcd renew watch`), QR on a printed sheet, exports (RFC 4998, W3C VC, SCITT) | 15 min | [docs/wallet-quickstart.md](docs/wallet-quickstart.md), [API.md](API.md), `sdk/` |
 | **run a node of the public network** | the one command below (Linux x86_64) or the container image | 10 min | [docs/validator-onboarding.md](docs/validator-onboarding.md) |
-| **run a validator** (by invitation) | `scripts/join-testnet.sh`, then `scripts/join-validator.sh request` and send the four lines it prints | an afternoon | [docs/validator-invitation.md](docs/validator-invitation.md) (IT + EN) |
+| **run a validator** (by invitation) | `scripts/join-testnet.sh`, then `scripts/join-validator.sh request` (try `--dry-run` first) and attach the `validator-request.txt` it writes (5 fields, ~4 KB) to a [*Validator request* issue](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/issues/new?template=validator-request.yml). Admission is open by invitation, decided case by case by the network's operator | an afternoon | [docs/validator-invitation.md](docs/validator-invitation.md) (IT + EN) |
 | **run a network of your own on one machine** | `scripts/setup_local_devnet.sh` and `scripts/run_local_devnet.sh` (see [Quick start](#quick-start)) | 20 min, builds from source | [TESTING.md](TESTING.md) |
 | **review the security** | scope, threat model, what is known not to hold | — | [audit/README.md](audit/README.md), [KNOWN-ISSUES.md](KNOWN-ISSUES.md), [SECURITY.md](SECURITY.md) |
 
@@ -47,9 +47,13 @@ to open with anyone.
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh | bash
 ```
 
-It needs [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/): it downloads the latest release, verifies the Sigstore signature that this repository's release workflow put on `SHA256SUMS`, checks the tarball, the genesis and a ready `full` node config
+On a minimal Debian/Ubuntu first `sudo apt-get install -y curl ca-certificates jq python3`. It also needs [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) (not in the Ubuntu archive: download `cosign-linux-amd64` from the [Sigstore releases](https://github.com/sigstore/cosign/releases) and check it against that release's `cosign_checksums.txt`; the exact commands are in [docs/validator-onboarding.md](docs/validator-onboarding.md)). It downloads the latest release, verifies the Sigstore signature that this repository's release workflow put on `SHA256SUMS`, checks the tarball, the genesis and a ready `full` node config
 against it (copies of [`genesis/viper-testnet-7/`](genesis/README.md)), generates the node's
-secret identity salts and prints the start command (`--systemd` installs a unit instead). Read the
+secret identity salts and prints the start command (`--systemd` installs a unit instead). Options
+after `| bash -s --`: `--version v0.27.0` pins a release instead of the latest; `--api-port N`
+(field `api_listen_addr`, default 26657) and `--p2p-port N` (field `libp2p.public_listen`, default
+26656) when those ports are taken. Open the P2P port only for a `full` node: a validator candidate
+closes it again. Read the
 script first — it is about 200 lines. Your node then shows up in the counter on the
 [status page](https://agwswebconsulting.it/en/viper-pq-chain/network/) (IT: [/it/viper-pq-chain/rete/](https://agwswebconsulting.it/it/viper-pq-chain/rete/)). Other ways in (container image, build from source, other roles) are in
 [docs/validator-onboarding.md](docs/validator-onboarding.md).
