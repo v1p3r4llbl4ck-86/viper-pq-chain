@@ -337,6 +337,56 @@ fn note_release_refusal(height: u64, me: &ValidatorId, why: Option<&CannotSign>)
     }
 }
 
+/// Validators of this node that stopped signing because of evidence
+/// against their own key (ADR-100 §2): logged once, and again on resuming.
+static OWN_EQUIVOCATION: std::sync::Mutex<Option<HashMap<ValidatorId, PathBuf>>> =
+    std::sync::Mutex::new(None);
+
+/// Log, once, that `me` stops signing because of `file` (`None`: no such
+/// evidence any more, it signs again).
+fn note_own_equivocation(height: u64, me: &ValidatorId, file: Option<&std::path::Path>) {
+    let mut guard = OWN_EQUIVOCATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let stopped = guard.get_or_insert_with(HashMap::new);
+    match file {
+        None => {
+            if stopped.remove(me).is_some() {
+                tracing::warn!(
+                    height,
+                    validator = %hex::encode(me),
+                    "OWN EQUIVOCATION: the evidence against this validator is gone, it signs again"
+                );
+            }
+        }
+        Some(file) => {
+            if stopped.get(me).map(PathBuf::as_path) == Some(file) {
+                return;
+            }
+            tracing::error!(
+                height,
+                validator = %hex::encode(me),
+                evidence = %file.display(),
+                "OWN EQUIVOCATION: this validator's key signed two different votes, so it signs \
+                 somewhere else too (a copy of the keystore, a second node). This node signs \
+                 nothing while the evidence file is there; it is submitted to the chain, which \
+                 tombstones the validator. Find the other signer, then remove the file"
+            );
+            stopped.insert(*me, file.to_path_buf());
+        }
+    }
+}
+
+/// The evidence file that keeps `me` from signing, if any (ADR-100 §2),
+/// for `GET /v1/status`.
+pub(super) fn own_equivocation_of(me: &ValidatorId) -> Option<PathBuf> {
+    OWN_EQUIVOCATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|m| m.get(me).cloned())
+}
+
 // ── The record of what was signed ───────────────────────────────────────────
 
 const STEP_PROPOSAL: u8 = 0;
@@ -712,6 +762,15 @@ impl Running {
             let Ok(me) = <[u8; 32]>::try_from(signer.validator_address.as_slice()) else {
                 return Ok(None);
             };
+            // ADR-100 §2: proof that this validator's key signed twice
+            // means the key signs somewhere else too. Sign nothing while
+            // the proof is in the data directory; the operator removes it
+            // once the cause is understood.
+            if let Some(file) = crate::equivocation::evidence_against(&guard.config.data_dir, &me) {
+                note_own_equivocation(height, &me, Some(&file));
+                return Ok(None);
+            }
+            note_own_equivocation(height, &me, None);
             // Rules version 6 (ADR-088): without a classical key on chain
             // and its seed in the keystore this validator cannot sign, and
             // says so instead of sending ML-DSA signatures nobody accepts.

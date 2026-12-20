@@ -34,7 +34,7 @@ serde = ["dep:serde", "pqc-crypto/serde"]
 ## Test only: the build also applies rules version 2, which changes nothing
 ## but the header version. It exists to exercise an upgrade boundary
 ## (`upgrade.rs`). Never part of a release build.
-test-rules-v12 = []
+test-rules-v13 = []
 
 ## Test only: the local network `viper-release-test` has a release
 ## publisher (`TEST_RELEASE_PUBLISHER`), so that a test network can

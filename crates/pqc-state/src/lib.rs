@@ -13,6 +13,7 @@ pub mod store;
 pub mod upgrade;
 
 pub use apply::release::declaration_valid_at;
+pub use apply::slashing::evidence_validity_window;
 pub use apply::validator::{
     encode_empty_validator_payload, encode_register_payload, encode_rotate_peer_id_payload,
 };
@@ -33,9 +34,9 @@ pub use storage_fund::{
 };
 pub use store::ConsensusKeyError;
 pub use store::{
-    fake_exponential, FeeMarketDimension, FeeMarketState, StateStore, VerifierRegistryEntry,
-    BASE_FEE_MAX, BASE_FEE_MIN, COMPUTE_FEE_UPDATE_FRACTION, COMPUTE_RESERVE_FLOOR,
-    DEFAULT_BASE_FEE, DEFAULT_BLOCK_GAS_LIMIT, DEFAULT_COMPUTE_TARGET,
+    fake_exponential, FeeMarketDimension, FeeMarketState, ProtectedMode, StateStore,
+    VerifierRegistryEntry, BASE_FEE_MAX, BASE_FEE_MIN, COMPUTE_FEE_UPDATE_FRACTION,
+    COMPUTE_RESERVE_FLOOR, DEFAULT_BASE_FEE, DEFAULT_BLOCK_GAS_LIMIT, DEFAULT_COMPUTE_TARGET,
 };
 pub use store::{
     verify_state_category_witness, verify_state_range_witness, StateCategory, StateLeaf,

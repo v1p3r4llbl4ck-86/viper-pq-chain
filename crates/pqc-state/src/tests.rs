@@ -347,6 +347,9 @@ mod accountability;
 // Release publishers and declarations, rules version 10 (ADR-098).
 mod release;
 
+// Protected mode, rules version 12 (ADR-100).
+mod protected;
+
 // ── Fee distribution accounting tests ────────────────────────────────────────
 
 #[test]

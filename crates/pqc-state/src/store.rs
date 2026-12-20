@@ -100,6 +100,32 @@ pub enum StateCategory {
     /// Release declarations of validators — ADR-098. Written from rules
     /// version 10 only.
     ReleaseDeclaration = 0x17,
+    /// Protected mode — ADR-100. A single leaf, present from the first
+    /// slash under rules version 12.
+    ProtectedMode = 0x18,
+}
+
+/// The chain in protected mode (ADR-100 §3): a slash under rules version
+/// 12 at height `since` keeps the chain protected up to and including
+/// height `until`. `cause` is the validator whose slash started or last
+/// extended it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProtectedMode {
+    pub since: u64,
+    pub until: u64,
+    pub cause: [u8; 32],
+}
+
+impl ProtectedMode {
+    /// The leaf payload of category 0x18: `since ‖ until ‖ cause`, the
+    /// heights big-endian.
+    pub fn leaf_payload(&self) -> [u8; 48] {
+        let mut out = [0u8; 48];
+        out[..8].copy_from_slice(&self.since.to_be_bytes());
+        out[8..16].copy_from_slice(&self.until.to_be_bytes());
+        out[16..].copy_from_slice(&self.cause);
+        out
+    }
 }
 
 /// Digest under which a tombstoned public key is kept (ADR-090): the
@@ -526,6 +552,12 @@ pub struct StateStore {
     /// Cached leaf hash per declaration, domain `VIPER-RELEASE-DECLARATIONS-V1`.
     release_declaration_leaf_hashes: HashMap<[u8; 32], [u8; 32]>,
 
+    // ── Protected mode (ADR-100, rules version 12) ───────────────────────────
+    /// Set by the first slash under rules version 12 and kept afterwards
+    /// (the last protected period stays on record); the chain is protected
+    /// at a height `h` when `h <= until`.
+    protected_mode: Option<ProtectedMode>,
+
     // ── Governance-scheduled software upgrades (ADR-031) ─────────────────────
     /// Pending binary upgrades voted through governance.  Keyed by proposal_id.
     /// Each entry is checked against `BlockHeader.timestamp` at its
@@ -713,6 +745,7 @@ impl StateStore {
             release_publishers: None,
             release_declarations: HashMap::new(),
             release_declaration_leaf_hashes: HashMap::new(),
+            protected_mode: None,
         }
     }
 
@@ -1848,6 +1881,41 @@ impl StateStore {
         declarations
     }
 
+    /// The last protected period (ADR-100), if a slash under rules
+    /// version 12 ever started one.
+    pub fn protected_mode(&self) -> Option<ProtectedMode> {
+        self.protected_mode
+    }
+
+    /// Is the chain in protected mode at `height` (ADR-100 §3)?
+    pub fn protected_at(&self, height: u64) -> bool {
+        self.protected_mode.is_some_and(|p| height <= p.until)
+    }
+
+    /// A slash at `height` under rules version 12: protected mode up to
+    /// `height + PROTECTED_MODE_BLOCKS`, extending a period still running
+    /// and never shortening it.
+    pub fn enter_protected_mode(&mut self, height: u64, cause: [u8; 32]) {
+        let until = height.saturating_add(pqc_types::PROTECTED_MODE_BLOCKS);
+        self.protected_mode = Some(match self.protected_mode {
+            Some(p) if height <= p.until => ProtectedMode {
+                since: p.since,
+                until: until.max(p.until),
+                cause,
+            },
+            _ => ProtectedMode {
+                since: height,
+                until,
+                cause,
+            },
+        });
+    }
+
+    /// Restore [`Self::protected_mode`] from a checkpoint.
+    pub fn restore_protected_mode(&mut self, protected: Option<ProtectedMode>) {
+        self.protected_mode = protected;
+    }
+
     /// Height of the first block under rules version 6, if it was executed.
     pub fn hybrid_consensus_since(&self) -> Option<u64> {
         self.hybrid_consensus_since
@@ -2469,6 +2537,13 @@ impl StateStore {
         declaration_leaves.sort_by_key(|(addr, _)| *addr);
         for (addr, leaf) in &declaration_leaves {
             visit(StateCategory::ReleaseDeclaration, *addr, *leaf);
+        }
+
+        // category 0x18: protected mode (singleton, from the first slash
+        // under rules version 12) — ADR-100. The payload is
+        // `since ‖ until ‖ cause`.
+        if let Some(protected) = &self.protected_mode {
+            visit(StateCategory::ProtectedMode, b"", &protected.leaf_payload());
         }
     }
 

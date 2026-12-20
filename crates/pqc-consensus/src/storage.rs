@@ -1232,6 +1232,18 @@ pub(crate) struct StateSnapshotRecord {
     /// empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     release_declarations: Vec<ReleaseDeclarationSnapshotRecord>,
+    /// The last protected period (ADR-100), from the first slash under
+    /// rules version 12. Not written before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protected_mode: Option<ProtectedModeSnapshotRecord>,
+}
+
+/// Protected mode in a checkpoint (ADR-100).
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ProtectedModeSnapshotRecord {
+    since: u64,
+    until: u64,
+    cause: [u8; 32],
 }
 
 /// A validator's release declaration in a checkpoint (ADR-098).
@@ -1932,6 +1944,11 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                 declared_at_height: d.declared_at_height,
             })
             .collect(),
+        protected_mode: state.protected_mode().map(|p| ProtectedModeSnapshotRecord {
+            since: p.since,
+            until: p.until,
+            cause: p.cause,
+        }),
     }
 }
 
@@ -2285,6 +2302,13 @@ pub(crate) fn record_into_state(
             declared_at_height: rec.declared_at_height,
         });
     }
+
+    // Protected mode — ADR-100.
+    state.restore_protected_mode(record.protected_mode.map(|p| pqc_state::ProtectedMode {
+        since: p.since,
+        until: p.until,
+        cause: p.cause,
+    }));
 
     // Identity, not state: a checkpoint does not carry it (see
     // `StateStore::set_fork_digest`).

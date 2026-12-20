@@ -1971,9 +1971,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v12")]
+    #[cfg(feature = "test-rules-v13")]
     tracing::warn!(
-        "built with test-rules-v12: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v13: this binary applies a test-only rules version and is not a release build"
     );
     #[cfg(feature = "test-release-publishers")]
     tracing::warn!(
@@ -2240,6 +2240,12 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             state.clone(),
             shutdown_rx.clone(),
         )));
+        // A validator node puts the evidence of a double signature it sees
+        // on the chain by itself (ADR-100 §1).
+        tasks.push(tokio::spawn(evidence_submit::auto_submit_evidence(
+            state.clone(),
+            shutdown_rx.clone(),
+        )));
         let (bft_tx, bft_rx) = tokio::sync::mpsc::unbounded_channel();
         state.lock().await.bft_tx = Some(bft_tx);
         tasks.push(tokio::spawn(bft_loop(
@@ -2374,6 +2380,7 @@ mod consensus_loops;
 use consensus_loops::{consensus_loop, producer_loop};
 
 mod bft_driver;
+mod evidence_submit;
 mod release_declare;
 use bft_driver::{
     bft_loop, bft_owns_next_height, bft_rules_at, consensus_message_key, proposer_had_a_turn,

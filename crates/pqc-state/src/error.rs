@@ -259,6 +259,10 @@ pub enum ApplyError {
     #[error("VALIDATOR_CLASSICAL_KEY_REQUIRED: from rules version 6 a validator enters the active set only with a registered classical key and an ML-DSA-65 consensus key")]
     ValidatorClassicalKeyRequired,
 
+    // protected mode (ADR-100, rules version 12)
+    #[error("PROTECTED_MODE: the chain is in protected mode after a slash (until height {until}); governance proposals, ValidatorRegister and ValidatorUnjail wait until it ends")]
+    ProtectedMode { until: u64 },
+
     // release declarations (ADR-098, rules version 10)
     #[error("RELEASE_DECLARATION_NOT_ACTIVE: ValidatorDeclareRelease and ReleasePublisherUpdate are valid from rules version 10")]
     ReleaseDeclarationNotActive,

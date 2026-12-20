@@ -41,6 +41,7 @@ pub const KNOWN_NETWORKS: &[KnownNetwork] = &[KnownNetwork {
         (9, 22_400),
         (10, 29_000),
         (11, 32_000),
+        (12, 34_000),
     ],
     // The release publisher of the testnet (TASK-270): attested v0.26.1 as
     // (equal to `pqc_types::builtin_release_publishers`, a test checks it)

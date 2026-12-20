@@ -187,26 +187,30 @@ pub fn apply_governance_vote(store: &mut StateStore, tx: &Transaction) -> Result
 /// `current_height` is the height of the block being assembled or replayed
 /// (NOT `store.block_height()`, which returns the PREVIOUS height).
 pub fn process_governance_tallies(store: &mut StateStore, current_height: u64) {
+    // Protected mode (ADR-100 §3): proposals are still tallied, but no
+    // effect is applied until the protected period ends.
+    let protected = store.protected_at(current_height);
     // Collect proposal ids whose deadline has passed, without borrowing store.
     let ids_to_process: Vec<TxHash> = store
         .pending_proposals_in_order()
         .into_iter()
         .filter(|p| match p.status {
             ProposalStatus::Voting => p.voting_deadline < current_height,
-            // Passed and waiting out its timelock (rules version 8).
-            ProposalStatus::Passed => p.execute_after < current_height,
+            // Passed and waiting out its timelock (rules version 8), or
+            // waiting for protected mode to end.
+            ProposalStatus::Passed => !protected && p.execute_after < current_height,
             _ => false,
         })
         .map(|p| p.proposal_id.clone())
         .collect();
 
     for id in ids_to_process {
-        tally_one(store, id, current_height);
+        tally_one(store, id, current_height, protected);
     }
 }
 
 /// Tally a single proposal — called once per proposal per block.
-fn tally_one(store: &mut StateStore, id: TxHash, current_height: u64) {
+fn tally_one(store: &mut StateStore, id: TxHash, current_height: u64, protected: bool) {
     let active_count = store.active_validator_count();
     let required = quorum_required(active_count);
 
@@ -248,7 +252,7 @@ fn tally_one(store: &mut StateStore, id: TxHash, current_height: u64) {
             total_cast >= required && yes_count > no_count
         };
 
-    if passes && strict && !already_passed && execute_after >= current_height {
+    if passes && strict && !already_passed && (execute_after >= current_height || protected) {
         // Decided, not yet in force: the effect waits for the timelock.
         if let Some(p) = store.get_pending_proposal_mut(&id) {
             p.status = ProposalStatus::Passed;

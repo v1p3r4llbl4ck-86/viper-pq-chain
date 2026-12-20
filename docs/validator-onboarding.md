@@ -46,7 +46,7 @@ already has one, edit those two fields by hand. Example on a host where 26656/26
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh \
-  | bash -s -- --version v0.29.0 --api-port 27657 --p2p-port 27656
+  | bash -s -- --version v0.30.0 --api-port 27657 --p2p-port 27656
 ```
 
 The script ends by suggesting to open the P2P port to the internet. That is for a `full`
@@ -72,7 +72,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.29.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.30.0
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \

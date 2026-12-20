@@ -5033,3 +5033,71 @@ Other people's software checks such receipts; it does not check our evidence fil
 - Not chosen: receipts signed by the validator quorum (not a COSE_Sign1 of one key, so no
   verifier of other people would read them); a new transaction type for log entries (the log
   does not need consensus, only a dated root).
+
+## ADR-100 - A Chain That Defends Itself: Automatic Expulsion And A Protected Mode
+
+**Date:** 2026-12-20 · **Status:** Accepted · Point 4 of the self-defence plan · Rules version 12.
+
+### Context
+
+Since rules version 3 a node that hears two different votes of one validator for the same height,
+round and step writes the evidence to its data directory (`EQUIVOCATION_DETECTED`), and since
+TASK-097 a `SubmitEquivocationEvidence` transaction slashes, jails and tombstones that validator
+(ADR-090 for rules version 7). Between the two there was a person: the node did not submit the
+evidence, because "a node has no account to pay a fee from" (`equivocation.rs`). Since ADR-098 a
+validator node does sign transactions with its operator account, unattended: it declares its
+release. A double signer can therefore be removed with nobody awake.
+
+Removing it is half of the answer. A validator that signs twice is either a stolen key or an
+operator running one key twice; in the first case whoever holds the key, or whoever paid for the
+attack, has reasons to act fast: propose a change of parameters, bring in validators of their
+own, get the stolen validator back. The chain should become harder to change for a while after
+it has seen proof of an attack, and easier again on its own.
+
+Point 3 of the plan (measured boot) waits for hardware: no machine of the fleet has a TPM
+(2026-12-20).
+
+### Decision
+
+1. **Validator nodes submit evidence themselves (no rule change).** When a validator node writes
+   new evidence, it signs a `SubmitEquivocationEvidence` with its operator account, as it signs
+   its release declaration, admits it to its mempool and gossips it. It retries every ten
+   minutes until the accused validator is tombstoned or the evidence leaves the validity window,
+   and at start it goes through the evidence directory again, so a restart loses nothing. Every
+   honest validator does so; the first transaction in a block slashes, the others are refused as
+   already tombstoned and cost their sender a fee. Nodes that are not validators keep the file,
+   as before.
+2. **A node that sees its own key sign twice stops signing.** Evidence naming the validator of
+   the node itself means the key signs somewhere else too. The node keeps running and following
+   the chain, but signs no proposal and no vote while such evidence is in its directory, and
+   says why in its log and in `/v1/status`. The operator removes the file once the cause is
+   understood (the validator is tombstoned on the chain by then and signs nothing anyway).
+3. **Protected mode (rules version 12).** Applying a valid `SubmitEquivocationEvidence` puts the
+   chain in protected mode until `height + PROTECTED_MODE_BLOCKS` (14 400 blocks: one day at the
+   six-second block time; a later slash extends it, never shortens it). The state keeps one record
+   (category 0x18: since, until, the validator that caused it); it is part of the state root and
+   of checkpoints. While the chain is protected:
+   - a `GovernanceProposal` is refused, and a proposal already passed waits: its effect is applied
+     at the first block after protected mode ends, not before (votes and tallies go on);
+   - `ValidatorRegister` and `ValidatorUnjail` are refused: the validator set only shrinks while
+     the chain is protected;
+   - everything else works: transfers, attestations, release declarations, key rotations
+     (including the consensus key, which is how a robbed operator defends itself), exits and
+     further evidence.
+   Protected mode ends by itself; no transaction ends it early, so a stolen key cannot buy its
+   way out either.
+4. **Visible.** `/v1/status` gains `protected_mode` (`active`, `since`, `until`, `cause`), and
+   the node's own refusal to sign under point 2.
+5. **Rules version 12 on viper-testnet-7 at block 34 000.** Below it nothing changes; points 1
+   and 2 are node behaviour and work at once.
+
+### Consequences
+
+- With four validators, an expelled one leaves three: the quorum is then three of three and the
+  chain stops if one more fails. This is the cost of removing a validator that signed twice, and
+  it is why protected mode refuses newcomers only for a day: the set can grow again afterwards.
+- A bug that made an honest validator sign twice now expels it without a person deciding. The
+  signing guard (one vote per height, round and step, kept across restarts) is what stands
+  between the two; it is covered by the restart tests and the Byzantine tests.
+- Two different proposals by one proposer are still not slashable (G-06a); a liveness rule is
+  still missing (G-07).

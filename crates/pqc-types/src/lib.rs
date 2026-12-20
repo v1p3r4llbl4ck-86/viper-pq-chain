@@ -67,11 +67,11 @@ pub use release::{
 pub use transaction::{MsgType, Transaction, TxHash};
 pub use upgrade::{
     bonded_accountability, builtin_release_publishers, builtin_schedule, declared_quorum,
-    execution_rechecks_tx, hybrid_consensus, object_relations, release_declarations,
-    HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule, MAX_SUPPORTED_RULES_VERSION,
-    RULES_VERSION_V1, RULES_VERSION_V10, RULES_VERSION_V11, RULES_VERSION_V2, RULES_VERSION_V3,
-    RULES_VERSION_V4, RULES_VERSION_V5, RULES_VERSION_V6, RULES_VERSION_V7, RULES_VERSION_V8,
-    RULES_VERSION_V9,
+    execution_rechecks_tx, hybrid_consensus, object_relations, protected_mode,
+    release_declarations, HeaderVersionError, ScheduleError, Upgrade, UpgradeSchedule,
+    MAX_SUPPORTED_RULES_VERSION, PROTECTED_MODE_BLOCKS, RULES_VERSION_V1, RULES_VERSION_V10,
+    RULES_VERSION_V11, RULES_VERSION_V12, RULES_VERSION_V2, RULES_VERSION_V3, RULES_VERSION_V4,
+    RULES_VERSION_V5, RULES_VERSION_V6, RULES_VERSION_V7, RULES_VERSION_V8, RULES_VERSION_V9,
 };
 #[cfg(feature = "test-release-publishers")]
 pub use upgrade::{TEST_RELEASE_NETWORK, TEST_RELEASE_PUBLISHER};

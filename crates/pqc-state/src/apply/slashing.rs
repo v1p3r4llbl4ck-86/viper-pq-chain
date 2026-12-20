@@ -42,7 +42,7 @@ const SLASH_FRACTION_BPS: u128 = 500;
 const BASIS_POINTS_TOTAL: u128 = 10_000;
 
 /// The evidence validity window under the rules in force (ADR-090).
-fn evidence_validity_window(accountability: bool) -> u64 {
+pub fn evidence_validity_window(accountability: bool) -> u64 {
     if accountability {
         pqc_types::slashing::EVIDENCE_VALIDITY_WINDOW_BLOCKS_V7
     } else {
@@ -307,6 +307,18 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
         height: current_block_height,
         slashed_stake: slash_amount,
     });
+
+    // Step 3b, rules version 12 (ADR-100 §3): proof of an attack puts the
+    // chain in protected mode, or extends it.
+    if pqc_types::protected_mode(store.rules_version()) {
+        store.enter_protected_mode(current_block_height, validator_addr.0);
+        tracing::warn!(
+            validator = %validator_addr,
+            until = current_block_height.saturating_add(pqc_types::PROTECTED_MODE_BLOCKS),
+            "PROTECTED_MODE: a validator signed twice; no governance proposal, no new or \
+             unjailed validator until the protected period ends"
+        );
+    }
 
     // Step 6: the validator's status is now Jailed (set above). If it was Active,
     // it is immediately removed from the active set. `active_validators()` and

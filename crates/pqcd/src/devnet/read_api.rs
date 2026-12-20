@@ -92,6 +92,35 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
         })
     };
     let hybrid = hybrid_status(&guard, &schedule, height);
+    // Protected mode (ADR-100): after a slash under rules version 12 the
+    // chain refuses governance proposals and new or unjailed validators.
+    let protected_mode = guard.state.protected_mode().map_or_else(
+        || serde_json::json!({ "active": false }),
+        |p| {
+            serde_json::json!({
+                "active": guard.state.protected_at(height + 1),
+                "since": p.since,
+                "until": p.until,
+                "cause": hex::encode(p.cause),
+            })
+        },
+    );
+    // ADR-100 §2: validators of this node that sign nothing because of
+    // evidence that their own key signed twice.
+    let own_equivocation: Vec<serde_json::Value> = {
+        let keystore = guard.keystore.read().expect("keystore RwLock poisoned");
+        keystore
+            .iter_entries()
+            .filter_map(|(address, _)| {
+                super::bft_driver::own_equivocation_of(&address).map(|file| {
+                    serde_json::json!({
+                        "validator": hex::encode(address),
+                        "evidence": file.display().to_string(),
+                    })
+                })
+            })
+            .collect()
+    };
     (
         StatusCode::OK,
         Json(serde_json::json!({
@@ -99,6 +128,10 @@ pub(super) async fn handle_status(State(state): State<SharedLiveNodeState>) -> R
             // Hybrid consensus signatures (ADR-088): which validators can
             // sign under rules version 6, and whether this node can.
             "hybrid": hybrid,
+            "protected_mode": protected_mode,
+            // Validators of this node that stopped signing because their
+            // own key signed twice (ADR-100 §2); empty normally.
+            "own_equivocation": own_equivocation,
             "evidence": evidence,
             "lists": lists,
             "anchors": anchors,

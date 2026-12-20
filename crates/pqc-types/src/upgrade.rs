@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v12"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V11;
-/// With `test-rules-v12` the build also knows a version 12 that changes
+#[cfg(not(feature = "test-rules-v13"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V12;
+/// With `test-rules-v13` the build also knows a version 13 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v12")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 12;
+#[cfg(feature = "test-rules-v13")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 13;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -157,6 +157,23 @@ pub const RULES_VERSION_V11: u16 = 11;
 pub fn declared_quorum(rules_version: u16) -> bool {
     rules_version >= RULES_VERSION_V11
 }
+
+/// Rules version 12 — protected mode (ADR-100 §3). Applying a valid
+/// `SubmitEquivocationEvidence` puts the chain in protected mode for
+/// [`PROTECTED_MODE_BLOCKS`]: no governance proposal, no passed proposal
+/// takes effect, no `ValidatorRegister` and no `ValidatorUnjail`. Up to
+/// version 11 a slash changes nothing but the slashed validator.
+pub const RULES_VERSION_V12: u16 = 12;
+
+/// Does a slash put the chain in protected mode under `rules_version`
+/// (rules version 12)?
+pub fn protected_mode(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V12
+}
+
+/// How long protected mode lasts after a slash, in blocks (ADR-100 §3):
+/// one day at the six-second block time. A later slash extends it.
+pub const PROTECTED_MODE_BLOCKS: u64 = 14_400;
 
 /// Smallest timestamp a version 2 header may carry: 2020-01-01T00:00:00Z
 /// in nanoseconds. A value below it is not a nanosecond clock reading (a
@@ -458,6 +475,7 @@ pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
         (9, 22_400),
         (10, 29_000),
         (11, 32_000),
+        (12, 34_000),
     ],
 )];
 
@@ -549,6 +567,8 @@ mod tests {
         assert!(release_declarations(RULES_VERSION_V10));
         assert!(!declared_quorum(RULES_VERSION_V10));
         assert!(declared_quorum(RULES_VERSION_V11));
+        assert!(!protected_mode(RULES_VERSION_V11));
+        assert!(protected_mode(RULES_VERSION_V12));
     }
 
     #[test]
@@ -621,7 +641,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v12"))]
+    #[cfg(not(feature = "test-rules-v13"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
@@ -636,25 +656,26 @@ mod tests {
                 up(9, 800),
                 up(10, 900),
                 up(11, 1_000),
-                up(12, 1_100)
+                up(12, 1_100),
+                up(13, 1_200)
             ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 12,
-                supported: 11
+                rules_version: 13,
+                supported: 12
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v12"))]
+    #[cfg(not(feature = "test-rules-v13"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 12),
+            s.check_header(50, 13),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 12,
-                supported: 11
+                found: 13,
+                supported: 12
             })
         );
         assert_eq!(

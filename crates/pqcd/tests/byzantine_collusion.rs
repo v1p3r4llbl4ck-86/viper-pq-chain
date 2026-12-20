@@ -216,7 +216,7 @@ impl Network {
 /// `n` validators on loopback, each with its own key only, the ones named
 /// in `colluders` run with that test condition.
 async fn start(dir: &TempDir, n: usize, colluders: &[(usize, &str)]) -> Result<Network> {
-    start_with(dir, n, colluders, upgrades()).await
+    start_with(dir, n, colluders, upgrades(), true).await
 }
 
 /// [`start`] under the rules upgrades `schedule`.
@@ -225,12 +225,15 @@ async fn start_with(
     n: usize,
     colluders: &[(usize, &str)],
     schedule: Vec<ScheduledUpgrade>,
+    // Honest nodes leave the evidence to the test (`ManualEvidence`)
+    // instead of submitting it themselves (ADR-100 §1).
+    manual_evidence: bool,
 ) -> Result<Network> {
     let seeds: Vec<[u8; 32]> = (0..n).map(validator_seed).collect();
     // The operator accounts exist only where the scenario needs them, so
     // that the genesis of the other scenarios stays what it was.
     let mut genesis_accounts = vec![payer_genesis()];
-    if schedule.iter().any(|u| u.rules_version >= 5) {
+    if schedule.iter().any(|u| u.rules_version >= 5) || !manual_evidence {
         genesis_accounts.extend((0..n).map(operator_genesis));
     }
     let public_keys: Vec<Vec<u8>> = seeds
@@ -286,7 +289,8 @@ async fn start_with(
                 attack_mode: colluders
                     .iter()
                     .find(|(i, _)| *i == own)
-                    .map(|(_, condition)| (*condition).to_owned()),
+                    .map(|(_, condition)| (*condition).to_owned())
+                    .or_else(|| manual_evidence.then(|| "ManualEvidence".to_owned())),
                 kem_seed_salt_hex: None,
                 libp2p_seed_salt_hex: None,
                 signer_kind: pqc_hsm::SignerKind::default(),
@@ -430,6 +434,7 @@ async fn two_of_seven_sign_everything_twice_across_the_change_to_composite_signa
         7,
         &[(5, "Equivocate"), (6, "Equivocate")],
         hybrid_upgrades(),
+        true,
     )
     .await?;
     let honest = net.honest();
@@ -862,5 +867,63 @@ async fn two_proposers_of_seven_silent_or_replaying_cost_rounds_not_blocks() -> 
             "height {theirs} was a colluder's in round 0 and closed in round 0: {later_rounds:?}"
         );
     }
+    net.shutdown().await
+}
+
+/// ADR-100 §1: nobody submits anything. The honest validators see one of
+/// seven sign everything twice, put the proof on the chain with their own
+/// operator accounts, and the double signer leaves the set by itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_double_signer_is_expelled_with_nobody_submitting_anything() -> Result<()> {
+    // What the nodes say: `RUST_LOG`, else warnings.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .with_test_writer()
+        .try_init();
+    let dir = TempDir::new("collusion-auto-7");
+    let culprit = 6usize;
+    let net = start_with(&dir, 7, &[(culprit, "Equivocate")], upgrades(), false).await?;
+    let honest = net.honest();
+    wait_all_at(
+        &honest,
+        ADMISSION_FROM + 2,
+        scaled(Duration::from_secs(240)),
+    )
+    .await?;
+
+    let deadline = Instant::now() + scaled(Duration::from_secs(240));
+    loop {
+        let gone = !honest[0]
+            .active_validator_addresses()
+            .await
+            .contains(&Address(validator_address(culprit)));
+        if gone {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let held = newest_evidence(
+                &Network::data_dir(&dir, net.honest[0]),
+                &validator_address(culprit),
+            );
+            let nonce = honest[0]
+                .get_account(&Address(validator_address(0)))
+                .await
+                .map(|a| (a.nonce, a.balance));
+            let height = honest[0].snapshot().await.height;
+            panic!(
+                "the honest validators must submit the evidence themselves: evidence held {:?}, \
+                 operator 0 (nonce, balance) {nonce:?}, height {height}",
+                held.map(|(h, _)| h)
+            );
+        }
+        time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(honest[0].active_validator_addresses().await.len(), 6);
+    let removed_at = honest[0].snapshot().await.height;
+    wait_all_at(&honest, removed_at + 3, scaled(Duration::from_secs(120))).await?;
+    assert_one_chain(&honest).await;
     net.shutdown().await
 }

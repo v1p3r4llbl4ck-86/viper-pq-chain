@@ -8,6 +8,32 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.30.0 — a chain that defends itself: automatic expulsion and a protected mode (TASK-272, ADR-100) (2026-12-20)
+
+Rules version 12. On `viper-testnet-7` it starts at block 34000 (`UPGRADES.md`).
+
+- **Added — validator nodes submit equivocation evidence themselves (ADR-100 §1, no rule
+  change).** When a validator node writes the proof that a validator signed two different votes,
+  it signs a `SubmitEquivocationEvidence` with its operator account, admits it to its own mempool
+  and gossips it, priced at the current base fee. One proof per accused validator at a time, none
+  while another transaction of the operator account waits in the pool; it is sent again every ten
+  minutes until the validator is tombstoned or the proof leaves the validity window, and the
+  evidence directory is read again after a restart. A double signer is expelled with nobody
+  awake. `pqcd wallet submit-evidence` still works for anybody.
+- **Added — a node that sees its own key sign twice stops signing (ADR-100 §2).** Evidence naming
+  the node's own validator means the key signs somewhere else too: the node keeps following the
+  chain but signs no proposal and no vote while the file is in its data directory, logs
+  `OWN EQUIVOCATION` and shows it in `/v1/status`.
+- **Added — protected mode (rules version 12, ADR-100 §3).** A valid slash puts the chain in
+  protected mode for 14 400 blocks (a later slash extends it, never shortens it). Meanwhile a
+  governance proposal is refused, a passed proposal takes effect at the first block after the
+  end, and `ValidatorRegister` / `ValidatorUnjail` are refused: the validator set only shrinks.
+  Transfers, attestations, release declarations, key rotations, exits and further evidence work.
+  Nothing ends it early. The record is state category 0x18, part of the state root and of
+  checkpoints, and `/v1/status.protected_mode` shows `active`, `since`, `until`, `cause`.
+- **Fixed — the release declaration is priced at the current base fee**, as the block builder
+  prices it, instead of the configured one.
+
 ### 0.29.0 — a SCITT transparency service beside the chain; a validator keeps itself declared (2026-12-20)
 
 - **Added — `pqcd scitt`, an IETF SCITT transparency service (ADR-099, point 2 of the plan).**

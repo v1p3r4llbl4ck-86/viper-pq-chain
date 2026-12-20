@@ -4,10 +4,11 @@
 //! puts it on the chain (SPEC-SLASH-001, `SubmitEquivocationEvidence`).
 //!
 //! A node that sees the two votes writes the evidence to its data
-//! directory and says so in its log. It does not submit it by itself: a
-//! node has no account to pay a fee from. Anybody with an account does it
-//! with `pqcd wallet submit-evidence`; the state transition checks both
-//! signatures again, so the file needs no trust.
+//! directory and says so in its log. A validator node then submits it by
+//! itself with its operator account (ADR-100 §1, `devnet::evidence_submit`);
+//! anybody with an account can do the same with `pqcd wallet
+//! submit-evidence`. The state transition checks both signatures again, so
+//! the file needs no trust.
 
 use std::path::{Path, PathBuf};
 
@@ -26,7 +27,7 @@ pub const EVIDENCE_DIR: &str = "equivocation-evidence";
 
 /// Gas limit of the evidence transaction: the apply path's base gas
 /// (`GAS_SUBMIT_EQUIVOCATION_EVIDENCE`) with room to spare.
-const EVIDENCE_GAS_LIMIT: u64 = 200;
+pub const EVIDENCE_GAS_LIMIT: u64 = 200;
 
 /// Fee of the evidence transaction (venom): the same a transfer pays.
 const EVIDENCE_FEE: u64 = 30_000;
@@ -102,6 +103,45 @@ pub fn save_evidence(data_dir: &Path, evidence: &EquivocationEvidence) -> Result
         .with_context(|| format!("write {}", tmp.display()))?;
     std::fs::rename(&tmp, &path).with_context(|| format!("rename to {}", path.display()))?;
     Ok((path, true))
+}
+
+/// The evidence files under `data_dir`, decoded; files that do not
+/// decode are skipped (and named in the log).
+pub fn evidence_files(data_dir: &Path) -> Vec<(PathBuf, EquivocationEvidence)> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(EVIDENCE_DIR)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("cbor") {
+            continue;
+        }
+        match std::fs::read(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|b| {
+                pqc_types::slashing::decode_equivocation_evidence(&b).map_err(|e| anyhow!("{e:?}"))
+            }) {
+            Ok(evidence) => out.push((path, evidence)),
+            Err(e) => {
+                tracing::warn!(file = %path.display(), error = %e, "unreadable equivocation evidence")
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// The first evidence file under `data_dir` that accuses `validator`, if
+/// any: the name says whom it accuses ([`evidence_file_name`]).
+pub fn evidence_against(data_dir: &Path, validator: &[u8; 32]) -> Option<PathBuf> {
+    let suffix = format!("-{}.cbor", hex::encode(validator));
+    let entries = std::fs::read_dir(data_dir.join(EVIDENCE_DIR)).ok()?;
+    entries.flatten().map(|e| e.path()).find(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(&suffix))
+    })
 }
 
 /// A signed `SubmitEquivocationEvidence` transaction carrying `payload`

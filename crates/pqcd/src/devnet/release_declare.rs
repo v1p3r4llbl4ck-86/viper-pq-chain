@@ -126,13 +126,14 @@ enum Declared {
     Sent([u8; 32]),
 }
 
-/// What the node needs from its state to sign a declaration.
-struct Signer {
-    operator: pqc_types::Address,
-    alg_id: pqc_crypto::AlgId,
-    key_version: u32,
-    seed: [u8; 32],
-    nonce: u64,
+/// What the node needs from its state to sign a transaction of its
+/// operator account (a declaration, or equivocation evidence).
+pub(super) struct Signer {
+    pub(super) operator: pqc_types::Address,
+    pub(super) alg_id: pqc_crypto::AlgId,
+    pub(super) key_version: u32,
+    pub(super) seed: [u8; 32],
+    pub(super) nonce: u64,
 }
 
 async fn declare_once(state: &SharedLiveNodeState) -> Result<Declared> {
@@ -215,8 +216,11 @@ async fn declare_once(state: &SharedLiveNodeState) -> Result<Declared> {
             3_309
         };
         let signed_len = unsigned_len + signature_len;
+        // The base fee of now, as the block builder prices it.
+        let mut fee_params = guard.fee_params.clone();
+        fee_params.base_fee_dynamic = guard.state.base_fee_dynamic();
         let required =
-            pqc_tx::validate::required_fee_breakdown(&tx, signed_len, &guard.fee_params, 0).total();
+            pqc_tx::validate::required_fee_breakdown(&tx, signed_len, &fee_params, 0).total();
         // A margin over the price of now, as the wallet adds one.
         tx.fee = required.saturating_add(required / 4);
         let raw = sign_declare_tx(tx, &guard.state.fork_digest(), &signer.seed)?;
@@ -250,7 +254,7 @@ async fn declare_once(state: &SharedLiveNodeState) -> Result<Declared> {
 
 /// The operator account's key that the node keystore holds (the consensus
 /// key is the operator's account key, `docs/validator-onboarding.md` §4).
-fn signer_for(guard: &LiveNodeState, operator: &pqc_types::Address) -> Result<Signer> {
+pub(super) fn signer_for(guard: &LiveNodeState, operator: &pqc_types::Address) -> Result<Signer> {
     let account = guard
         .state
         .get_account(operator)
@@ -287,7 +291,7 @@ fn signer_for(guard: &LiveNodeState, operator: &pqc_types::Address) -> Result<Si
 
 /// Admit `raw` into this node's mempool and gossip it, as `POST /v1/txs`
 /// does without the per-IP and per-sender limits.
-async fn admit_and_gossip(state: &SharedLiveNodeState, raw: Vec<u8>) -> Result<()> {
+pub(super) async fn admit_and_gossip(state: &SharedLiveNodeState, raw: Vec<u8>) -> Result<()> {
     let for_gossip = raw.clone();
     let (result, emit) = {
         let mut guard = state.lock().await;
@@ -313,7 +317,7 @@ async fn admit_and_gossip(state: &SharedLiveNodeState, raw: Vec<u8>) -> Result<(
     }
     result
         .map(|_| ())
-        .map_err(|e| anyhow!("the node's mempool refused the declaration: {e}"))
+        .map_err(|e| anyhow!("the node's mempool refused the transaction: {e}"))
 }
 
 #[cfg(test)]

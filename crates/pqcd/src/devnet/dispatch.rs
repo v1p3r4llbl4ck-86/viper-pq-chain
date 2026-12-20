@@ -1295,7 +1295,8 @@ fn keep_evidence_of_signing_twice(
             second = %hex::encode(second.block_hash),
             evidence = %path.display(),
             "EQUIVOCATION_DETECTED: a validator signed two votes for the same height, round and \
-             step — submit the evidence with `pqcd wallet submit-evidence`"
+             step — a validator node submits the evidence by itself (ADR-100), anybody can with \
+             `pqcd wallet submit-evidence`"
         ),
         Err(e) => tracing::warn!(
             validator = %hex::encode(second.validator_address),

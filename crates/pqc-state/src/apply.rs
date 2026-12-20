@@ -174,6 +174,19 @@ pub fn apply_tx(
 fn apply_payload(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyError> {
     use pqc_types::transaction::MsgType;
 
+    // ADR-100 §3: while the chain is protected after a slash, nothing that
+    // changes the rules or brings a validator (back) in.
+    if matches!(
+        tx.msg_type,
+        MsgType::GovernanceProposal | MsgType::ValidatorRegister | MsgType::ValidatorUnjail
+    ) {
+        if let Some(p) = store.protected_mode() {
+            if store.protected_at(store.block_height().saturating_add(1)) {
+                return Err(ApplyError::ProtectedMode { until: p.until });
+            }
+        }
+    }
+
     match tx.msg_type {
         MsgType::VaultCreate => vault::apply_vault_create(store, tx),
         MsgType::VaultPolicyUpdate => vault::apply_vault_policy_update(store, tx),

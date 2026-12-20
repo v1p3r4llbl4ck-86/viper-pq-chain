@@ -624,6 +624,7 @@ fn write_versioned_checkpoint(dir: &Path, version: u16) {
             tombstoned_keys: Vec::new(),
             release_publishers: None,
             release_declarations: Vec::new(),
+            protected_mode: None,
         },
     };
     write_cbor(&checkpoints_dir.join(CHECKPOINT_FILE), &record).unwrap();
@@ -919,4 +920,29 @@ fn a_checkpoint_carries_classical_keys_and_the_first_hybrid_height() {
         record_into_state(unknown, &[], fork_digest),
         Err(StorageError::CheckpointRegistryMismatch(_))
     ));
+}
+
+/// A checkpoint carries protected mode (ADR-100) once a slash under rules
+/// version 12 set it, and does not name it before.
+#[test]
+fn a_checkpoint_carries_protected_mode() {
+    use crate::storage::{record_into_state, state_into_record};
+    let fork_digest = pqc_types::ForkDigest([7, 7, 7, 7]);
+    let mut state = StateStore::new();
+    state.set_fork_digest(fork_digest);
+    let named = |state: &StateStore| {
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&state_into_record(state), &mut bytes).unwrap();
+        bytes.windows(14).any(|w| w == b"protected_mode")
+    };
+    assert!(!named(&state));
+
+    state.enter_protected_mode(500, [9; 32]);
+    let root = state.state_root();
+    assert!(named(&state));
+    let restored =
+        record_into_state(state_into_record(&state), &[], fork_digest).expect("checkpoint");
+    assert_eq!(restored.state_root(), root);
+    assert_eq!(restored.protected_mode(), state.protected_mode());
+    assert!(restored.protected_at(500 + pqc_types::PROTECTED_MODE_BLOCKS));
 }
