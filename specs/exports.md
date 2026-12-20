@@ -25,7 +25,7 @@ Two rules hold for all three:
 |---|---|---|---|
 | `ers` | DER, `EvidenceRecord` | RFC 4998 (one `ArchiveTimeStamp`), RFC 3161 | nothing; the chain evidence is a data object the record covers, not a part of it |
 | `vc` | CBOR, `COSE_Sign1`, `application/vc+cose` | W3C VC Data Model 2.0; W3C *Securing Verifiable Credentials using JOSE and COSE*; RFC 9052; RFC 9964 | the vocabulary of the subject (ours, inline context) |
-| `scitt` | CBOR, `COSE_Sign1`, `application/scitt-statement+cose` | RFC 9943 Signed Statement; RFC 9995; RFC 9052; RFC 9964 | no Receipt (RFC 9942); two private-use header parameters |
+| `scitt` | CBOR, `COSE_Sign1`, `application/scitt-statement+cose` | RFC 9943 Signed Statement; RFC 9995; RFC 9052; RFC 9964 | Receipt (RFC 9942) from a transparency service (`pqcd scitt`); two private-use header parameters |
 
 ## Notation
 
@@ -386,6 +386,14 @@ The evidence file does the work a receipt does (it shows the chain holds the att
 anyone, offline), in its own format. A statement exported here can be registered with a SCITT
 transparency service that accepts ML-DSA: the receipts it returns go into `394` beside the
 evidence.
+
+`pqcd scitt serve` is such a service (ADR-099). Its receipts are `COSE_Sign1` with a detached
+payload (the root): protected `{1: alg, 4: kid, 15: {1: iss, 2: sub, 6: iat}, 395: 1,
+-70010: [tree_size, leaf_index], -70011: checkpoint attestation (optional)}`, unprotected
+`{396: {-1: [bstr .cbor [tree_size, leaf_index, [* bstr]]]}}`. The entry of a statement in the
+log is the statement with an empty unprotected header; its leaf is `SHA-256(0x00 || entry)`
+(RFC 9162). A checkpoint is the attestation, by the service's wallet, of
+`SHA3-384(CBOR ["viper-scitt-checkpoint-v1", iss, tree_size, root])`.
 
 ### Verification
 

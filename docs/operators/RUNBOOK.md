@@ -839,9 +839,10 @@ peer-id rotation runbooks give the systemd step-by-step versions.
 
 From rules version 10 each validator declares on the chain the registered release it runs
 (ADR-098); from rules version 11 only declared validators vote and a node signs only with the
-binary it declared. A validator node declares by itself at start (from version 10, release builds,
+binary it declared. A validator node declares by itself (from version 10, release builds,
 unless `VIPER_RELEASE_CHECK=off`): it puts the transaction in its own mempool, so its API need not
-accept transactions. The command is the same step by hand; without `--node` it sends to the API of
+accept transactions; while it runs it checks again every 10 minutes and redoes a declaration that is
+missing or no longer counts. The command is the same step by hand; without `--node` it sends to the API of
 `node.json`, which on a validator usually refuses transactions (`api.public_tx_submission`):
 
 ```sh

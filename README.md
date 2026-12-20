@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/mai
 On a minimal Debian/Ubuntu first `sudo apt-get install -y curl ca-certificates jq python3`. It also needs [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) (not in the Ubuntu archive: download `cosign-linux-amd64` from the [Sigstore releases](https://github.com/sigstore/cosign/releases) and check it against that release's `cosign_checksums.txt`; the exact commands are in [docs/validator-onboarding.md](docs/validator-onboarding.md)). It downloads the latest release, verifies the Sigstore signature that this repository's release workflow put on `SHA256SUMS`, checks the tarball, the genesis and a ready `full` node config
 against it (copies of [`genesis/viper-testnet-7/`](genesis/README.md)), generates the node's
 secret identity salts and prints the start command (`--systemd` installs a unit instead). Options
-after `| bash -s --`: `--version v0.28.0` pins a release instead of the latest; `--api-port N`
+after `| bash -s --`: `--version v0.29.0` pins a release instead of the latest; `--api-port N`
 (field `api_listen_addr`, default 26657) and `--p2p-port N` (field `libp2p.public_listen`, default
 26656) when those ports are taken. Open the P2P port only for a `full` node: a validator candidate
 closes it again. Read the

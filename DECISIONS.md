@@ -4983,3 +4983,53 @@ with a binary that is not the one it declared.
   release); a quorum counted only over declared validators (a third of undeclared validators would
   lower the bar instead of stopping the chain); slashing a vote without declaration (a missing
   declaration is an operator's delay, not an attack).
+
+## ADR-099 - A SCITT Transparency Service Beside The Chain
+
+**Date:** 2026-12-20 · **Status:** Accepted · Point 2 of the self-defence plan · Closes R-23 (a).
+
+### Context
+
+ADR-083 §8 left the SCITT export without a receipt: no single key speaks for the chain, and a
+document reaches a block through trees that are not the RFC 9162 tree COSE Receipts (RFC 9942)
+register. A receipt is what makes a signed statement *transparent* (RFC 9943): a service says,
+under its key, that the statement sits at a position of an append-only log whose root it signs.
+Other people's software checks such receipts; it does not check our evidence files.
+
+### Decision
+
+1. **A transparency service, not a change to consensus.** `pqcd scitt serve` keeps an RFC 9162
+   SHA-256 Merkle log of registered statements and answers the SCITT reference API (SCRAPI):
+   `POST /entries` (201 with the receipt), `GET /entries/{id}`, `GET /.well-known/scitt-keys`.
+   No rule of the chain changes; any operator can run one.
+2. **Receipts as RFC 9942 says, signed with ML-DSA.** `vds` 1 (RFC9162_SHA256), one inclusion
+   proof in `vdp`, the root as the detached payload, CWT claims `iss` (the service URL), `sub`
+   (the entry id) and `iat`. The tree size and the leaf index, unsigned in RFC 9942, are also
+   signed in a private-use protected parameter (-70010) that our verifier requires to match.
+3. **The entry is the statement with an empty unprotected header.** Receipts, and the evidence
+   file the export carries, may be added or removed without changing the leaf.
+4. **What is registered.** A statement exported by `pqcd export scitt` that verifies offline
+   against the chain (its evidence is checked as `pqcd export verify` does), or a statement signed
+   by an ML-DSA key the operator lists as a trust anchor. Anything else is refused with a problem
+   detail. Registering the same statement twice gives the same entry.
+5. **Checkpoints on the chain.** The service key is the ML-DSA key of a wallet. Every few minutes,
+   when the log grew, the service attests `SHA3-384(CBOR ["viper-scitt-checkpoint-v1", iss,
+   tree_size, root])` on the chain with that wallet. A receipt asked for later is issued at the
+   size of the newest checkpoint and names its attestation (private-use protected parameter
+   -70011). `pqcd scitt verify --node` fetches the evidence of that attestation and requires its
+   attester key to be the receipt's key: whoever later steals the service key cannot rewrite a
+   checkpointed log without the chain showing a second, conflicting root under the same account.
+6. **Interoperability is checked with other people's code.** `tools/scitt-interop/run.sh` verifies
+   a statement and its receipt with `scitt-cose` (PyPI), which implements RFC 9942/9943/9964 on
+   its own.
+
+### Consequences
+
+- A receipt issued at registration is signed but not yet anchored; the anchored one comes from
+  `GET /entries/{id}` after the next checkpoint.
+- Consistency proofs between two tree sizes (RFC 9162 §2.1.4) are not served yet: anchoring rests
+  on checkpoints, one root per size, each on the chain.
+- Statements of other algorithms (ECDSA, EdDSA) are not registered: the service checks ML-DSA only.
+- Not chosen: receipts signed by the validator quorum (not a COSE_Sign1 of one key, so no
+  verifier of other people would read them); a new transaction type for log entries (the log
+  does not need consensus, only a dated root).

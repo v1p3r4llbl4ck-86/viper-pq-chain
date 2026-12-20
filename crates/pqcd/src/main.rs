@@ -179,6 +179,7 @@ async fn main() -> Result<()> {
         Some("lists") => cli::lists::cmd_lists(&args),
         Some("renew") => cli::renew::cmd_renew(&args).await,
         Some("export") => cli::export::cmd_export(&args).await,
+        Some("scitt") => cli::scitt::cmd_scitt(&args).await,
         Some("print") => cli::print::cmd_print(&args).await,
         Some("release") => cli::release::cmd_release(&args).await,
         Some("gui") => cli::gui::cmd_gui(&args).await,

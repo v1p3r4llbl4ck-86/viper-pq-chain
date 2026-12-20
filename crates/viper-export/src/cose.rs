@@ -131,7 +131,7 @@ pub fn ni_sha256(digest: &[u8; 32]) -> String {
     format!("ni:///sha-256;{}", URL_SAFE_NO_PAD.encode(digest))
 }
 
-fn sig_structure(protected: &[u8], payload: &[u8]) -> Vec<u8> {
+pub(crate) fn sig_structure(protected: &[u8], payload: &[u8]) -> Vec<u8> {
     cbor::encode(&Value::Array(vec![
         cbor::text("Signature1"),
         cbor::bytes(protected),
@@ -175,9 +175,58 @@ pub fn sign1(
     )))
 }
 
+/// Sign `payload` and write the tagged `COSE_Sign1` with the payload
+/// detached (`nil`, RFC 9052 section 2): the verifier brings it, as a COSE
+/// Receipt's verifier brings the root it recomputes (RFC 9942).
+pub fn sign1_detached(
+    signer: &dyn Signer,
+    protected: &Value,
+    unprotected: Vec<(Value, Value)>,
+    payload: &[u8],
+) -> Result<Vec<u8>, ExportError> {
+    let protected_bytes = cbor::encode(protected);
+    let signature = signer
+        .sign(&sig_structure(&protected_bytes, payload))
+        .map_err(|e| ExportError::new("cose.sign", e))?;
+    Ok(cbor::encode(&Value::Tag(
+        TAG_SIGN1,
+        Box::new(Value::Array(vec![
+            cbor::bytes(&protected_bytes),
+            cbor::map(unprotected),
+            Value::Null,
+            cbor::bytes(&signature),
+        ])),
+    )))
+}
+
+/// Read a tagged `COSE_Sign1` whose payload is detached; `payload` of the
+/// result is empty. Deterministic encoding is required, as in
+/// [`parse_sign1`].
+pub fn parse_sign1_detached(data: &[u8]) -> Result<Sign1, ExportError> {
+    match parse(data)? {
+        (sign1, true) => Ok(sign1),
+        (_, false) => fail(
+            "cose.payload",
+            "the payload is inside: a message with a detached payload was expected",
+        ),
+    }
+}
+
 /// Read a tagged `COSE_Sign1` with its payload inside. Deterministic
 /// encoding is required of the whole and of the protected header.
 pub fn parse_sign1(data: &[u8]) -> Result<Sign1, ExportError> {
+    match parse(data)? {
+        (sign1, false) => Ok(sign1),
+        (_, true) => fail(
+            "cose.payload",
+            "the payload is detached: this reads messages that carry it",
+        ),
+    }
+}
+
+/// Read a tagged `COSE_Sign1`; the flag is true when the payload is
+/// detached (`payload` is then empty).
+fn parse(data: &[u8]) -> Result<(Sign1, bool), ExportError> {
     const CHECK: &str = "cose.encoding";
     let value = cbor::decode(data, "COSE_Sign1").map_err(|e| ExportError::new(CHECK, e))?;
     let Value::Tag(TAG_SIGN1, inner) = value else {
@@ -196,14 +245,9 @@ pub fn parse_sign1(data: &[u8]) -> Result<Sign1, ExportError> {
             "not a COSE_Sign1: expected [bstr, map, bstr / nil, bstr]",
         );
     };
-    let payload = match payload {
-        Value::Bytes(payload) => payload,
-        Value::Null => {
-            return fail(
-                "cose.payload",
-                "the payload is detached: this reads messages that carry it",
-            )
-        }
+    let (payload, detached) = match payload {
+        Value::Bytes(payload) => (payload, false),
+        Value::Null => (Vec::new(), true),
         _ => return fail(CHECK, "not a COSE_Sign1: the payload is not a byte string"),
     };
     if signature.len() > MAX_SIGNATURE {
@@ -214,13 +258,16 @@ pub fn parse_sign1(data: &[u8]) -> Result<Sign1, ExportError> {
     else {
         return fail(CHECK, "the protected header is not a map");
     };
-    Ok(Sign1 {
-        protected_bytes,
-        protected,
-        unprotected,
-        payload,
-        signature,
-    })
+    Ok((
+        Sign1 {
+            protected_bytes,
+            protected,
+            unprotected,
+            payload,
+            signature,
+        },
+        detached,
+    ))
 }
 
 impl Sign1 {
@@ -265,6 +312,16 @@ impl Sign1 {
     /// algorithm the protected header names. Also checks that `kid` is the
     /// COSE Key Thumbprint of that key.
     pub fn verify(&self, public_key: &[u8]) -> Result<(), ExportError> {
+        self.verify_with_payload(public_key, &self.payload)
+    }
+
+    /// [`Sign1::verify`] with the payload the verifier brings: for a
+    /// message whose payload is detached.
+    pub fn verify_with_payload(
+        &self,
+        public_key: &[u8],
+        payload: &[u8],
+    ) -> Result<(), ExportError> {
         let alg = self.alg()?;
         let Some(alg_id) = alg_id_of(alg).and_then(AlgId::from_u16) else {
             return fail(
@@ -285,7 +342,7 @@ impl Sign1 {
                     alg_id,
                     bytes: public_key.to_vec(),
                 },
-                &sig_structure(&self.protected_bytes, &self.payload),
+                &sig_structure(&self.protected_bytes, payload),
                 &Signature {
                     alg_id,
                     bytes: self.signature.clone(),

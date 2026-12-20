@@ -8,6 +8,25 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.29.0 — a SCITT transparency service beside the chain; a validator keeps itself declared (2026-12-20)
+
+- **Added — `pqcd scitt`, an IETF SCITT transparency service (ADR-099, point 2 of the plan).**
+  `pqcd scitt serve <config.json>` keeps an RFC 9162 Merkle log of signed statements and answers
+  the SCITT reference API (`POST /entries`, `GET /entries/{id}`, `GET /.well-known/scitt-keys`).
+  Receipts are COSE Receipts (RFC 9942, `RFC9162_SHA256`) signed with ML-DSA (RFC 9964); the tree
+  size and the leaf index are signed too. It registers statements exported by `pqcd export scitt`
+  that verify against the chain, and statements of trust-anchor keys the operator lists. Every few
+  minutes it attests the root of its log on the chain with its own wallet; a later receipt names
+  that attestation, and `pqcd scitt verify --node` checks that the attester key is the receipt's
+  key. `pqcd scitt register | refresh | verify` are the client. Checked with other people's code:
+  `tools/scitt-interop/run.sh` verifies statement and receipt with `scitt-cose` 0.7.0.
+
+- **Changed — the node retries its release declaration.** From rules version 10 a validator node
+  checks its declaration every 10 minutes for as long as it runs, instead of one attempt after the
+  activation: a failed attempt (proof not published yet, network down) and a declaration that stops
+  counting (revoked or expired attestation) are redone without a restart. A round that ends like
+  the one before is not logged again. No consensus rule change.
+
 ### 0.28.0 — validators declare their release; only their votes count (TASK-271, ADR-098) (2026-12-19)
 
 Rules versions 10 and 11. On `viper-testnet-7` version 10 starts at block 29000 and version 11 at block 32000

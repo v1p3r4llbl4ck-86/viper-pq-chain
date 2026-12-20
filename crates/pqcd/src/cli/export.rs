@@ -148,19 +148,23 @@ fn index_name(format: Format) -> String {
 // ── The wallet ──────────────────────────────────────────────────────────────
 
 /// The ML-DSA key of a keystore, decrypted once for a run.
-struct WalletSigner {
+pub(crate) struct WalletSigner {
     alg: pqc_crypto::AlgId,
     seed: Zeroizing<[u8; 32]>,
     public_key: Vec<u8>,
 }
 
 impl WalletSigner {
-    fn open(path: &str) -> Result<Self> {
+    pub(crate) fn open(path: &str) -> Result<Self> {
+        Self::open_with(path, &Zeroizing::new(read_passphrase()?))
+    }
+
+    /// [`WalletSigner::open`] with the passphrase the caller holds.
+    pub(crate) fn open_with(path: &str, passphrase: &Zeroizing<String>) -> Result<Self> {
         let keystore = pqcd::wallet::Keystore::load(Path::new(path))?;
         let alg = keystore.parsed_alg_id()?;
         let public_key = keystore.public_key_bytes()?;
-        let passphrase = Zeroizing::new(read_passphrase()?);
-        let seed = Zeroizing::new(keystore.decrypt_seed(&passphrase)?);
+        let seed = Zeroizing::new(keystore.decrypt_seed(passphrase)?);
         let derived = pqc_crypto::sign::ml_dsa_public_key_from_seed(alg, &seed)
             .map_err(|e| anyhow!("{path}: not an ML-DSA wallet ({e})"))?;
         if derived != public_key {

@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-7` (release v0.28.0, TEST network)
+## Now — `viper-testnet-7` (release v0.29.0, TEST network)
 
 `viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
 the last network born from a new genesis because of an incompatible release. v0.5.0 is not
@@ -159,7 +159,8 @@ stands between that and a person who is not an engineer. In this order:
    people for each exported format. Evidence record: Bouncy Castle. W3C
    credential: `veraison/go-cose` + Go `crypto/mldsa` for the signature,
    `@digitalbazaar/vc` + `jsonld` for the data model (TASK-262, done).
-   SCITT: no receipt yet (R-23 a).
+   SCITT: receipts from `pqcd scitt serve` (ADR-099), checked with
+   `scitt-cose` (`tools/scitt-interop`).
 2. **Where the documents are.** `pqcd` for Windows and macOS in the signed
    release, with an installer (TASK-263). Sealing from a browser comes
    after: it needs keys and an opened account in the browser, which

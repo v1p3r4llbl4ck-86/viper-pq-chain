@@ -19,6 +19,7 @@ pub mod peer;
 pub mod print;
 pub mod release;
 pub mod renew;
+pub mod scitt;
 pub mod snapshot;
 pub mod validate;
 pub mod wallet;

@@ -9,8 +9,11 @@
 //! through the HTTP API: a validator's API usually refuses transactions
 //! (`api.public_tx_submission = false` in `configs/roles/validator.json`).
 //!
-//! Beside the node and only logging: nothing waits for it, one attempt is
-//! bounded to three minutes, and it is skipped in debug builds and with
+//! Beside the node and only logging: nothing waits for it, each attempt is
+//! bounded to three minutes and repeated every ten minutes for as long as the
+//! node runs, so a failed attempt (proof not published yet, network down)
+//! and a declaration that stops counting (revoked or expired attestation)
+//! are retried without a restart. It is skipped in debug builds and with
 //! `VIPER_RELEASE_CHECK=off`, like the release check of ADR-097.
 //! `pqcd release declare` is the same step by hand.
 
@@ -21,7 +24,7 @@ use crate::release_identity::{
 };
 use pqc_types::validator::ValidatorStatus;
 
-/// Wait for rules version 10, then declare once if needed.
+/// Wait for rules version 10, then keep this validator declared.
 pub(super) async fn auto_declare_release(
     state: SharedLiveNodeState,
     mut shutdown_rx: watch::Receiver<bool>,
@@ -32,13 +35,18 @@ pub(super) async fn auto_declare_release(
         return Ok(());
     }
     // A starting node is often behind: let it catch up before it reads its
-    // own declaration and nonce in the state. Then look for version 10.
+    // own declaration and nonce in the state. Then look for version 10, and
+    // from there check the declaration on every round.
     let mut wait = Duration::from_secs(60);
+    // What the last round logged: a round that ends the same way as the one
+    // before stays silent, so a node logs a change and not a heartbeat.
+    let mut last: Option<Round> = None;
     loop {
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             _ = shutdown_rx.changed() => return Ok(()),
         }
+        wait = RETRY_EVERY;
         let in_force = {
             let guard = state.lock().await;
             let next = guard.disk.height().saturating_add(1);
@@ -47,16 +55,47 @@ pub(super) async fn auto_declare_release(
                 .upgrade_schedule()
                 .is_ok_and(|s| pqc_types::release_declarations(s.rules_version_at(next)))
         };
-        if in_force {
-            break;
+        if !in_force {
+            continue;
         }
-        wait = Duration::from_secs(600);
+        let attempt = tokio::time::timeout(Duration::from_secs(180), declare_once(&state));
+        let outcome = tokio::select! {
+            outcome = attempt => outcome,
+            _ = shutdown_rx.changed() => return Ok(()),
+        };
+        let round = Round::of(&outcome);
+        if last.as_ref() != Some(&round) {
+            log_outcome(&outcome);
+        }
+        last = Some(round);
     }
-    let attempt = tokio::time::timeout(Duration::from_secs(180), declare_once(&state));
-    let outcome = tokio::select! {
-        outcome = attempt => outcome,
-        _ = shutdown_rx.changed() => return Ok(()),
-    };
+}
+
+/// How often a running validator checks its declaration once rules
+/// version 10 is in force.
+const RETRY_EVERY: Duration = Duration::from_secs(600);
+
+/// The kind of ending of one round, to log only changes.
+#[derive(PartialEq, Eq)]
+enum Round {
+    Already([u8; 32]),
+    Sent,
+    Failed(String),
+    TimedOut,
+}
+
+impl Round {
+    fn of(outcome: &std::result::Result<Result<Declared>, tokio::time::error::Elapsed>) -> Self {
+        match outcome {
+            Ok(Ok(Declared::Already(id))) => Round::Already(id.0),
+            Ok(Ok(Declared::Sent(_))) => Round::Sent,
+            Ok(Err(e)) => Round::Failed(format!("{e:#}")),
+            Err(_) => Round::TimedOut,
+        }
+    }
+}
+
+fn log_outcome(outcome: &std::result::Result<Result<Declared>, tokio::time::error::Elapsed>) {
     match outcome {
         Ok(Ok(Declared::Already(attestation_id))) => tracing::info!(
             target: "pqcd::release",
@@ -71,15 +110,15 @@ pub(super) async fn auto_declare_release(
         Ok(Err(e)) => tracing::warn!(
             target: "pqcd::release",
             reason = %format!("{e:#}"),
-            "release declaration: not declared; from rules version 11 this validator does not \
-             sign until it is (pqcd release declare <node.json>)"
+            "release declaration: not declared, retrying every 10 minutes; from rules version \
+             11 this validator does not sign until it is (or run pqcd release declare <node.json>)"
         ),
         Err(_) => tracing::warn!(
             target: "pqcd::release",
-            "release declaration: not done within 180 s; run `pqcd release declare <node.json>`"
+            "release declaration: not done within 180 s, retrying every 10 minutes \
+             (or run `pqcd release declare <node.json>`)"
         ),
     }
-    Ok(())
 }
 
 enum Declared {
@@ -275,4 +314,25 @@ async fn admit_and_gossip(state: &SharedLiveNodeState, raw: Vec<u8>) -> Result<(
     result
         .map(|_| ())
         .map_err(|e| anyhow!("the node's mempool refused the declaration: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_round_like_the_one_before_is_not_logged_again() {
+        let failed =
+            |m: &str| -> std::result::Result<Result<Declared>, tokio::time::error::Elapsed> {
+                Ok(Err(anyhow::anyhow!(m.to_string())))
+            };
+        let already = Ok(Ok(Declared::Already(
+            pqc_types::attestation::AttestationId([7; 32]),
+        )));
+        assert!(Round::of(&failed("no proof")) == Round::of(&failed("no proof")));
+        assert!(Round::of(&failed("no proof")) != Round::of(&failed("network down")));
+        assert!(Round::of(&failed("no proof")) != Round::of(&already));
+        assert!(Round::of(&already) == Round::of(&already));
+        assert!(Round::of(&Ok(Ok(Declared::Sent([1; 32])))) == Round::Sent);
+    }
 }

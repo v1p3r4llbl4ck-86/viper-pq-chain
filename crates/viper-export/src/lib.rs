@@ -21,6 +21,8 @@
 pub mod cbor;
 pub mod cose;
 pub mod ers;
+pub mod merkle;
+pub mod receipt;
 pub mod scitt;
 pub mod vc;
 
