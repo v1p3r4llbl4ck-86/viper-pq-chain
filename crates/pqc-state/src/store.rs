@@ -126,6 +126,113 @@ impl ProtectedMode {
         out[16..].copy_from_slice(&self.cause);
         out
     }
+
+    /// The protected period after a slash at `height` (ADR-100 §3), given
+    /// the last one: up to `height + PROTECTED_MODE_BLOCKS`, extending a
+    /// period still running (same `since`) and never shortening it.
+    /// Blocks are applied in height order, so `height` is never below
+    /// `last.since`; the Kani proofs below assume exactly that.
+    pub fn after_slash(last: Option<Self>, height: u64, cause: [u8; 32]) -> Self {
+        let until = height.saturating_add(pqc_types::PROTECTED_MODE_BLOCKS);
+        match last {
+            Some(p) if height <= p.until => Self {
+                since: p.since,
+                until: until.max(p.until),
+                cause,
+            },
+            _ => Self {
+                since: height,
+                until,
+                cause,
+            },
+        }
+    }
+
+    /// Is the chain protected at `height`, `last` being the last protected
+    /// period?
+    pub fn covers(last: Option<Self>, height: u64) -> bool {
+        last.is_some_and(|p| height <= p.until)
+    }
+}
+
+/// ADR-101 K4: the protected mode can only be extended, never shortened,
+/// and covers exactly the heights a slash promised.
+#[cfg(kani)]
+mod protected_mode_proofs {
+    use super::ProtectedMode;
+    use pqc_types::PROTECTED_MODE_BLOCKS;
+
+    /// A slash at `height` after `last`: blocks are applied in order, so a
+    /// slash is never below the start of the period it follows.
+    fn slash_height_after(last: Option<ProtectedMode>) -> u64 {
+        let height: u64 = kani::any();
+        if let Some(p) = last {
+            kani::assume(height >= p.since);
+        }
+        height
+    }
+
+    fn any_period() -> Option<ProtectedMode> {
+        if kani::any() {
+            let since: u64 = kani::any();
+            let until: u64 = kani::any();
+            kani::assume(since <= until);
+            Some(ProtectedMode {
+                since,
+                until,
+                cause: [0u8; 32],
+            })
+        } else {
+            None
+        }
+    }
+
+    /// A slash never ends protection early: every height the last period
+    /// covered from the slash on is still covered.
+    #[kani::proof]
+    fn a_slash_never_shortens_the_protected_period() {
+        let last = any_period();
+        let height = slash_height_after(last);
+        let next = ProtectedMode::after_slash(last, height, [1u8; 32]);
+        let probe: u64 = kani::any();
+        kani::assume(probe >= height);
+        if ProtectedMode::covers(last, probe) {
+            assert!(ProtectedMode::covers(Some(next), probe));
+        }
+    }
+
+    /// The chain is protected from the slash for the whole promised
+    /// period, and the period ends by itself.
+    #[kani::proof]
+    fn a_slash_protects_exactly_the_promised_heights() {
+        let last = any_period();
+        let height = slash_height_after(last);
+        kani::assume(height <= u64::MAX - PROTECTED_MODE_BLOCKS);
+        let next = ProtectedMode::after_slash(last, height, [1u8; 32]);
+        assert!(next.since <= height && height <= next.until);
+        let probe: u64 = kani::any();
+        kani::assume(probe >= height && probe <= height + PROTECTED_MODE_BLOCKS);
+        assert!(ProtectedMode::covers(Some(next), probe));
+        // It ends: nothing past the later of the two promised ends.
+        let end = match last {
+            Some(p) if height <= p.until => p.until.max(height + PROTECTED_MODE_BLOCKS),
+            _ => height + PROTECTED_MODE_BLOCKS,
+        };
+        assert!(next.until == end);
+        assert!(!ProtectedMode::covers(Some(next), end.saturating_add(1)) || end == u64::MAX);
+    }
+
+    /// `since` moves only when a new period starts.
+    #[kani::proof]
+    fn the_start_moves_only_on_a_new_period() {
+        let last = any_period();
+        let height = slash_height_after(last);
+        let next = ProtectedMode::after_slash(last, height, [1u8; 32]);
+        match last {
+            Some(p) if height <= p.until => assert!(next.since == p.since),
+            _ => assert!(next.since == height),
+        }
+    }
 }
 
 /// Digest under which a tombstoned public key is kept (ADR-090): the
@@ -1889,26 +1996,18 @@ impl StateStore {
 
     /// Is the chain in protected mode at `height` (ADR-100 §3)?
     pub fn protected_at(&self, height: u64) -> bool {
-        self.protected_mode.is_some_and(|p| height <= p.until)
+        ProtectedMode::covers(self.protected_mode, height)
     }
 
     /// A slash at `height` under rules version 12: protected mode up to
     /// `height + PROTECTED_MODE_BLOCKS`, extending a period still running
     /// and never shortening it.
     pub fn enter_protected_mode(&mut self, height: u64, cause: [u8; 32]) {
-        let until = height.saturating_add(pqc_types::PROTECTED_MODE_BLOCKS);
-        self.protected_mode = Some(match self.protected_mode {
-            Some(p) if height <= p.until => ProtectedMode {
-                since: p.since,
-                until: until.max(p.until),
-                cause,
-            },
-            _ => ProtectedMode {
-                since: height,
-                until,
-                cause,
-            },
-        });
+        self.protected_mode = Some(ProtectedMode::after_slash(
+            self.protected_mode,
+            height,
+            cause,
+        ));
     }
 
     /// Restore [`Self::protected_mode`] from a checkpoint.

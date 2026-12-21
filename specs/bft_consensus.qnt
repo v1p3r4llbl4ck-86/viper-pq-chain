@@ -127,6 +127,11 @@ module bft_consensus {
   /// A fixed "maximum round" horizon per height, same rationale.
   const MaxRound: Round
 
+  /// Validators holding a valid release declaration (ADR-098, rules v11):
+  /// only their votes count; the threshold stays the one of every active
+  /// validator. `Declared = Validators` is the chain before rules v11.
+  const Declared: Set[Address]
+
   //--------------------------------------------------------------------------
   // §3. Derived quantities
   //--------------------------------------------------------------------------
@@ -200,6 +205,17 @@ module bft_consensus {
   /// historical decisions, not over this variable).
   var decided: Address -> Decision
 
+  /// Every decision ever taken, so agreement is checked at every height
+  /// and not only on the last decision of each validator (ADR-101).
+  var decisions: Set[{ voter: Address, height: Height, value: BlockHash }]
+
+  /// Active validators of each height. An expulsion (ADR-100) removes the
+  /// validator from every height no validator has reached yet.
+  var valset: Height -> Set[Address]
+
+  /// Validators removed by equivocation evidence (ADR-100 §1).
+  var expelled: Set[Address]
+
   //--------------------------------------------------------------------------
   // §6. Helpers
   //--------------------------------------------------------------------------
@@ -209,9 +225,35 @@ module bft_consensus {
     validatorState.get(v).step == s
 
   /// Count prevotes for a specific non-nil value at (h, r).
+  /// Active validators at height `h`.
+  def activeAt(h: Height): Set[Address] = valset.get(h)
+
+  /// Votes needed at height `h`: two thirds plus one of all active
+  /// validators, declared or not (ADR-098 §4).
+  def quorumAt(h: Height): int = quorum(size(activeAt(h)))
+
+  /// Does vote `w` count: its voter is active at its height and, under
+  /// rules v11, holds a valid release declaration.
+  def counted(w: Vote): bool =
+    w.voter.in(activeAt(w.height)) and w.voter.in(Declared)
+
+  /// Validators that signed two different votes for one height, round
+  /// and step: what `SubmitEquivocationEvidence` proves (ADR-100).
+  def equivocators: Set[Address] =
+    Validators.filter(x =>
+      tuples(votes, votes).exists(((w1, w2)) =>
+        w1.voter == x and w2.voter == x
+          and w1.kind == w2.kind
+          and w1.height == w2.height
+          and w1.round == w2.round
+          and w1.value != w2.value
+      )
+    )
+
   def prevoteCountFor(h: Height, r: Round, value: BlockHash): int =
     votes.filter(w =>
-      w.kind == Prevote
+      counted(w)
+        and w.kind == Prevote
         and w.height == h
         and w.round == r
         and w.value == value
@@ -220,7 +262,8 @@ module bft_consensus {
   /// Count precommits for a specific non-nil value at (h, r).
   def precommitCountFor(h: Height, r: Round, value: BlockHash): int =
     votes.filter(w =>
-      w.kind == Precommit
+      counted(w)
+        and w.kind == Precommit
         and w.height == h
         and w.round == r
         and w.value == value
@@ -228,11 +271,11 @@ module bft_consensus {
 
   /// Polka = >= Q prevotes for the same non-nil value at (h, r).
   def hasPolka(h: Height, r: Round, value: BlockHash): bool =
-    value != NilHash and prevoteCountFor(h, r, value) >= Q
+    value != NilHash and prevoteCountFor(h, r, value) >= quorumAt(h)
 
   /// Commit quorum = >= Q precommits for the same non-nil value at (h, r).
   def hasCommitQuorum(h: Height, r: Round, value: BlockHash): bool =
-    value != NilHash and precommitCountFor(h, r, value) >= Q
+    value != NilHash and precommitCountFor(h, r, value) >= quorumAt(h)
 
   /// True iff a proposal for (h, r) from the designated proposer exists
   /// and was seen by validator v (the model treats `proposals` as the
@@ -276,6 +319,9 @@ module bft_consensus {
     votes'     = Set(),
     proposals' = Set(),
     decided'   = Validators.mapBy(_ => NoDecision),
+    decisions' = Set(),
+    valset'    = 0.to(MaxHeight).mapBy(_ => Validators),
+    expelled'  = Set(),
   }
 
   //--------------------------------------------------------------------------
@@ -295,7 +341,8 @@ module bft_consensus {
       v.in(Validators),
       value.in(Values),
       s.step == Propose,
-      proposer(Validators, s.height, s.round) == v,
+      v.in(activeAt(s.height)),
+      proposer(activeAt(s.height), s.height, s.round) == v,
       not(hasProposalFor(s.height, s.round)),
       // Re-propose locked value if locked; otherwise propose any candidate.
       if (s.lockedValue != NilHash)
@@ -312,6 +359,9 @@ module bft_consensus {
       validatorState' = validatorState,
       votes'          = votes,
       decided'        = decided,
+      decisions' = decisions,
+      valset'    = valset,
+      expelled'  = expelled,
     }
   }
 
@@ -349,6 +399,9 @@ module bft_consensus {
       })),
       proposals' = proposals,
       decided'   = decided,
+      decisions' = decisions,
+      valset'    = valset,
+      expelled'  = expelled,
     }
   }
 
@@ -391,6 +444,9 @@ module bft_consensus {
       })),
       proposals' = proposals,
       decided'   = decided,
+      decisions' = decisions,
+      valset'    = valset,
+      expelled'  = expelled,
     }
   }
 
@@ -402,6 +458,7 @@ module bft_consensus {
       v.in(Validators),
       value.in(Values),
       s.step == Precommit,
+      s.height < MaxHeight,
       hasCommitQuorum(s.height, s.round, value),
       // Advance height: reset round to 0 and step to Propose for the new
       // height, clear locks (a new height is a fresh instance).
@@ -415,6 +472,9 @@ module bft_consensus {
         validRound:  -1,
       }),
       decided' = decided.set(v, { height: s.height, value: value }),
+      decisions' = decisions.union(Set({ voter: v, height: s.height, value: value })),
+      valset'    = valset,
+      expelled'  = expelled,
       votes'     = votes,
       proposals' = proposals,
     }
@@ -438,6 +498,9 @@ module bft_consensus {
       votes'     = votes,
       proposals' = proposals,
       decided'   = decided,
+      decisions' = decisions,
+      valset'    = valset,
+      expelled'  = expelled,
     }
   }
 
@@ -465,6 +528,9 @@ module bft_consensus {
       validatorState' = validatorState,
       proposals'      = proposals,
       decided'        = decided,
+      decisions' = decisions,
+      valset'    = valset,
+      expelled'  = expelled,
     }
   }
 
@@ -484,6 +550,9 @@ module bft_consensus {
       validatorState' = validatorState,
       proposals'      = proposals,
       decided'        = decided,
+      decisions' = decisions,
+      valset'    = valset,
+      expelled'  = expelled,
     }
   }
 
@@ -495,6 +564,28 @@ module bft_consensus {
   /// network is abstracted as a shared broadcast bag (votes / proposals):
   /// every message is eventually seen by everyone. Asynchrony is modelled
   /// by the free interleaving; we do not model per-validator inboxes.
+  /// ADR-100: evidence that `x` signed twice removes it. The slash is in
+  /// a block every validator has; the set changes from the first height
+  /// no validator has started yet, so all of them see the same set at
+  /// every height. The last active validator is never removed.
+  action expel(x: Address): bool = {
+    val reached = Validators.fold(0, (acc, v) =>
+      if (validatorState.get(v).height > acc) validatorState.get(v).height else acc)
+    all {
+      x.in(equivocators),
+      not(x.in(expelled)),
+      0.to(MaxHeight).forall(h => h <= reached or size(activeAt(h)) >= 2),
+      valset' = valset.keys().mapBy(h =>
+        if (h > reached) valset.get(h).exclude(Set(x)) else valset.get(h)),
+      expelled'       = expelled.union(Set(x)),
+      validatorState' = validatorState,
+      votes'          = votes,
+      proposals'      = proposals,
+      decided'        = decided,
+      decisions'      = decisions,
+    }
+  }
+
   action step: bool = any {
     // Honest path
     nondet v     = Validators.oneOf()
@@ -522,6 +613,8 @@ module bft_consensus {
     nondet v     = Byzantine.oneOf()
     nondet value = Values.union(Set(NilHash)).oneOf()
     byzantinePrecommit(v, value),
+    nondet x = Validators.oneOf()
+    expel(x),
   }
 
   //--------------------------------------------------------------------------
@@ -600,6 +693,47 @@ module bft_consensus {
   /// The safety bundle: the model checker verifies this against every
   /// reachable state. Individual components are also exposed so the
   /// auditor can run them in isolation for counter-example minimization.
+  /// S1/S4 (ADR-101): no two validators ever decide different values at
+  /// one height, whatever the rules v11 declarations and the expulsions.
+  /// Stronger than `agreement`: every decision, not the last one only.
+  val agreementAtEveryHeight: bool =
+    tuples(decisions, decisions).forall(((d1, d2)) =>
+      (d1.height == d2.height and d1.voter.in(Honest) and d2.voter.in(Honest))
+        implies d1.value == d2.value
+    )
+
+  /// S3: no honest validator is ever proved to have signed twice, so none
+  /// is ever expelled (the signing guard of ADR-100).
+  val noHonestExpelled: bool =
+    equivocators.forall(x => x.in(Byzantine))
+      and expelled.forall(x => x.in(Byzantine))
+
+  /// S2: if two honest validators ever decide differently, more than
+  /// `F` validators can be proved to have signed twice. Checked on the
+  /// instance with more Byzantine validators than tolerated.
+  val accountableSafety: bool =
+    agreementAtEveryHeight or size(equivocators) >= F + 1
+
+  /// Every active set keeps a validator and the decisions stay below
+  /// `MaxHeight`.
+  val setsWellFormed: bool =
+    0.to(MaxHeight).forall(h => size(activeAt(h)) >= 1)
+      and decisions.forall(d => d.height < MaxHeight)
+
+  /// Witnesses (ADR-101): each MUST be violated by the checker, or the
+  /// properties above hold for lack of anything happening.
+  /// A decision is reachable.
+  val witnessNoDecision: bool = size(decisions) == 0
+  /// An expulsion is reachable.
+  val witnessNoExpulsion: bool = size(expelled) == 0
+  /// A decision after an expulsion is reachable (S4 is not vacuous).
+  val witnessNoDecisionAfterExpulsion: bool =
+    not(decisions.exists(d => size(activeAt(d.height)) < size(Validators)))
+
+  /// What every instance checks (ADR-101 S1, S3, S4).
+  val selfDefence: bool =
+    agreementAtEveryHeight and noHonestExpelled and setsWellFormed
+
   val safety: bool =
     agreement and validity and accountableSafetyBound
       and lockingInvariant and noDoubleDecide and stepWellFormed
@@ -659,12 +793,117 @@ module bft_consensus {
 // sibling modules.
 //-----------------------------------------------------------------------------
 module bft_consensus_n4 {
+  // Four validators, one Byzantine, every validator declared: the chain
+  // before rules v11.
   import bft_consensus(
     Validators = Set(1, 2, 3, 4),
     Byzantine  = Set(4),
+    Declared   = Set(1, 2, 3, 4),
     Values     = Set(1, 2),
     MaxHeight  = 2,
     MaxRound   = 3,
   ).*
+
+  // ADR-101 S4, a run written out so the property is not vacuous: the
+  // Byzantine validator signs two prevotes in one round, is expelled, and
+  // the three left decide height 1 with a quorum of 3 of 3. Proposers: 2
+  // at height 0, 1 at height 1 among {1, 2, 3}.
+  run expelledThenDecidedTest =
+    init
+      .then(byzantinePrevote(4, 1))
+      .then(byzantinePrevote(4, 2))
+      .expect(equivocators == Set(4))
+      .then(expel(4))
+      .expect(activeAt(1) == Set(1, 2, 3) and activeAt(0) == Set(1, 2, 3, 4))
+      // Height 0, all four still active: 1, 2, 3 decide 1.
+      .then(propose(2, 1))
+      .then(prevote(1)).then(prevote(2)).then(prevote(3))
+      .then(precommit(1)).then(precommit(2)).then(precommit(3))
+      .then(commit(1, 1)).then(commit(2, 1)).then(commit(3, 1))
+      // Height 1, three active: quorum 3 of 3, without 4.
+      .then(propose(1, 2))
+      .then(prevote(1)).then(prevote(2)).then(prevote(3))
+      .then(precommit(1)).then(precommit(2)).then(precommit(3))
+      .then(commit(1, 2)).then(commit(2, 2)).then(commit(3, 2))
+      .expect(decisions.exists(d => d.height == 1 and d.value == 2))
+      .expect(selfDefence)
+      .expect(not(witnessNoDecisionAfterExpulsion))
 }
 
+module bft_consensus_n4_v11 {
+  // Rules v11: honest validator 2 has no valid release declaration, so
+  // its votes do not count while the threshold stays 3 of 4. The
+  // Byzantine validator is declared: a final block now needs its vote.
+  import bft_consensus(
+    Validators = Set(1, 2, 3, 4),
+    Byzantine  = Set(4),
+    Declared   = Set(1, 3, 4),
+    Values     = Set(1, 2),
+    MaxHeight  = 2,
+    MaxRound   = 2,
+  ).*
+}
+
+module bft_consensus_n4_f2 {
+  // Two Byzantine validators of four: more than the protocol tolerates.
+  // Agreement may break; `accountableSafety` asks whether it can break
+  // without two of them being provable equivocators.
+  import bft_consensus(
+    Validators = Set(1, 2, 3, 4),
+    Byzantine  = Set(3, 4),
+    Declared   = Set(1, 2, 3, 4),
+    Values     = Set(1, 2),
+    MaxHeight  = 1,
+    MaxRound   = 2,
+  ).*
+}
+
+module bft_consensus_amnesia {
+  // ADR-101 S2, a counterexample written out: with two Byzantine
+  // validators of four (more than f = 1) agreement breaks WITHOUT any
+  // validator signing two different votes for one height, round and step.
+  // The Byzantine ones vote for value 1 in round 0 and for value 2 in
+  // round 1 ("amnesia": they forget the lock of round 0). Equivocation
+  // evidence (ADR-100) cannot see it; it needs the lock history.
+  import bft_consensus(
+    Validators = Set(1, 2, 3, 4),
+    Byzantine  = Set(3, 4),
+    Declared   = Set(1, 2, 3, 4),
+    Values     = Set(1, 2),
+    MaxHeight  = 1,
+    MaxRound   = 2,
+  ).*
+
+  // Proposers in this instance: validator 2 in round 0, 4 in round 1.
+  run amnesiaBreaksAgreementWithoutEquivocationTest =
+    init
+      // Round 0: honest 2 proposes 1; 2, 3 and 4 prevote it.
+      .then(propose(2, 1))
+      .then(prevote(2))
+      .then(byzantinePrevote(3, 1))
+      .then(byzantinePrevote(4, 1))
+      // 2 sees the polka, locks 1 and precommits; 3 and 4 precommit 1.
+      .then(precommit(2))
+      .then(byzantinePrecommit(3, 1))
+      .then(byzantinePrecommit(4, 1))
+      // 2 decides 1 at height 0.
+      .then(commit(2, 1))
+      // Honest 1 saw nothing of round 0; 1, 3 and 4 move to round 1.
+      .then(onTimeout(1))
+      .then(onTimeout(3))
+      .then(onTimeout(4))
+      // Byzantine 4 proposes 2; 1, 3 and 4 prevote it, then precommit it.
+      .then(propose(4, 2))
+      .then(prevote(1))
+      .then(byzantinePrevote(3, 2))
+      .then(byzantinePrevote(4, 2))
+      .then(precommit(1))
+      .then(byzantinePrecommit(3, 2))
+      .then(byzantinePrecommit(4, 2))
+      // 1 decides 2 at height 0: agreement is broken...
+      .then(commit(1, 2))
+      .expect(not(agreementAtEveryHeight))
+      // ...and nobody signed two different votes in one round.
+      .expect(size(equivocators) == 0)
+      .expect(not(accountableSafety))
+}

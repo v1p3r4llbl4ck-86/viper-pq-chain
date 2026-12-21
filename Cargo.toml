@@ -22,7 +22,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.30.0"
+version = "0.31.0"
 edition = "2021"
 authors = ["Alberto Galassi <agalassi@agwswebconsulting.it>"]
 license = "Apache-2.0"
@@ -133,6 +133,8 @@ uninlined_format_args = "deny"
 needless_borrows_for_generic_args = "deny"
 
 [workspace.lints.rust]
+# `cfg(kani)` marks the Kani proofs (ADR-101, scripts/formal.sh).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 # Unsafe code is allowed *only* with an explicit `// SAFETY:` comment
 # proving the invariant. cargo-geiger is expected to report 0 on this
 # repo (verified 2026-04-22 in docs/phase-8-audit-readiness.md).

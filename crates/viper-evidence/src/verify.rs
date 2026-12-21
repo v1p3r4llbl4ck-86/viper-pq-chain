@@ -255,7 +255,7 @@ pub fn alg_name(alg_id: u16) -> String {
 
 /// Number of signatures that finalize a block under a set of `n` validators.
 pub fn quorum_size(n: usize) -> usize {
-    (2 * n) / 3 + 1
+    pqc_types::quorum::bft_quorum(n)
 }
 
 /// The rules version in force at `height` under `schedule`.

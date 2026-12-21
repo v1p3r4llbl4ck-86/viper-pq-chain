@@ -51,3 +51,7 @@ test-release-publishers = []
 ## fork digest, hash registry, churn floor parameters) are token-agnostic
 ## and remain compiled regardless. See the private planning notes
 token_economics = []
+
+[lints.rust]
+# `cfg(kani)` marks the Kani proofs (ADR-101, scripts/formal.sh).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

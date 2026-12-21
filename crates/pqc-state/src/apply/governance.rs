@@ -81,10 +81,7 @@ pub fn governance_windows(rules_version: u16) -> (u64, u64) {
 ///
 /// Returns `(2 * n + 2) / 3` — ceiling of 2/3, minimum 1.
 pub fn quorum_required(active_count: usize) -> usize {
-    if active_count == 0 {
-        return 1;
-    }
-    (2 * active_count).div_ceil(3)
+    pqc_types::quorum::governance_quorum(active_count)
 }
 
 // ── apply_governance_proposal ─────────────────────────────────────────────────

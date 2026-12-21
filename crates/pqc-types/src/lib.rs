@@ -22,6 +22,7 @@ pub mod imprint;
 pub mod keyset;
 pub mod multisig;
 pub mod proof_anchor;
+pub mod quorum;
 pub mod receipt;
 pub mod release;
 pub mod slashing;

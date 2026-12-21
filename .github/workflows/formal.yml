@@ -1,0 +1,42 @@
+name: formal
+
+# The rules of consensus and governance checked by machine (ADR-101,
+# specs/formal-verification.md): Kani proofs on the code and the Quint
+# models by simulation on each push to main; the symbolic checks of
+# Apalache, much slower, once a week and on demand. Everything runs in the
+# pinned image of docker/formal through scripts/formal.sh, as on a laptop.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 2 * * 2" # Tuesday 02:41 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  kani-quint:
+    name: kani and quint
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: kani (proofs on the code)
+        run: FORMAL_CPUS=4 FORMAL_MEMORY=12g scripts/formal.sh kani
+      - name: quint (models, simulation)
+        run: FORMAL_CPUS=4 FORMAL_MEMORY=12g scripts/formal.sh quint
+
+  apalache:
+    name: apalache
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: apalache (models, symbolic)
+        run: FORMAL_CPUS=4 FORMAL_MEMORY=12g scripts/formal.sh apalache

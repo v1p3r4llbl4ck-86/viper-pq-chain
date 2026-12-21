@@ -184,3 +184,26 @@ fn unauthorized_signer_is_rejected() {
         other => panic!("expected UnauthorizedSigner, got {other:?}"),
     }
 }
+
+/// ADR-101: a configured threshold may ask for more signatures than two
+/// thirds plus one, never fewer; below it two conflicting blocks could both
+/// look final to the node.
+#[test]
+fn a_configured_threshold_below_the_bft_quorum_is_refused() {
+    let validators = || mk_policy_with_seeds(4).0.validators().to_vec();
+    for threshold in [1, 2] {
+        let err = CommitQuorumPolicy::new(validators(), Some(threshold))
+            .expect_err("a threshold below 3 of 4 must be refused");
+        assert!(matches!(
+            err,
+            CommitValidationError::InvalidQuorumThreshold { .. }
+        ));
+    }
+    for threshold in [3, 4] {
+        let policy = CommitQuorumPolicy::new(validators(), Some(threshold)).expect("3 or 4 of 4");
+        assert_eq!(policy.quorum_threshold(), threshold);
+    }
+    assert!(CommitQuorumPolicy::new(validators(), Some(5)).is_err());
+    let default = CommitQuorumPolicy::new(validators(), None).expect("default");
+    assert_eq!(default.quorum_threshold(), pqc_types::quorum::bft_quorum(4));
+}

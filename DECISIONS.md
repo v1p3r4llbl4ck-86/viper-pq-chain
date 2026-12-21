@@ -5101,3 +5101,89 @@ Point 3 of the plan (measured boot) waits for hardware: no machine of the fleet 
   between the two; it is covered by the restart tests and the Byzantine tests.
 - Two different proposals by one proposer are still not slashable (G-06a); a liveness rule is
   still missing (G-07).
+
+## ADR-101 - The Rules Of Consensus And Governance, Checked By Machine
+
+**Date:** 2026-12-21 · **Status:** Accepted · Point 5 of the self-defence plan · No rule change.
+
+### Context
+
+The chain now removes a double signer without a person (ADR-100), counts only the votes of
+validators that run a registered release (ADR-098) and changes its rules at fixed heights. Each of
+these was argued in an ADR and covered by tests, but a test checks the cases someone thought of.
+`specs/bft_consensus.qnt` (TASK-153) is a first model of the three phases only: it knows nothing
+of rules versions 10 to 12, it is not run anywhere, and its symbolic check cannot even start on
+the 109 (the Z3 library of Apalache needs a newer C++ runtime than AlmaLinux 9). The quorum is
+written five times in the code (`pqc-consensus` twice, `viper-evidence`, `pqc-light-client`,
+governance), with two different formulas.
+
+### Decision
+
+1. **One toolbox, pinned.** `docker/formal/Dockerfile` holds Kani 0.68.0, Quint 0.35.0 and
+   Apalache 0.63.0; `scripts/formal.sh` runs every check inside it. A version is bumped on purpose.
+2. **Proofs on the code (Kani).** Small pure functions that decide safety are proved for all
+   inputs (or all inputs up to a stated bound), on the Rust itself:
+   - K1 every quorum of the code is the same function of `n`, two quorums of `n` always share at
+     least `f + 1` validators (`f = (n - 1) / 3`), and the honest validators alone reach it;
+   - K2 governance: the Byzantine validators alone never pass a proposal, and a passed proposal
+     always has a majority of the honest ones (its threshold is ⌈2n/3⌉, not the ⌊2n/3⌋ + 1 of a
+     block: the difference is stated, not changed);
+   - K3 rules versions: the version at a height never goes down as the height grows, each switch
+     happens exactly at its height, and once on, counting only declared validators (v11) and
+     protected mode (v12) stay on;
+   - K4 protected mode: a slash never shortens the period, its start only moves on a new period,
+     and the chain is protected exactly up to `until`;
+   Cryptographic signatures are assumed correct (out of reach of Kani); everything around them
+   is not. The v11 counting (only declared validators count, against the threshold of all active
+   ones) is S1 of the model below and the tests of `commit/release_tests.rs`: a Kani proof of
+   `validate_block_commit_quorum` would have to replace the block hash, the hex keys and the
+   hash set as well and says nothing the model does not.
+3. **Models of the protocol (Quint, checked by Apalache and by random simulation).**
+   `specs/bft_consensus.qnt` grows to rules version 12 and a new `specs/governance.qnt` covers
+   the governance path:
+   - S1 agreement with up to `f` Byzantine validators, counting only declared ones (v11);
+   - S2 accountable safety: if two honest validators ever decide differently, at least `f + 1`
+     validators have signed two different votes for one height, round and step;
+   - S3 no honest validator is ever expelled: evidence exists only against a key that signed
+     twice;
+   - S4 agreement still holds after an expulsion shrinks the set;
+   - G1 while protected, the set never grows and no passed proposal takes effect; protected mode
+     ends by itself and nothing ends it early.
+   Bounds: four validators, one Byzantine, two heights, two to three rounds; stated with each
+   result. Every model also carries *witnesses*, properties that must be violated (a decision,
+   an expulsion, a protected period, a decision after an expulsion are reachable), and runs that
+   walk a scenario to its end, so that a property cannot hold only because nothing happens.
+4. **Run by the CI.** A `formal` job runs `scripts/formal.sh`; a failed proof or a violated
+   invariant fails it like a failed test. `specs/formal-verification.md` lists each property, its
+   tool, its bound and what it leaves out.
+
+### Consequences
+
+- What is proved is what is written in the properties, for the bounds stated: a model is not
+  the code (S1-S4 are about the model; K1-K5 are about the code), and liveness is still open
+  (TASK-238, G-07).
+- A refactor that only moves the quorum formula to one place is accepted, because K1 then proves
+  the old and the new are the same function.
+- Nothing changes on the chain: no rules version. One node behaviour changes (below, 2).
+
+### What the checks found (2026-12-21)
+
+1. **Two thresholds, both sound.** Governance passes a proposal with ⌈2n/3⌉ yes votes, a block
+   needs ⌊2n/3⌋ + 1: for `n` a multiple of three one vote fewer. K2 proves it is enough (the
+   Byzantine validators never reach it; any set that does holds a majority of the honest ones),
+   so it stays; it is now written once, `pqc_types::quorum::governance_quorum`.
+2. **A configured threshold could be lower than the quorum.** `CommitQuorumPolicy::new` accepted
+   any threshold from 1 to `n`, and `devnet.quorum_threshold` of `node.json` reached it: a node
+   so configured would take a block with fewer than two thirds plus one signatures as final. No
+   node of the fleet sets it. Since 0.31.0 a threshold below the quorum is refused at start.
+3. **Beyond `f` Byzantine validators, safety breaks without an equivocation.** Two Byzantine of
+   four can make two honest validators decide different values at one height by voting one
+   value in round 0 and another in round 1 ("amnesia"), never two votes in one round: ADR-100
+   expels no one. The run `amnesiaBreaksAgreementWithoutEquivocationTest` shows it step by step.
+   It does not contradict S1 (the protocol tolerates `f`, one of four), but it bounds what the
+   self-defence of ADR-100 can see: proving amnesia needs the lock history of each validator
+   (KNOWN-ISSUES R-27).
+4. **The protected mode assumes slashes in height order.** `ProtectedMode::after_slash` keeps
+   `since` when a slash comes before the end of the running period, even one below `since`;
+   Kani found it. Blocks are applied in order, so it cannot happen; the assumption is now
+   written on the function and in the proofs.

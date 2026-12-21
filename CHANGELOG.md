@@ -8,6 +8,29 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.31.0 — the rules of consensus and governance, checked by machine (TASK-273, ADR-101) (2026-12-21)
+
+No rule change: the network rules stay at version 12.
+
+- **Added — machine checks of the rules (ADR-101, point 5 of the self-defence plan).** The
+  quorum arithmetic lives in one place, `pqc_types::quorum`, used by consensus, light client,
+  evidence verifier and governance; Kani proves it for every validator count up to 4096 (two
+  quorums share an honest validator, byzantine validators alone never reach one, the governance
+  quorum keeps an honest majority), that the rules version never goes back and each upgrade takes
+  effect exactly at its height, and that protected mode covers every slash and keeps its promise.
+  Quint models of consensus (`specs/bft_consensus.qnt`, with v11 declared counting and expulsion)
+  and governance (`specs/governance.qnt`) are simulated and checked with Apalache. Witness
+  properties that must fail guard against empty proofs. `scripts/formal.sh` runs everything in a
+  pinned image (`docker/formal`); the GitHub workflow `formal` runs it weekly and on `main`.
+- **Changed — a commit threshold below the BFT quorum is refused at start.** `CommitQuorumPolicy`
+  accepted any configured threshold; one below ⌊2n/3⌋+1 let two conflicting blocks commit with
+  honest validators only. The node now refuses to start with it (or one above the validator
+  count). Default configurations are not affected.
+- **Documented — amnesia (KNOWN-ISSUES R-27).** The consensus model shows that f+1 byzantine
+  validators that forget their lock can break agreement without signing twice, so no evidence is
+  produced: the safety bound of ADR-100 is f, not f+1. `specs/formal-verification.md` lists what
+  is proved, what is only simulated and the bounds.
+
 ### 0.30.0 — a chain that defends itself: automatic expulsion and a protected mode (TASK-272, ADR-100) (2026-12-20)
 
 Rules version 12. On `viper-testnet-7` it starts at block 34000 (`UPGRADES.md`).

@@ -90,3 +90,6 @@ fuzz/target/
 
 .cargo/
 release/genesis/
+
+# Apalache work directory (scripts/formal.sh)
+_apalache-out/

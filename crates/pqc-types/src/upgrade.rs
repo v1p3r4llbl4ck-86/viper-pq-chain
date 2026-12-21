@@ -533,6 +533,75 @@ pub fn builtin_release_publishers(chain_id: &str) -> &'static [[u8; 32]] {
         .map_or(&[], |(_, publishers)| publishers)
 }
 
+/// ADR-101 K3: the rules version of a height never goes back, each
+/// upgrade takes effect exactly at its height, and the switches of rules
+/// versions 11 and 12 stay on once on. Proved by Kani for every schedule of
+/// up to three upgrades that [`UpgradeSchedule::new`] accepts.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn any_upgrade() -> Upgrade {
+        Upgrade {
+            rules_version: kani::any(),
+            activation_height: kani::any(),
+        }
+    }
+
+    fn any_schedule() -> UpgradeSchedule {
+        // One allocation of a fixed size per case: a symbolic length makes
+        // the checker model the growth of the vector and runs out of memory.
+        let len: u8 = kani::any();
+        let upgrades = match len {
+            0 => vec![],
+            1 => vec![any_upgrade()],
+            2 => vec![any_upgrade(), any_upgrade()],
+            _ => vec![any_upgrade(), any_upgrade(), any_upgrade()],
+        };
+        let schedule = UpgradeSchedule::new(upgrades);
+        kani::assume(schedule.is_ok());
+        match schedule {
+            Ok(schedule) => schedule,
+            Err(_) => unreachable!(),
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn the_rules_version_never_goes_back() {
+        let schedule = any_schedule();
+        let low: u64 = kani::any();
+        let high: u64 = kani::any();
+        kani::assume(low <= high);
+        assert!(schedule.rules_version_at(low) <= schedule.rules_version_at(high));
+        assert!(schedule.rules_version_at(high) <= MAX_SUPPORTED_RULES_VERSION);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn each_upgrade_takes_effect_exactly_at_its_height() {
+        let schedule = any_schedule();
+        let index: usize = kani::any();
+        kani::assume(index < schedule.upgrades().len());
+        let upgrade = schedule.upgrades()[index];
+        assert!(upgrade.activation_height > 0);
+        assert!(schedule.rules_version_at(upgrade.activation_height) == upgrade.rules_version);
+        assert!(schedule.rules_version_at(upgrade.activation_height - 1) < upgrade.rules_version);
+    }
+
+    #[kani::proof]
+    fn the_switches_of_versions_11_and_12_stay_on() {
+        let low: u16 = kani::any();
+        let high: u16 = kani::any();
+        kani::assume(low <= high);
+        assert!(!declared_quorum(low) || declared_quorum(high));
+        assert!(!protected_mode(low) || protected_mode(high));
+        assert!(!release_declarations(low) || release_declarations(high));
+        assert!(declared_quorum(RULES_VERSION_V11) && !declared_quorum(RULES_VERSION_V10));
+        assert!(protected_mode(RULES_VERSION_V12) && !protected_mode(RULES_VERSION_V11));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

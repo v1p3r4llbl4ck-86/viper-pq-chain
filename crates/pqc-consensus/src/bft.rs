@@ -142,13 +142,13 @@ pub struct Bft {
 /// Votes needed for a quorum among `n` equal validators: more than two
 /// thirds.
 pub fn quorum(n: usize) -> usize {
-    n * 2 / 3 + 1
+    pqc_types::quorum::bft_quorum(n)
 }
 
 /// Votes that prove at least one honest validator among `n`: more than a
 /// third (`f + 1`).
 pub fn one_honest(n: usize) -> usize {
-    n.saturating_sub(1) / 3 + 1
+    pqc_types::quorum::one_honest(n)
 }
 
 /// Proposer of `(height, round)`: the validators sorted by address, taken

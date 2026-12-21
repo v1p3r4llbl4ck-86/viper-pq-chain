@@ -489,6 +489,17 @@ pub const fn quorum_for(members: usize) -> usize {
     members - (members - 1) / 3
 }
 
+/// ADR-101 K1: the quorum of the light client is the quorum of a block,
+/// `⌊2n/3⌋ + 1` (`pqc_types::quorum::bft_quorum`), for every non-empty
+/// committee up to 4096 members.
+#[cfg(kani)]
+#[kani::proof]
+fn light_client_quorum_is_the_bft_quorum() {
+    let members: usize = kani::any();
+    kani::assume(members >= 1 && members <= 4096);
+    assert_eq!(quorum_for(members), members * 2 / 3 + 1);
+}
+
 /// A committee member as a verifier needs it: the consensus algorithm and
 /// public key, at its position in the committee.
 #[derive(Debug, Clone, PartialEq, Eq)]

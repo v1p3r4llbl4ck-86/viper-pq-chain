@@ -52,3 +52,7 @@ pqc-crypto = { path = "../pqc-crypto", features = ["stub-verifier"] }
 # witness check; tests/evidence_cross.rs holds the two implementations together.
 viper-evidence = { path = "../viper-evidence" }
 serde_json = "1"
+
+[lints.rust]
+# `cfg(kani)` marks the Kani proofs (ADR-101, scripts/formal.sh).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

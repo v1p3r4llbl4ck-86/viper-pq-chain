@@ -11,7 +11,7 @@
 /// | 32 | 22     | ~73 KB           | ~15 KB        |
 /// | 50 | 34     | ~113 KB          | ~23 KB        |
 pub fn quorum_size(n: usize) -> usize {
-    (2 * n) / 3 + 1
+    pqc_types::quorum::bft_quorum(n)
 }
 
 #[cfg(test)]
