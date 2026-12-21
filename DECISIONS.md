@@ -5187,3 +5187,44 @@ governance), with two different formulas.
    `since` when a slash comes before the end of the running period, even one below `since`;
    Kani found it. Blocks are applied in order, so it cannot happen; the assumption is now
    written on the function and in the proofs.
+
+## ADR-102 - A Block Explorer In Every Node
+
+**Date:** 2026-12-21 · **Status:** Accepted · Point 2 of the plan against the gaps (comparison with Bitcoin Core, Ethereum, Cosmos) · No rule change.
+
+### Context
+
+Every mature chain has a public explorer (mempool.space, Etherscan, Mintscan): it is how a person
+who does not run a node sees that the chain exists, what is in a block, who signed it, what a
+transaction did. Viper PQ Chain had the data behind the public API (`/v1/blocks`, `/v1/txs` with
+its index, `/v1/accounts`, `/v1/attestations`, `/v1/validators`, `/v1/governance/proposals`) and
+no page to read it: a JSON answer or the CLI. A separate explorer service (indexer, database,
+another server) would be one more thing to run, to secure and to keep in step with the node.
+
+### Decision
+
+1. **The node serves the explorer** at `GET /explorer`: one self-contained HTML page with its
+   style and script inside, built like the verification page of `GET /v/{attestation_id}`
+   (ADR-084). Any node with the public API has it; nothing else to deploy.
+2. **It reads only this node**, from the same origin: the content security policy allows
+   `connect-src 'self'` and names the script and the style by their SHA-256 hash. No cookie, no
+   outside resource, no analytics.
+3. **No chain data is parsed as HTML**: the script builds DOM nodes and sets `textContent`; a test
+   refuses `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` and `eval`.
+4. **Views:** network numbers (height, rules version, validators, base fee, epoch, protected
+   mode), latest blocks and transactions (the home page refreshes every 15 s while visible), a
+   block with its transactions and commit signatures, a transaction, an account with its
+   transactions and attestations, an attestation with a link to its verification page, the
+   validators with their declared release, governance proposals with their votes. Search takes a
+   height or a 64-hex identifier (transaction, then attestation, then account). Italian or
+   English from the browser.
+5. **Load:** the home page asks for 12 blocks, one page of the transaction index, the status, the
+   validators and the proposals; list requests share the per-IP limit of the API (ADR-085).
+
+### Consequences
+
+- The chain has a public face at `https://pqchain.agwswebconsulting.it/explorer` with no new
+  service. A heavier explorer (charts, rich lists, history of balances) would need an indexer and
+  is not part of this decision.
+- The explorer shows what the node says; it is not a verifier. Checking a proof stays with
+  `/v/{attestation_id}`, `pqcd evidence verify` and the verifier in the browser.
