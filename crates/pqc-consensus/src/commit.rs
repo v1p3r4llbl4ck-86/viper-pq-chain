@@ -133,7 +133,8 @@ impl CommitQuorumPolicy {
         let quorum_threshold = quorum_threshold.unwrap_or_else(|| quorum_size(validator_count));
         // A configured threshold may ask for more signatures, never fewer:
         // below two thirds plus one, two conflicting blocks could both look
-        // final to this node (ADR-101, `pqc_types::quorum`).
+        // final to this node (ADR-101, `pqc_types::quorum`, test
+        // `a_configured_threshold_below_the_bft_quorum_is_refused`).
         if quorum_threshold < quorum_size(validator_count) || quorum_threshold > validator_count {
             return Err(CommitValidationError::InvalidQuorumThreshold {
                 quorum_threshold,
