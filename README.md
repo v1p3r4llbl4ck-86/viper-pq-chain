@@ -116,7 +116,7 @@ see [UPGRADES.md](UPGRADES.md)) — are retired; what they taught is in
 | consensus from rules version 6; accounts that choose it, from version 5 | ML-DSA-65 **and** ECDSA P-384 as one composite signature (`alg_id 0x0030`) | valid only if both verify: the combination BSI and ANSSI recommend (ADR-088). In the code since v0.16.0; not in force on a network until its two heights are scheduled (`UPGRADES.md`) |
 | consensus fallback, archival overlay | SLH-DSA-SHAKE-192s, -256s | hash-based; priced ~60× higher per verification |
 | long-lived attestations | ML-DSA-65/87 **and** SLH-DSA-SHAKE-192s/256s, 384- or 512-bit fingerprint | two post-quantum signatures of different families, valid only if both verify; no classical algorithm (ADR-074) |
-| P2P transport | QUIC (primary) and TCP/TLS 1.3 (fallback) on libp2p, both with X25519MLKEM768 hybrid key exchange (`hybrid-kem-tls`); ML-KEM-768 sessions | gossip frames carry no classical signature (v0.5.0); the libp2p peer identity is still Ed25519 (R-14) |
+| P2P transport | QUIC (primary) and TCP/TLS 1.3 (fallback) on libp2p, both with X25519MLKEM768 hybrid key exchange (`hybrid-kem-tls`); ML-KEM-768 sessions | gossip frames carry no classical signature (v0.5.0); the libp2p peer identity and the TLS certificate key are ML-DSA-65 (ADR-079, vendored libp2p, V-08) |
 | hashing | SHA3 / SHAKE with a hash registry | upgradable through governance, never by reset |
 | encoding | deterministic CBOR (RFC 8949) | `alg_id` and `key_version` are part of every signed object |
 | signing domain | a 4-byte fork digest per chain, derived from the genesis validator set | prefixed to everything signed; a signature for one network does not verify on another |
