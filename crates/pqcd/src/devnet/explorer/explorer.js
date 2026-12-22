@@ -384,15 +384,43 @@
     }).catch(function (e) { fail(String(e.message || e)); });
   }
 
-  var timer = null;
+  // The home follows the chain: a `block` event of the real-time API (ADR-103)
+  // redraws it, at most once every 5 s; without EventSource, or when the
+  // stream fails, it falls back to a redraw every 15 s.
+  var timer = null, stream = null, lastDraw = 0, pending = null;
+  function stopLive() {
+    clearInterval(timer); timer = null;
+    clearTimeout(pending); pending = null;
+    if (stream) { stream.close(); stream = null; }
+  }
+  function poll() {
+    if (!timer) timer = setInterval(function () { if (!document.hidden) home(); }, 15000);
+  }
+  function redraw() {
+    if (pending || document.hidden) return;
+    var wait = Math.max(0, 5000 - (Date.now() - lastDraw));
+    pending = setTimeout(function () {
+      pending = null; lastDraw = Date.now();
+      home().catch(function () {});
+    }, wait);
+  }
+  function live() {
+    lastDraw = Date.now();
+    if (typeof EventSource !== "function") { poll(); return; }
+    stream = new EventSource("/v1/events?types=block");
+    stream.addEventListener("block", redraw);
+    stream.onerror = function () {
+      if (stream && stream.readyState === EventSource.CLOSED) { stream = null; poll(); }
+    };
+  }
   function route() {
-    clearInterval(timer);
+    stopLive();
     var parts = location.hash.replace(/^#\/?/, "").split("/");
     var view = parts[0] || "", arg = decodeURIComponent(parts.slice(1).join("/"));
     var p;
     if (view === "") {
       p = home();
-      timer = setInterval(function () { if (!document.hidden) home(); }, 15000);
+      live();
     } else if (view === "block" && /^\d+$/.test(arg)) p = block(Number(arg));
     else if (view === "tx" && HEX64.test(arg)) p = tx(arg).then(function (ok) { if (!ok) fail(T.notFound + ": " + arg); });
     else if (view === "account" && HEX64.test(arg)) p = account(arg).then(function (ok) { if (!ok) fail(T.notFound + ": " + arg); });

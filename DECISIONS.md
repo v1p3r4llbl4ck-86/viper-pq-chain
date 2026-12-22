@@ -5228,3 +5228,95 @@ another server) would be one more thing to run, to secure and to keep in step wi
   is not part of this decision.
 - The explorer shows what the node says; it is not a verifier. Checking a proof stays with
   `/v/{attestation_id}`, `pqcd evidence verify` and the verifier in the browser.
+
+## ADR-103 - A Real-Time API: Server-Sent Events And WebSocket
+
+**Date:** 2026-12-22 · **Status:** Accepted · Point 4 of the plan against the gaps (comparison with Bitcoin Core, Ethereum, Cosmos) · No rule change.
+
+### Context
+
+A wallet, an explorer or an integrator that wants to know when a transaction is included had to
+poll `/v1/txs/{hash}` or `/v1/blocks/latest`. Ethereum nodes offer `eth_subscribe` over a
+WebSocket, CometBFT a `/websocket` with event queries: a client is told, it does not ask every
+second. Polling by many clients costs the node more than one stream, and each client picks its own
+interval.
+
+### Decision
+
+1. **Two endpoints, one stream.** `GET /v1/events` speaks Server-Sent Events (works with `curl -N`
+   and `EventSource` in a browser, crosses most proxies); `GET /v1/ws` speaks WebSocket. Both are
+   in the always-on read part of the public API. Events: `block` {height, block_hash, proposer,
+   timestamp, tx_count, tx_hashes, rules_version} for every committed block in height order without
+   gaps, then `tx` {tx_hash, block_height, tx_index, sender, msg_type, op_type} for each of its
+   transactions. A heartbeat every 15 s (SSE comment, WebSocket ping).
+2. **One watcher per node, read only.** A task looks at the tip every 500 ms, holding the node lock
+   only for one height read or one block read, reads each new block from the store and publishes
+   it on a `tokio::sync::broadcast` channel of 256 blocks. It starts with the first subscriber and
+   stops when none is left. It does not touch consensus, the commit path or the mempool: a stream
+   can be late, it cannot slow a block.
+3. **Filters on the subscriber side**: `types=block,tx`, `sender=<address>`, `tx=<hash>`; unknown
+   parameters answer 400, as on the list endpoints (ADR-085).
+4. **Resume.** The SSE `id` of the last event of a block is its height. `Last-Event-ID` (or
+   `?from_height=`) replays from the store up to 100 blocks back, then goes live; a block published
+   by the watcher before the replay caught up is filled from the store, so the client sees no gap.
+5. **A slow client is told, not waited for.** A subscriber more than 256 blocks behind gets a
+   `lagged` event with the number missed: on SSE the stream ends and the client resumes with
+   `Last-Event-ID`; on WebSocket it goes on.
+6. **Limits**: 256 streams per node, 4 per client address (derived as for the rate limit,
+   `rate_limit.client_ip_header`), 429 beyond. WebSocket messages from the client are not needed;
+   one over 1 KiB closes the connection.
+7. **No new dependency outside the tree's licences**: the `ws` feature of axum (tungstenite, MIT /
+   Apache-2.0) and `futures`, already in the tree through `pqc-p2p`.
+
+### Consequences
+
+- Events are about committed blocks only: no pending transactions, no mempool stream (a mempool
+  feed would show what a block producer may still drop, and would invite front-running analysis).
+- A stream says what this node committed; a client that needs certainty about finality checks the
+  commit signatures (`/v1/blocks/{height}`) or uses the light client.
+- A reverse proxy must not buffer `/v1/events` and must pass the WebSocket upgrade for `/v1/ws`.
+- A tx event matches a transaction by its hash as the list index computes it, so the filters agree
+  with `/v1/txs`.
+
+## ADR-104 - Signing With The Key Offline
+
+**Date:** 2026-12-22 · **Status:** Accepted · Point 4 of the plan against the gaps (comparison with Bitcoin Core, Ethereum, Cosmos) · No rule change.
+
+### Context
+
+`pqcd wallet send` and `pqcd wallet attest` read the nonce and the fee from a node and sign in the
+same process: the machine that holds the key must reach the network. Bitcoin Core has PSBT
+(BIP-174), Ethereum wallets sign a prepared transaction on an air-gapped device, the Cosmos SDK has
+`tx sign --offline` with `--generate-only`. A key that never touches a connected machine is the
+first defence of a large holder, a validator operator or an issuer of attestations.
+
+### Decision
+
+1. **Three commands, two files.** `pqcd wallet prepare transfer|attest` (online, no key) writes a
+   `viper-unsigned-tx/1` file; `pqcd wallet sign-offline` (no network) writes a
+   `viper-signed-tx/1` file; `pqcd wallet broadcast` (online, no key) submits it. Neither file
+   holds secret material; they move by any means. Format in `specs/offline-signing.md`.
+2. **The signer trusts neither the summary nor the bytes alone.** It rebuilds the transaction from
+   the shown fields with the same encoders the online commands use, and refuses the file unless the
+   rebuilt CBOR, its SHA3-256 and the signing preimage under the fork digest all match what the
+   file carries. An edited summary cannot make the key sign other bytes.
+3. **The keystore must be the sender**, and after signing the preimage of the signed transaction
+   must equal the prepared one, so a keystore that would sign with another key or another key
+   version is refused.
+4. **A human confirms.** `sign-offline` prints chain id, fork digest, sender, kind, recipient and
+   amount (or content hash), fee, nonce, signing key and digest, and asks `[y/N]` unless `--yes`.
+5. **One encoder per payload.** The transfer payload is `offline_tx::encode_transfer_payload`,
+   used by `wallet send`, by `prepare` and by the faucet; the short attestation payload is
+   `pqc_types::attestation_lt::encode_short_attestation_payload`.
+6. **Scope of version 1**: transfers and the short attestation (`attestation_create`, `0x0100`).
+   The long-lived attestation (`attestation_create_lt`, ADR-074) needs a second signature over its
+   payload and keeps its online command; a format version 2 can carry it.
+
+### Consequences
+
+- The `prepare` machine can still lie about the chain: the signer must compare the chain id and
+  the fork digest shown with what it expects.
+- A file goes stale when another transaction of the account lands first (nonce) or the fee market
+  moves: the node refuses it and the user prepares again.
+- A hardware wallet (point 5 of the plan) can implement the same check on the same file.
+

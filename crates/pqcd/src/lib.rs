@@ -22,6 +22,7 @@ pub mod keystore;
 pub mod list_index;
 pub mod log_metrics;
 pub mod node;
+pub mod offline_tx;
 pub mod p2p;
 pub mod print;
 pub mod release_identity;

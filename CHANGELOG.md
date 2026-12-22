@@ -8,6 +8,29 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.33.0 — a real-time API and signing with the key offline (TASK-275, TASK-276, ADR-103, ADR-104) (2026-12-22)
+
+No rule change: the network rules stay at version 12.
+
+- **Added — the real-time API, `GET /v1/events` and `GET /v1/ws` (ADR-103, TASK-275, point 4 of
+  the plan against the gaps).** Server-Sent Events and WebSocket carry the same stream: a `block`
+  event for every committed block in height order without gaps, then a `tx` event per
+  transaction. Filters `types=block,tx`, `sender=`, `tx=`; resume with `Last-Event-ID` or
+  `?from_height=` up to 100 blocks back; a `lagged` event for a client that falls behind; a
+  heartbeat every 15 s. One read-only watcher per node feeds a broadcast channel; 256 streams per
+  node, 4 per client address, 429 beyond. axum gains its `ws` feature; `futures` (already in the
+  tree) becomes a direct dependency of `pqcd`. Documented in `API.md` and `docs/openapi.yaml`.
+- **Added — signing with the key offline (ADR-104, TASK-276, point 4 of the plan against the
+  gaps).** `pqcd wallet prepare transfer|attest` (online, no key) writes a `viper-unsigned-tx/1`
+  file, `pqcd wallet sign-offline` (no network) checks it, shows a summary, asks for confirmation
+  and writes a `viper-signed-tx/1` file, `pqcd wallet broadcast` submits it. The signer rebuilds
+  the transaction from the shown fields and refuses the file unless the CBOR, its SHA3-256 and the
+  signing preimage all match; the keystore must be the sender. Format in
+  `specs/offline-signing.md`. The faucet now builds its transfer with the wallet's encoder.
+- **Changed — the explorer's home follows the chain** through `/v1/events` (a `block` event redraws
+  it, at most every 5 s) instead of a redraw every 15 s, which stays as the fallback when the
+  stream is refused or the browser has no `EventSource`.
+
 ### 0.32.0 — a block explorer in every node; an audit request and a recognition programme (TASK-274, ADR-102) (2026-12-22)
 
 No rule change: the network rules stay at version 12.

@@ -55,7 +55,9 @@ hex.workspace = true
 serde.workspace = true
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
+# Streams for the real-time API (ADR-103); already in the tree through pqc-p2p.
+futures = "0.3"
 # `pqcd gui` writes an uploaded file to disk frame by frame (already in the
 # tree through axum and reqwest).
 http-body-util = "0.1"

@@ -2453,8 +2453,18 @@ async fn start_api_server(
 /// /api/credentials/* + /api/proofs/* notary overlay. See
 /// the private planning notes §3 Fase 2.
 fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router {
+    // Real-time API (ADR-103): one hub, and one watcher, per node.
+    let events_hub = events_api::EventHub::new();
     let mut r = Router::new()
         // ── Always-on read endpoints (tokenless-safe) ────────────────────────
+        .route(
+            "/v1/events",
+            get(events_api::handle_events).layer(axum::Extension(events_hub.clone())),
+        )
+        .route(
+            "/v1/ws",
+            get(events_api::handle_ws).layer(axum::Extension(events_hub)),
+        )
         .route("/v1/txs/{hash}", get(handle_tx_lookup))
         // Lists (ADR-085), from the list index; 503 while it is not built.
         // `/v1/txs` is registered below, with or without its POST.
@@ -2576,6 +2586,7 @@ use read_api::{
     handle_tx_lookup, handle_validator_get, handle_validators,
 };
 
+mod events_api;
 mod list_api;
 use list_api::{handle_attestations_list, handle_governance_parameters, handle_txs_list};
 

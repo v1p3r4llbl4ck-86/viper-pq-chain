@@ -56,6 +56,8 @@ Runtime router (`pqcd devnet-serve`), always on:
 | GET | `/v1/light-client/attestations/{height}` | the sync-committee signatures the node holds for the header at `height`, quorum or not (last 128 heights) |
 | GET | `/v/{attestation_id}` | HTML: the verification page a printed QR opens ([specs/print-qr.md](specs/print-qr.md)) (node runtime only) |
 | GET | `/explorer` | HTML: the block explorer of this node (ADR-102): blocks, transactions, accounts, attestations, validators, proposals, read from `/v1/*` here (node runtime only) |
+| GET | `/v1/events` | Server-Sent Events: a `block` event for each committed block, a `tx` event for each of its transactions; filters `types`, `sender`, `tx`; resume with `Last-Event-ID` (ADR-103, from v0.33.0) |
+| GET | `/v1/ws` | WebSocket: the same stream as `/v1/events`, one JSON message per event (ADR-103, from v0.33.0) |
 | GET | `/v1/proofs/{anchor_id}` | proof anchor (`anchor_id` = tx hash hex) |
 | GET | `/v1/validators` | validator set with `peer_id_hex` and the release declaration (`release_*`, TASK-271) |
 | GET | `/v1/validators/{address}` | one validator, with its release declaration |
@@ -300,6 +302,41 @@ Headers for light clients (SPEC-LIGHT-CLIENT-001, ADR-094; from v0.20.0, node ru
 ```
 
 `quorum` is all the committee but the `f` a BFT set of that size tolerates (3 of 4, 11 of 16). The header, the committee and the attestation are checked together with `pqc_light_client::verify_quorum`. **The committee keys are the ones this node reads in its own state**: the check proves that those keys signed that header, so a client compares them with keys it already trusts (KNOWN-ISSUES D-06). The signatures are kept in memory: after a restart the node answers 404 until the next blocks. `404` when nothing is kept for the height, or no header has a quorum yet.
+
+### GET /v1/events, GET /v1/ws
+
+The real-time API (ADR-103; from v0.33.0). Both endpoints carry the same stream: for every block the node commits, in height order and without gaps, a `block` event and then one `tx` event per transaction of the block. `/v1/events` speaks Server-Sent Events (`text/event-stream`); `/v1/ws` speaks WebSocket and sends one JSON text message per event. Served by the node runtime only.
+
+```
+event: block
+data: {"height":1201,"block_hash":"…","proposer":"…","timestamp":1766400000,"tx_count":1,"tx_hashes":["…"],"rules_version":12}
+
+event: tx
+id: 1201
+data: {"tx_hash":"…","block_height":1201,"tx_index":0,"sender":"…","msg_type":3,"op_type":"TokenTransfer"}
+```
+
+On the WebSocket the same events read `{"event":"block","id":null,"data":{…}}`. The `id` (SSE `id:` line) is the block height and is set on the last event of each block, so a client that resumes from it misses nothing.
+
+| Query parameter | Meaning |
+|---|---|
+| `types=block,tx` | which events to send; default both |
+| `sender=<64 hex>` | only `tx` events of this sender (block events are not filtered by it) |
+| `tx=<64 hex>` | only the `tx` event of this transaction, when it is included; the stream then goes on |
+| `from_height=<n>` | replay from height `n`, at most 100 blocks behind the tip, then go live |
+
+Header `Last-Event-ID: <height>` (sent by browsers on reconnect) resumes at the next height and wins over `from_height`. Any other parameter, a malformed value or a resume point more than 100 blocks back answers `400` with `INVALID_QUERY`.
+
+Limits: 256 streams per node and 4 per client address (the address is derived as for the rate limit, `rate_limit.client_ip_header`); beyond that `429` with `RATE_LIMITED`. A heartbeat every 15 s: an SSE comment, a WebSocket ping. A client that falls more than 256 blocks behind receives `event: lagged` with `{"missed": <n>}`: on SSE the stream then ends (reconnect with `Last-Event-ID`), on WebSocket it goes on with the next block. A WebSocket client need send nothing; a message larger than 1 KiB closes the connection, anything smaller is ignored.
+
+```bash
+curl -N 'https://node.example/v1/events?types=block'
+curl -N -H 'Last-Event-ID: 1200' 'https://node.example/v1/events'
+curl -N "https://node.example/v1/events?types=tx&tx=$TX_HASH"
+websocat 'wss://node.example/v1/ws?types=tx&sender=<64 hex>'
+```
+
+A reverse proxy in front of the node must not buffer `/v1/events` (nginx: `proxy_buffering off`) and must pass the WebSocket upgrade for `/v1/ws`.
 
 ### GET /v/{attestation_id}
 

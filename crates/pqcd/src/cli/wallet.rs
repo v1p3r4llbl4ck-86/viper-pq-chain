@@ -68,11 +68,13 @@ fn secret_destination_check(stdout_is_terminal: bool, what: &str, usage: &str) -
 pub(crate) mod batch;
 pub(crate) mod hybrid;
 pub(crate) mod long_term;
+pub(crate) mod offline;
 pub use batch::cmd_batch;
 pub use hybrid::{cmd_wallet_hybrid_status, cmd_wallet_register_classical_key};
 pub use long_term::{
     cmd_wallet_attest, cmd_wallet_attest_lt, cmd_wallet_hybrid_key_add, cmd_wallet_lt_key_add,
 };
+pub use offline::{cmd_wallet_broadcast, cmd_wallet_prepare, cmd_wallet_sign_offline};
 
 /// The signing-domain prefix of the chain behind `node` (ADR-053 §T1.2), read
 /// from its `/v1/status`. Everything a wallet signs for that chain starts from
@@ -640,24 +642,7 @@ pub async fn cmd_wallet_send(args: &[String]) -> Result<()> {
     if amount_val == 0 {
         bail!("--amount must be greater than zero");
     }
-    let payload = {
-        use ciborium::value::Value;
-        let amount_value = if let Ok(small) = u64::try_from(amount_val) {
-            Value::Integer(small.into())
-        } else {
-            Value::Bytes(amount_val.to_be_bytes().to_vec())
-        };
-        let map = Value::Map(vec![
-            (
-                Value::Integer(1u64.into()),
-                Value::Bytes(recipient.to_vec()),
-            ),
-            (Value::Integer(2u64.into()), amount_value),
-        ]);
-        let mut buf = Vec::new();
-        ciborium::into_writer(&map, &mut buf).context("failed to encode transfer payload")?;
-        buf
-    };
+    let payload = pqcd::offline_tx::encode_transfer_payload(&recipient, amount_val)?;
 
     // Fetch chain_id from node status.
     let status_url = format!("{}/v1/status", node.trim_end_matches('/'));

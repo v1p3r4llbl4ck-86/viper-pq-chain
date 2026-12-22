@@ -212,9 +212,12 @@ async fn main() -> Result<()> {
                 Some("hybrid-status") => cmd_wallet_hybrid_status(&args).await,
                 Some("attest-lt") => cmd_wallet_attest_lt(&args).await,
                 Some("attest") => cmd_wallet_attest(&args).await,
+                Some("prepare") => cmd_wallet_prepare(&args).await,
+                Some("sign-offline") => cmd_wallet_sign_offline(&args),
+                Some("broadcast") => cmd_wallet_broadcast(&args).await,
                 Some("kem-init") => cmd_wallet_kem_init(&args),
                 Some("libp2p-init") => cmd_wallet_libp2p_init(&args),
-                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|submit-evidence|register-validator|exit-validator|rotate-consensus-key|rotate-peer-id|register-classical-key|hybrid-status|lt-key-add|hybrid-key-add|attest|attest-lt|kem-init|libp2p-init>"),
+                _ => bail!("Usage: pqcd wallet <create|import-mnemonic|import-seed|address|balance|faucet|public-key|sign|send|export-seed|vault-create|archival-keygen|archival-register|submit-evidence|register-validator|exit-validator|rotate-consensus-key|rotate-peer-id|register-classical-key|hybrid-status|lt-key-add|hybrid-key-add|attest|attest-lt|prepare|sign-offline|broadcast|kem-init|libp2p-init>"),
             }
         }
         Some("version") | None => {

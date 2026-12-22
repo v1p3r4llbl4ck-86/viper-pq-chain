@@ -107,6 +107,75 @@ paths:
                 epoch_number: 57
                 epoch_length_blocks: 60
 
+  /v1/events:
+    get:
+      tags: [Chain]
+      summary: Stream committed blocks and transactions (Server-Sent Events)
+      description: >
+        ADR-103, from v0.33.0. A `block` event for each committed block, in
+        height order, then a `tx` event for each of its transactions. The
+        `id` of the last event of a block is its height; `Last-Event-ID`
+        resumes after it (at most 100 blocks back). At most 256 streams per
+        node and 4 per client address. `GET /v1/ws` carries the same stream
+        over a WebSocket. See API.md.
+      operationId: streamEvents
+      parameters:
+        - name: types
+          in: query
+          required: false
+          schema: { type: string, example: "block,tx" }
+        - name: sender
+          in: query
+          required: false
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+        - name: tx
+          in: query
+          required: false
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+        - name: from_height
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: The event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400":
+          description: Unknown parameter, malformed value or resume point too far back
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many streams for the node or the client address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/ws:
+    get:
+      tags: [Chain]
+      summary: Stream committed blocks and transactions (WebSocket)
+      description: >
+        ADR-103, from v0.33.0. The stream of `GET /v1/events` over a
+        WebSocket, one JSON message `{"event","id","data"}` per event, same
+        query parameters and limits. Client messages over 1 KiB close it.
+      operationId: streamEventsWebSocket
+      responses:
+        "101":
+          description: Switching to the WebSocket protocol
+        "400":
+          description: Unknown parameter or malformed value
+        "429":
+          description: Too many streams for the node or the client address
+
   /v1/blocks/latest:
     get:
       tags: [Chain]

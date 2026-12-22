@@ -521,16 +521,6 @@ fn vault_create_payload(alg: AlgId, pk: &[u8]) -> Result<Vec<u8>> {
     ])
 }
 
-/// `token_transfer` payload — the same the wallet builds (`pqcd wallet send`).
-fn transfer_payload(recipient: &[u8; 32], amount: u128) -> Result<Vec<u8>> {
-    use ciborium::value::Value;
-    let amount = match u64::try_from(amount) {
-        Ok(small) => Value::Integer(small.into()),
-        Err(_) => Value::Bytes(amount.to_be_bytes().to_vec()),
-    };
-    cbor(vec![(1, Value::Bytes(recipient.to_vec())), (2, amount)])
-}
-
 async fn handle_drip(
     State(f): State<Arc<Faucet>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -621,7 +611,7 @@ async fn drip(f: &Faucet, target: &Target) -> Result<serde_json::Value> {
     let transfer_tx = f
         .send(
             MsgType::TokenTransfer,
-            transfer_payload(&target.address, f.drip)?,
+            pqcd::offline_tx::encode_transfer_payload(&target.address, f.drip)?,
             30_000,
             200,
         )

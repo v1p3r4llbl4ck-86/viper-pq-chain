@@ -79,7 +79,7 @@ more than 20 years leave --short-hash out (384 bits or more, ML-DSA and SLH-DSA)
 /// with headroom. Unused gas is refunded.
 const GAS_LIMIT_KEY_ADD: u64 = 50;
 const GAS_LIMIT_ATTEST_LT: u64 = 50;
-const GAS_LIMIT_ATTEST_SHORT: u64 = 20;
+pub(crate) const GAS_LIMIT_ATTEST_SHORT: u64 = 20;
 
 /// Headroom added to the computed fee, in percent: the base fee can move
 /// between the moment it is read and the block the transaction lands in.
@@ -500,7 +500,11 @@ pub(crate) fn ml_dsa_signature_len(alg_id: AlgId) -> usize {
     }
 }
 
-async fn report_inclusion(node: &Node, tx_hash: &[u8; 32], wait_secs: u64) -> Result<()> {
+pub(crate) async fn report_inclusion(
+    node: &Node,
+    tx_hash: &[u8; 32],
+    wait_secs: u64,
+) -> Result<()> {
     println!("tx_hash: {}", hex::encode(tx_hash));
     if wait_secs == 0 {
         return Ok(());
@@ -871,7 +875,7 @@ pub(crate) fn parse_fingerprint_alg(name: &str) -> Result<FingerprintAlg> {
     }
 }
 
-fn parse_attestation_type(value: &str) -> Result<u16> {
+pub(crate) fn parse_attestation_type(value: &str) -> Result<u16> {
     if let Some(hexval) = value.strip_prefix("0x") {
         return u16::from_str_radix(hexval, 16).context("--type must be a name or 0xNNNN");
     }
