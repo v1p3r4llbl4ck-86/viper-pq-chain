@@ -13,9 +13,10 @@ verifies, but nothing in this module builds one unless the caller says so in
 words: :func:`encode_short_attestation_payload` refuses to run without
 ``accept_256_bit_hash=True``.
 
-The SDK does not sign: the co-signature over
-:func:`attestation_cosig_preimage` and the envelope signature come from the
-caller's signer (``pqcd wallet attest`` does all of it).
+This module encodes; it does not sign. ``long_term_attestation_tx`` in
+:mod:`viper_pqchain.sign` makes the co-signature over
+:func:`attestation_cosig_preimage` with the account's SLH-DSA key, and
+``sign_transaction`` the envelope signature.
 """
 
 from __future__ import annotations

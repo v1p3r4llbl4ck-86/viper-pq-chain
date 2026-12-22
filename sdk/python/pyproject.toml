@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "viper-pqchain"
-version = "0.4.0"
-description = "Python client for the REST API of Viper PQ Chain nodes (post-quantum signatures: ML-DSA, SLH-DSA). 0.4.0 follows the pqcd API from v0.4.0 on and the viper-testnet-7 test network."
+version = "0.5.0"
+description = "Python client for the REST API of Viper PQ Chain nodes, with transaction signing (ML-DSA-65, SLH-DSA co-signatures) and the offline signing files of pqcd. 0.5.0 follows the pqcd API from v0.4.0 on and the viper-testnet-7 test network."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
@@ -37,6 +37,19 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = []
+
+[project.optional-dependencies]
+# Keys and signatures (ADR-105). slh-dsa is LGPL-3.0-or-later and is only
+# imported for the co-signature of a long-lived attestation.
+sign = [
+    "dilithium-py>=1.5.1,<2",
+    "argon2-cffi>=23.1",
+    "PyNaCl>=1.5",
+    "slh-dsa>=0.2.5,<0.3",
+]
+test = [
+    "pytest>=7",
+]
 
 [project.urls]
 Homepage = "https://github.com/v1p3r4llbl4ck-86/viper-pq-chain"

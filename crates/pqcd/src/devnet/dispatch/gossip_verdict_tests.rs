@@ -60,6 +60,7 @@ fn a_transaction_this_node_merely_cannot_take_is_dropped_without_a_penalty() {
             amount: 2,
             fees: 1,
         },
+        MempoolError::KeyPayloadInvalid("UNSUPPORTED_ALGORITHM".into()),
     ] {
         assert_eq!(gossip_tx_verdict::<()>(&Err(err)), GossipVerdict::Ignore);
     }

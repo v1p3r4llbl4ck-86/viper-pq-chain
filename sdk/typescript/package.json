@@ -1,7 +1,7 @@
 {
   "name": "@v1p3r4llbl4ck/sdk",
-  "version": "0.4.0",
-  "description": "TypeScript client for the REST API of Viper PQ Chain nodes (post-quantum signatures: ML-DSA, SLH-DSA). 0.4.0 follows the pqcd API from v0.4.0 on and the viper-testnet-7 test network.",
+  "version": "0.5.0",
+  "description": "TypeScript client for the REST API of Viper PQ Chain nodes, with transaction signing (ML-DSA-65, SLH-DSA co-signatures) and the offline signing files of pqcd. 0.5.0 follows the pqcd API from v0.4.0 on and the viper-testnet-7 test network.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -23,7 +23,9 @@
     "slh-dsa",
     "sdk",
     "governance",
-    "algorithm-registry"
+    "algorithm-registry",
+    "signing",
+    "offline-signing"
   ],
   "license": "Apache-2.0",
   "homepage": "https://github.com/v1p3r4llbl4ck-86/viper-pq-chain#readme",
@@ -36,7 +38,12 @@
     "url": "https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/issues"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.1",
+    "@noble/post-quantum": "^0.8.1"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

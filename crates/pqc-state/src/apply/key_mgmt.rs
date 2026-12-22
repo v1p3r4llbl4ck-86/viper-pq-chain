@@ -145,6 +145,77 @@ struct KeyRevokePayload {
     target_key_version: u32,
 }
 
+/// The key a `key_add` or `key_rotate` payload would install, decoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewKey {
+    /// `alg_id` as the payload carries it (not yet checked).
+    pub alg_id: u16,
+    /// Length of the public key in the payload.
+    pub pk_len: usize,
+    /// Height from which the key signs.
+    pub valid_from_height: u64,
+    /// Permission bits of the key.
+    pub allowed_tx_types: u32,
+}
+
+/// The new key of a `key_add` (`0x0200`) or `key_rotate` (`0x0201`)
+/// payload; `None` for every other message type. A payload that does not
+/// decode is the error execution would return.
+pub fn new_key_in_payload(
+    msg_type: pqc_types::MsgType,
+    payload: &[u8],
+) -> Option<Result<NewKey, ApplyError>> {
+    match msg_type {
+        pqc_types::MsgType::KeyAdd => Some(decode_key_add_payload(payload).map(|p| NewKey {
+            alg_id: p.alg_id,
+            pk_len: p.pk_bytes.len(),
+            valid_from_height: p.valid_from_height,
+            allowed_tx_types: p.allowed_tx_types,
+        })),
+        pqc_types::MsgType::KeyRotate => Some(decode_key_rotate_payload(payload).map(|p| NewKey {
+            alg_id: p.new_alg_id,
+            pk_len: p.new_pk_bytes.len(),
+            valid_from_height: p.new_valid_from_height,
+            allowed_tx_types: p.new_allowed_tx_types,
+        })),
+        _ => None,
+    }
+}
+
+/// The checks a new key passes before execution looks at the account:
+/// the algorithm is registered and `Active`, the public key has the size
+/// the registry gives for it, `valid_from_height` is not below `height`,
+/// and an SLH-DSA-SHA2-128s key carries the SLH-DSA-only permissions.
+///
+/// `registry` answers, for an algorithm, its lifecycle and its public-key
+/// size; a size of `None` (a registry view that does not know it) skips the
+/// size check. Execution always passes the size, so it applies every rule;
+/// mempool admission calls this with the same rules to refuse at the door
+/// what execution would refuse (step 5c of `pqc-mempool::admission`).
+pub fn check_new_key(
+    key: &NewKey,
+    height: u64,
+    registry: &dyn Fn(AlgId) -> Option<(pqc_crypto::Lifecycle, Option<usize>)>,
+) -> Result<AlgId, ApplyError> {
+    let alg_id = AlgId::from_u16(key.alg_id).ok_or(ApplyError::UnsupportedAlgorithm)?;
+    let (lifecycle, pk_size) = registry(alg_id).ok_or(ApplyError::UnsupportedAlgorithm)?;
+    if lifecycle != pqc_crypto::Lifecycle::Active {
+        return Err(ApplyError::UnsupportedAlgorithm);
+    }
+    if let Some(size) = pk_size {
+        if key.pk_len != size {
+            return Err(ApplyError::InvalidKeySize);
+        }
+    }
+    if key.valid_from_height < height {
+        return Err(ApplyError::InvalidActivationHeight);
+    }
+    if alg_id == AlgId::SlhDsaSha2128s && key.allowed_tx_types != allowed_tx::SLH_DSA_ONLY {
+        return Err(ApplyError::InvalidKeyPermissions);
+    }
+    Ok(alg_id)
+}
+
 fn build_new_key_entry(
     store: &StateStore,
     alg_id_raw: u16,
@@ -153,22 +224,20 @@ fn build_new_key_entry(
     valid_from_height: u64,
     allowed_tx_types: u32,
 ) -> Result<KeyEntry, ApplyError> {
-    let alg_id = AlgId::from_u16(alg_id_raw).ok_or(ApplyError::UnsupportedAlgorithm)?;
-    let entry = store
-        .alg_entry(alg_id)
-        .ok_or(ApplyError::UnsupportedAlgorithm)?;
-    if entry.lifecycle != pqc_crypto::Lifecycle::Active {
-        return Err(ApplyError::UnsupportedAlgorithm);
-    }
-    if pk_bytes.len() != entry.pk_size {
-        return Err(ApplyError::InvalidKeySize);
-    }
-    if valid_from_height < store.block_height() {
-        return Err(ApplyError::InvalidActivationHeight);
-    }
-    if alg_id == AlgId::SlhDsaSha2128s && allowed_tx_types != allowed_tx::SLH_DSA_ONLY {
-        return Err(ApplyError::InvalidKeyPermissions);
-    }
+    let alg_id = check_new_key(
+        &NewKey {
+            alg_id: alg_id_raw,
+            pk_len: pk_bytes.len(),
+            valid_from_height,
+            allowed_tx_types,
+        },
+        store.block_height(),
+        &|alg| {
+            store
+                .alg_entry(alg)
+                .map(|entry| (entry.lifecycle, Some(entry.pk_size)))
+        },
+    )?;
 
     let status = if store.block_height() >= valid_from_height {
         KeyStatus::Active

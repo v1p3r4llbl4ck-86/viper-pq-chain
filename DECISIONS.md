@@ -5320,3 +5320,62 @@ first defence of a large holder, a validator operator or an issuer of attestatio
   moves: the node refuses it and the user prepares again.
 - A hardware wallet (point 5 of the plan) can implement the same check on the same file.
 
+
+## ADR-105 - The SDKs Sign
+
+**Date:** 2026-12-22 · **Status:** Accepted · Point 5 of the plan against the gaps (comparison with Bitcoin Core, Ethereum, Cosmos) · No rule change.
+
+### Context
+
+Up to SDK 0.4.0 the TypeScript and Python clients read the chain and encoded payloads but did not
+sign: every transaction went through `pqcd wallet`. An application that wants to anchor an
+attestation or move test coins had to ship the node binary or shell out to it. The SDKs of
+Ethereum (ethers, web3.py), Cosmos (CosmJS) and Bitcoin (bitcoinjs) all sign. Point 5 of the plan
+also asked about hardware wallets; no hardware wallet carries an ML-DSA application for this chain.
+
+### Decision
+
+1. **Both SDKs sign as `pqcd wallet` signs.** Same canonical CBOR of SPEC-TX-001 (`fee_tip`
+   omitted when zero), same preimage `tagged_hash("PQC-TX-V1", fork_digest || keys 1..11)` with
+   key 7 always present, same envelope `0x01 || alg_id LE || length LE || signature`, same
+   transaction hash (SHAKE-256). Keys: ML-DSA-65 from the 32-byte seed of a `pqcd` keystore
+   (argon2id, XChaCha20-Poly1305), opened by the SDK; the SLH-DSA-SHAKE-192s co-signing key of
+   ADR-074 derived from the same seed. Signatures are hedged and checked before they are returned.
+2. **What they build**: transfers, the short and the long-lived attestation (with its
+   co-signature), the `key_add` that registers the co-signing key, and the offline files of
+   ADR-104: an SDK reads a `viper-unsigned-tx/1` file, applies the checks of
+   `specs/offline-signing.md` section 4 (rebuild from the fields; CBOR, SHA3-256 and preimage
+   must match; the key must be the sender's; the signed transaction must cover the file's
+   preimage) and writes `viper-signed-tx/1` byte for byte as `pqcd` writes it. It can also write
+   the unsigned file.
+3. **One set of vectors for three implementations.** `sdk/test-vectors/signing.json` is written
+   and checked by `crates/pqcd/src/offline_tx/sdk_vectors.rs` (keystore, keys, addresses,
+   unsigned bytes, preimages, one signed transaction per kind, the offline files as text) and
+   read by jest and pytest. Signatures being hedged, the tests verify them instead of comparing
+   them.
+4. **Libraries.** TypeScript: `@noble/post-quantum` (ML-DSA, SLH-DSA), `@noble/hashes` (SHA-3,
+   SHAKE, argon2id), `@noble/ciphers` (XChaCha20-Poly1305): MIT, pure JavaScript, no native code,
+   widely used; they are ES modules only, so the package asks Node.js 20.19 or later.
+   Python: `dilithium-py` (ML-DSA, MIT), `argon2-cffi` (MIT), `PyNaCl` (Apache-2.0) and `slh-dsa`
+   (LGPL-3.0-or-later, pure Python) in an optional extra `sign`; the core package keeps no
+   required dependency and imports them only when a key is used. `slh-dsa` is a separate,
+   unmodified dependency, so its licence does not reach the SDK (Apache-2.0); it is slow (about
+   15 s per co-signature).
+5. **Hardware wallets**: none is built. An external signer (hardware device, HSM, air-gapped
+   machine) plugs in through the `viper-unsigned-tx/1` file of ADR-104, which carries the
+   fields to show and the 32 bytes to sign.
+
+### What is not done
+
+- Signing with ML-DSA-44/87 or the composite key of ADR-088; co-signing with another SLH-DSA set.
+- Writing or re-encrypting keystores (`pqcd wallet` stays the place a key is made).
+- Wiping secrets in memory: JavaScript and Python cannot promise it; `destroy()` overwrites or
+  drops what the signer holds.
+- A Ledger or other hardware-wallet application.
+
+### Consequences
+
+- An application signs without the node binary; the bytes are those `pqcd` produces, and a
+  change to the transaction encoding must update the vectors in the same commit.
+- The TypeScript package has three runtime dependencies instead of none.
+

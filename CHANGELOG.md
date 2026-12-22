@@ -8,6 +8,28 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.34.0 — the SDKs sign; a key_add the executor refuses is refused at admission (TASK-277, ADR-105) (2026-12-22)
+
+No rule change: the network rules stay at version 12.
+
+- **Added — the SDKs sign (ADR-105, TASK-277, point 5 of the plan against the gaps).**
+  `@v1p3r4llbl4ck/sdk` and `viper-pqchain` 0.5.0 sign transactions byte for byte as
+  `pqcd wallet` does: ML-DSA-65 keys from a seed or a `pqcd` keystore, transfers, short and
+  long-lived attestations (with the SLH-DSA co-signature), the `key_add` of the co-signing key,
+  and the offline files of ADR-104 (read, check, sign, write `viper-signed-tx/1` as
+  `pqcd wallet sign-offline` writes it). Shared vectors `sdk/test-vectors/signing.json`, written
+  and checked by `crates/pqcd/src/offline_tx/sdk_vectors.rs` and read by jest and pytest. See
+  `sdk/CHANGELOG.md`.
+- **Fixed — mempool admission refuses a `key_add` / `key_rotate` whose new key execution would
+  refuse** (step 5c of `pqc-mempool::admission`). On 2026-12-22 a `key_add` naming `alg_id`
+  0x22, not in the chain's registry, was admitted by a full node, never gossiped nor included,
+  and held the account's nonce slot. Admission now applies the executor's own rules
+  (`pqc_state::apply::key_mgmt::check_new_key`, shared with `build_new_key_entry`): the
+  algorithm registered and Active, the public key of the size the registry gives,
+  `valid_from_height` not below the current height, SLH-DSA-SHA2-128s permissions, a payload
+  that decodes. Answer `INVALID_PAYLOAD` (400) with `KEY_PAYLOAD_INVALID: <rule>`.
+  `StateView` gains `alg_pk_size` (default `None`: size not checked). Execution is unchanged.
+
 ### 0.33.0 — a real-time API and signing with the key offline (TASK-275, TASK-276, ADR-103, ADR-104) (2026-12-22)
 
 No rule change: the network rules stay at version 12.

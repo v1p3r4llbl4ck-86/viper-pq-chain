@@ -11,6 +11,40 @@ diffs reviewable independently of node-binary diffs.
 
 ## [Unreleased]
 
+## [0.5.0] — the SDKs sign (ADR-105, `pqcd` v0.34.0)
+
+### Added
+
+- **Signing** (`sign.ts` / `viper_pqchain.sign`): `Signer.fromSeed` / `Signer.from_seed` and
+  `Signer.fromKeystore` / `Signer.from_keystore` (a `pqcd` keystore: argon2id +
+  XChaCha20-Poly1305; a wrong passphrase or a keystore whose address does not match its seed is
+  refused), hedged ML-DSA-65 signatures checked before they are returned, the SLH-DSA-SHAKE-192s
+  co-signing key of ADR-074 from the same seed. `encodeTransaction`, `signingPreimage`,
+  `signatureEnvelope`, `transactionHash`, `signTransaction`, `decodeTransaction` (canonical form
+  only), `verifyTransaction`, and builders `transferTx`, `shortAttestationTx`,
+  `longTermAttestationTx` (co-signs), `coSigningKeyAddTx`, `encodeKeyAddPayload`,
+  `suggestedFee` (minimum fee plus the 15 % margin of `pqcd wallet`). Python names in
+  snake_case.
+- **Offline files** (`offline.ts` / `viper_pqchain.offline`, ADR-104): read, check and sign a
+  `viper-unsigned-tx/1` file with the checks of `specs/offline-signing.md` section 4, write the
+  `viper-signed-tx/1` file byte for byte as `pqcd wallet sign-offline` writes it, read a signed
+  file back (`signedTxFileBytes`), write an unsigned file (`prepareUnsignedTxFile`), and the
+  summary to show before signing.
+- **Shared vectors** `sdk/test-vectors/signing.json`, written and checked by the node code
+  (`crates/pqcd/src/offline_tx/sdk_vectors.rs`), read by both test suites.
+
+### Changed
+
+- TypeScript: runtime dependencies `@noble/post-quantum` 0.8, `@noble/hashes` 2.5,
+  `@noble/ciphers` 2.5 (MIT, ES modules); Node.js 20.19 or later. Jest compiles the `@noble`
+  modules for its CommonJS loader.
+- Python: optional extra `sign` (`dilithium-py`, `argon2-cffi`, `PyNaCl`, `slh-dsa` —
+  LGPL-3.0-or-later, pure Python, about 15 s per co-signature) and `test` (`pytest`). The core
+  package still has no required dependency; `import viper_pqchain` works without the extra.
+- The docs no longer say the SDK does not sign; the README has a section on signing a transfer,
+  an attestation and an offline file, and on hardware wallets (none: external signers use the
+  `viper-unsigned-tx/1` file).
+
 ### Added (versions and links, `pqcd` v0.25.0)
 
 - **Versions of an object and links between objects** (`specs/imprint.md`,

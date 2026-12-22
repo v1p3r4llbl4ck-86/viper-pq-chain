@@ -2823,6 +2823,10 @@ impl pqc_tx::state_view::StateView for StateStore {
         self.alg_registry.get(&alg_id.as_u16()).map(|e| e.lifecycle)
     }
 
+    fn alg_pk_size(&self, alg_id: pqc_crypto::AlgId) -> Option<usize> {
+        self.alg_registry.get(&alg_id.as_u16()).map(|e| e.pk_size)
+    }
+
     fn alg_sig_class(&self, alg_id: pqc_crypto::AlgId) -> Option<pqc_crypto::SigClass> {
         self.alg_registry
             .get(&alg_id.as_u16())

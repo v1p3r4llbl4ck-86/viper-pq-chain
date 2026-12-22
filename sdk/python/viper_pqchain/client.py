@@ -46,7 +46,7 @@ from .types import (
 )
 from .utils import normalize_hex32
 
-SDK_VERSION = "0.4.0"
+SDK_VERSION = "0.5.0"
 
 #: Sent on every request. The public API sits behind a CDN that rejects the
 #: default ``Python-urllib`` agent with HTTP 403.
@@ -415,8 +415,8 @@ class ViperClient:
         Submit a signed transaction.
 
         :param tx_bytes: The signed transaction in its canonical CBOR encoding,
-            as produced by ``pqcd wallet`` (the SDK does not sign: see the
-            README).
+            as produced by :func:`viper_pqchain.sign_transaction` or
+            ``pqcd wallet``.
         """
         if not isinstance(tx_bytes, (bytes, bytearray)) or not tx_bytes:
             raise ValueError("tx_bytes must be non-empty bytes")

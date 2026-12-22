@@ -12,9 +12,9 @@
  * verifies, but nothing here builds one unless the caller says so in words:
  * `encodeShortAttestationPayload` throws without `accept256BitHash: true`.
  *
- * The SDK does not sign: the co-signature over `attestationCosigPreimage` and
- * the envelope signature come from the caller's signer (`pqcd wallet attest`
- * does all of it).
+ * This module encodes; it does not sign. `longTermAttestationTx` in `sign.ts`
+ * makes the co-signature over `attestationCosigPreimage` with the account's
+ * SLH-DSA key, and `signTransaction` the envelope signature.
  */
 
 import { concatBytes, encodeBytes, encodeUint, encodeUnsignedHead } from "./tx.js";

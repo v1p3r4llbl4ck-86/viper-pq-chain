@@ -114,6 +114,13 @@ impl StateView for TestState {
     fn current_height(&self) -> u64 {
         CURRENT_HEIGHT
     }
+
+    fn alg_pk_size(&self, alg_id: AlgId) -> Option<usize> {
+        pqc_crypto::registry::phase1_registry()
+            .into_iter()
+            .find(|entry| entry.alg_id == alg_id)
+            .map(|entry| entry.pk_size)
+    }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -646,4 +653,148 @@ fn a_transfer_of_more_than_the_balance_is_refused_at_admission() {
     assert!(pool.is_empty(), "nothing holds the account's nonce slot");
 
     admit(&mut pool, transfer(1_000), &state).expect("the whole balance can be sent");
+}
+
+// ── Step 5c: key_add / key_rotate payloads ────────────────────────────────────
+
+/// Shortest-form CBOR unsigned integer (values below 2^32 are enough here).
+fn cbor_uint(major: u8, value: u64, out: &mut Vec<u8>) {
+    let mt = major << 5;
+    match value {
+        0..=23 => out.push(mt | value as u8),
+        24..=0xFF => out.extend_from_slice(&[mt | 24, value as u8]),
+        0x100..=0xFFFF => {
+            out.push(mt | 25);
+            out.extend_from_slice(&(value as u16).to_be_bytes());
+        }
+        _ => {
+            out.push(mt | 26);
+            out.extend_from_slice(&(value as u32).to_be_bytes());
+        }
+    }
+}
+
+/// `{1: alg_id, 2: public_key, 3: key_version, 4: valid_from_height,
+/// 5: allowed_tx}`, plus `6: revoke_key_version` for a key_rotate.
+fn key_payload(alg: u16, pk_len: usize, valid_from: u64, revoke: Option<u32>) -> Vec<u8> {
+    let mut p = Vec::new();
+    cbor_uint(5, if revoke.is_some() { 6 } else { 5 }, &mut p);
+    cbor_uint(0, 1, &mut p);
+    cbor_uint(0, u64::from(alg), &mut p);
+    cbor_uint(0, 2, &mut p);
+    cbor_uint(2, pk_len as u64, &mut p);
+    p.extend_from_slice(&vec![0x5A; pk_len]);
+    for (key, value) in [(3, 2), (4, valid_from), (5, u64::from(allowed_tx::ALL))] {
+        cbor_uint(0, key, &mut p);
+        cbor_uint(0, value, &mut p);
+    }
+    if let Some(version) = revoke {
+        cbor_uint(0, 6, &mut p);
+        cbor_uint(0, u64::from(version), &mut p);
+    }
+    p
+}
+
+fn key_tx(msg_type: MsgType, payload: Vec<u8>) -> Transaction {
+    Transaction {
+        msg_type,
+        payload,
+        ..base_tx()
+    }
+}
+
+fn refused_key_tx(msg_type: MsgType, payload: Vec<u8>) -> String {
+    let state = TestState::with_account(1_000_000, 0, AlgId::MlDsa65);
+    let mut pool = Mempool::new();
+    let err = admit(&mut pool, key_tx(msg_type, payload), &state).unwrap_err();
+    assert!(pool.is_empty(), "nothing holds the account's nonce slot");
+    match err {
+        MempoolError::KeyPayloadInvalid(reason) => reason,
+        other => panic!("expected KeyPayloadInvalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_key_add_with_an_unregistered_alg_id_is_refused_at_admission() {
+    // The transaction of 2026-12-22: alg_id 0x22 is not in the registry.
+    let reason = refused_key_tx(MsgType::KeyAdd, key_payload(0x22, 48, CURRENT_HEIGHT, None));
+    assert!(reason.contains("UNSUPPORTED_ALGORITHM"), "{reason}");
+}
+
+#[test]
+fn a_key_add_with_a_public_key_of_the_wrong_size_is_refused() {
+    let reason = refused_key_tx(
+        MsgType::KeyAdd,
+        key_payload(0x0002, 1_951, CURRENT_HEIGHT, None),
+    );
+    assert!(reason.contains("INVALID_KEY_SIZE"), "{reason}");
+}
+
+#[test]
+fn a_key_add_valid_from_a_past_height_is_refused() {
+    let reason = refused_key_tx(
+        MsgType::KeyAdd,
+        key_payload(0x0002, 1_952, CURRENT_HEIGHT - 1, None),
+    );
+    assert!(reason.contains("INVALID_ACTIVATION_HEIGHT"), "{reason}");
+}
+
+#[test]
+fn a_key_add_whose_payload_does_not_decode_is_refused() {
+    let reason = refused_key_tx(MsgType::KeyAdd, vec![0xA1, 0x09, 0x00]);
+    assert!(reason.contains("unknown payload key"), "{reason}");
+}
+
+#[test]
+fn a_key_rotate_with_an_unregistered_alg_id_is_refused() {
+    let reason = refused_key_tx(
+        MsgType::KeyRotate,
+        key_payload(0x22, 48, CURRENT_HEIGHT, Some(1)),
+    );
+    assert!(reason.contains("UNSUPPORTED_ALGORITHM"), "{reason}");
+}
+
+#[test]
+fn a_banned_alg_id_in_a_new_key_is_refused() {
+    let state =
+        TestState::with_account(1_000_000, 0, AlgId::MlDsa65).with_banned_alg(AlgId::MlDsa87);
+    let mut pool = Mempool::new();
+    let err = admit(
+        &mut pool,
+        key_tx(
+            MsgType::KeyAdd,
+            key_payload(0x0003, 2_592, CURRENT_HEIGHT, None),
+        ),
+        &state,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, MempoolError::KeyPayloadInvalid(_)),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn a_valid_key_add_and_key_rotate_are_admitted() {
+    let state = TestState::with_account(1_000_000, 0, AlgId::MlDsa65);
+    let mut pool = Mempool::new();
+    // Valid from the current height (active at once) and from a later one.
+    admit(
+        &mut pool,
+        key_tx(
+            MsgType::KeyAdd,
+            key_payload(0x0002, 1_952, CURRENT_HEIGHT, None),
+        ),
+        &state,
+    )
+    .expect("a key_add execution accepts is admitted");
+    let mut rotate = key_tx(
+        MsgType::KeyRotate,
+        key_payload(0x0001, 1_312, CURRENT_HEIGHT + 10, Some(1)),
+    );
+    rotate.nonce = 0;
+    rotate.fee = 10;
+    // Same slot, higher fee: replaces the key_add, so both passed step 5c.
+    admit(&mut pool, rotate, &state).expect("a key_rotate execution accepts is admitted");
+    assert_eq!(pool.len(), 1);
 }

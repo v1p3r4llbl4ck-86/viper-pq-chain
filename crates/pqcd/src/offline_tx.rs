@@ -462,6 +462,9 @@ pub fn signed_bytes(file: &SignedTxFile) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
+mod sdk_vectors;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;

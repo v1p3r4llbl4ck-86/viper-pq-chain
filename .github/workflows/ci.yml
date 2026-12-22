@@ -148,7 +148,7 @@ jobs:
       - name: Python SDK installs and passes its tests
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest ./sdk/python
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest "./sdk/python[sign]"
           cd sdk/python/tests && "$RUNNER_TEMP/venv/bin/pytest" -q .
       - name: TypeScript SDK builds and passes its tests
         working-directory: sdk/typescript

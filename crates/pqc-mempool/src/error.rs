@@ -53,4 +53,12 @@ pub enum MempoolError {
         amount: u128,
         fees: u128,
     },
+
+    /// A `key_add` / `key_rotate` whose new key execution would refuse
+    /// (unregistered or inactive `alg_id`, public key of the wrong size,
+    /// `valid_from_height` below the current height, undecodable payload).
+    /// Admitted, it would never be included and would hold the sender's
+    /// `(sender, nonce)` slot.
+    #[error("KEY_PAYLOAD_INVALID: {0}")]
+    KeyPayloadInvalid(String),
 }

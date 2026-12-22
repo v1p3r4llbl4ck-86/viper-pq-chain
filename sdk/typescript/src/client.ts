@@ -34,7 +34,7 @@ import {
 } from "./types.js";
 import { normalizeHex32, parseVenom } from "./utils.js";
 
-export const SDK_VERSION = "0.4.0";
+export const SDK_VERSION = "0.5.0";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -400,7 +400,7 @@ export class ViperClient {
 
   /**
    * Submit a signed transaction: its canonical CBOR bytes, as produced by
-   * `pqcd wallet` (the SDK does not sign, see the README).
+   * `signTransaction` or `pqcd wallet`.
    */
   async submitTx(txBytes: Uint8Array): Promise<SubmitTxResponse> {
     if (!(txBytes instanceof Uint8Array) || txBytes.length === 0) {

@@ -7,7 +7,9 @@
 **Depends on**: SPEC-TX-001 (envelope, signed preimage), ADR-053 §T1.2 (ForkDigest), ADR-104 (this flow)
 
 Implemented in `crates/pqcd/src/offline_tx.rs` (pure checks and encoding) and
-`crates/pqcd/src/cli/wallet/offline.rs` (the three commands). Not a consensus rule: a node sees
+`crates/pqcd/src/cli/wallet/offline.rs` (the three commands); the client SDKs read, check, sign
+and write the same files (ADR-105, `sdk/typescript/src/offline.ts`,
+`sdk/python/viper_pqchain/offline.py`). Not a consensus rule: a node sees
 an ordinary signed transaction and checks nothing described here.
 
 ## 1. Why

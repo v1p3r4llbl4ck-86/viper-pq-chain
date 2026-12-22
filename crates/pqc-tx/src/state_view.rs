@@ -24,6 +24,15 @@ pub trait StateView: Send + Sync {
     fn chain_id(&self) -> &[u8];
     fn current_height(&self) -> u64;
 
+    /// Public-key size the Algorithm Registry gives for `alg_id`, the size a
+    /// `key_add` / `key_rotate` must carry.
+    ///
+    /// Default `None` (unknown): admission then skips the size check and
+    /// leaves it to execution. The live `StateStore` overrides this.
+    fn alg_pk_size(&self, _alg_id: AlgId) -> Option<usize> {
+        None
+    }
+
     /// Return the current AIMD adaptive base fee from `FeeMarketState` — SPEC-FEE-002 §6.
     ///
     /// Default returns 0; the live `StateStore` implementation overrides this.

@@ -1305,6 +1305,7 @@ Before a transaction is accepted into the mempool, nodes execute the full 15-ste
 | `UNSUPPORTED_MSG_TYPE` | `UNSUPPORTED_MSG_TYPE` | 400 |
 | `INVALID_SENDER` | `INVALID_SENDER` | 400 |
 | `PAYLOAD_INVALID` / `PAYLOAD_TOO_LARGE` | `INVALID_PAYLOAD` | 400 |
+| `KEY_PAYLOAD_INVALID` (a `key_add` / `key_rotate` whose new key execution would refuse: `alg_id` not registered and Active, public key of the wrong size, `valid_from_height` below the current height; the message names the rule) | `INVALID_PAYLOAD` | 400 |
 | `UNSUPPORTED_ALGORITHM` | `UNSUPPORTED_ALGORITHM` | 400 |
 | `INVALID_SIGNATURE_SIZE` | `INVALID_SIGNATURE` | 400 |
 | `KEY_NOT_FOUND` | `KEY_NOT_FOUND` | 400 |

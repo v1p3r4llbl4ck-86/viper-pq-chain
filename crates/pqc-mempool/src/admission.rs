@@ -9,6 +9,7 @@
 //!   5. Full validation pipeline: version, chain_id, sender lookup, key lookup,
 //!      signature verify, nonce, fee sufficiency, balance (SPEC-TX-001 §8)
 //!      5b. A transfer of more than the balance is refused
+//!      5c. A key_add / key_rotate whose new key execution would refuse is refused
 //!   6. Replacement policy (SPEC-FEE-001 §11)
 //!   7. Insert into pool
 //!
@@ -139,6 +140,29 @@ pub fn try_admit(
                 });
             }
         }
+    }
+
+    // ── Step 5c: a new key execution would refuse ───────────────────────────
+    // `validate_tx` does not read the payload of a key_add or key_rotate.
+    // On 2026-12-22 a key_add naming an unregistered alg_id (0x22) was
+    // admitted, never gossiped nor included (execution refuses it) and held
+    // the account's nonce slot. The rules are the executor's
+    // own (`pqc_state::apply::key_mgmt::check_new_key`), applied at the
+    // height the next block executes at: an alg_id that is not registered
+    // and Active, a public key of another size than the registry gives, a
+    // valid_from_height below the current height, or a payload that does not
+    // decode, are refused here with the reason.
+    if let Some(new_key) = pqc_state::apply::key_mgmt::new_key_in_payload(tx.msg_type, &tx.payload)
+    {
+        new_key
+            .and_then(|key| {
+                pqc_state::apply::key_mgmt::check_new_key(&key, state.current_height(), &|alg| {
+                    state
+                        .alg_lifecycle(alg)
+                        .map(|lifecycle| (lifecycle, state.alg_pk_size(alg)))
+                })
+            })
+            .map_err(|e| MempoolError::KeyPayloadInvalid(e.to_string()))?;
     }
 
     // ── Step 6: Replacement policy — SPEC-FEE-001 §11 ────────────────────────

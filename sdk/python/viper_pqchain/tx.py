@@ -1,10 +1,11 @@
 """
 Payload encoders for Viper PQ Chain transactions.
 
-The SDK does not sign: ML-DSA and SLH-DSA signing is done by ``pqcd wallet``
-(see ``docs/wallet-quickstart.md``), which also builds and submits the
-transaction. This module holds the encoders that are useful on their own,
-for example to check a payload read back from ``GET /v1/txs/{hash}``.
+This module holds the CBOR helpers and the payload encoders that are useful
+on their own, for example to check a payload read back from
+``GET /v1/txs/{hash}``. Signing (ML-DSA-65, SLH-DSA co-signatures) is in
+``viper_pqchain.sign``, the offline files of ADR-104 in
+``viper_pqchain.offline``.
 
 The payload of a ``token_transfer`` is the CBOR map
 ``{1: recipient (bstr, 32 bytes), 2: amount}``. The amount is a CBOR unsigned

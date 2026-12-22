@@ -2,20 +2,29 @@
 
 Python client for the REST API of [Viper PQ Chain](https://github.com/v1p3r4llbl4ck-86/viper-pq-chain) nodes.
 
-> **Status**: 0.4.0 follows the API of `pqcd` from v0.4.0 on and is tested against the public
+> **Status**: 0.5.0 signs transactions (ADR-105). It follows the API of `pqcd` from v0.4.0 on and is tested against the public
 > test network `viper-testnet-7`. On PyPI since 2026-12-01; 0.3.0 and earlier target a retired
 > network and do not work against it.
 >
 > `viper-testnet-7` is a test network: its coins (smallest unit: venom) have no value. A release does
 > not reset the network: rules change at a block height (`UPGRADES.md` in the repository).
 
-Requires **Python 3.9+**. No dependencies outside the standard library.
+Requires **Python 3.9+**. No dependencies outside the standard library; keys and signatures
+need the optional extra `sign`.
 
 ## Installation
 
 ```bash
-pip install viper-pqchain
+pip install viper-pqchain            # read client, encoders, file checks
+pip install "viper-pqchain[sign]"    # + keys and signatures
 ```
+
+The `sign` extra installs [`dilithium-py`](https://github.com/GiacomoPope/dilithium-py)
+(ML-DSA, MIT), `argon2-cffi` (MIT) and `PyNaCl` (Apache-2.0) to open a `pqcd` keystore, and
+[`slh-dsa`](https://pypi.org/project/slh-dsa/) (SLH-DSA, **LGPL-3.0-or-later**) for the
+co-signature of long-lived attestations. `slh-dsa` is pure Python: a co-signature takes about
+15 seconds, deriving the co-signing key a few. All four are imported only when first used;
+without them a call that needs one raises an `ImportError` that says what to install.
 
 ## Quick start
 
@@ -36,15 +45,103 @@ account = client.get_account("b3664357ede709aa181406a2aa70c9e9d6ad6aafe98f219b50
 print(account.balance, [(k.alg_id, k.key_version, k.status) for k in account.key_list])
 ```
 
-## What it does not do: signing
+## Signing
 
-The SDK does not sign. ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) signing is done by the
-`pqcd wallet` commands, which build, sign and send the transaction themselves
-(`send`, `lt-key-add`, `attest-lt`, …): see
-[docs/wallet-quickstart.md](../../docs/wallet-quickstart.md).
+The SDK signs as `pqcd wallet` signs (ADR-105): the same canonical CBOR, the same 32-byte
+preimage under the chain's `fork_digest`, the same signature envelope. The key is ML-DSA-65
+(FIPS 204), from a `pqcd` keystore or a 32-byte seed; signatures are hedged (two signatures of
+the same transaction differ, both verify) and checked before they are returned. The bytes are
+tested against vectors the node code writes (`sdk/test-vectors/signing.json`).
 
-`client.submit_tx(tx_bytes)` forwards a transaction that is **already signed** (its canonical
-CBOR bytes) to `POST /v1/txs`.
+### A transfer
+
+```python
+import dataclasses, os
+from viper_pqchain import Signer, ViperClient, TESTNET_API_URL, sign_transaction, suggested_fee, transfer_tx
+
+client = ViperClient(TESTNET_API_URL)
+signer = Signer.from_keystore(open("wallet.json").read(), os.environ["VIPER_PASSPHRASE"])
+status = client.get_status()
+account = client.get_account(signer.address_hex)
+
+tx = transfer_tx(chain_id=status.chain_id, sender=signer.address, recipient=recipient,
+                 amount=1000, nonce=account.nonce, fee=0)
+tx = dataclasses.replace(tx, fee=suggested_fee(client.get_fee_calculator(), tx))
+signed = sign_transaction(signer, status.fork_digest, tx)
+client.submit_tx(signed.tx_bytes)   # answers with signed.tx_hash
+signer.destroy()
+```
+
+`Signer.from_keystore` refuses a wrong passphrase and a keystore whose address does not match
+its seed; `sign_transaction` refuses a transaction of another sender or chain.
+
+### An attestation
+
+The default is the long-lived profile (`attestation_create_lt`, ADR-074): a fingerprint of 384
+bits or more and a second signature, SLH-DSA-SHAKE-192s (FIPS 205), by a key derived from the
+same seed. Register that key on the account once, then attest:
+
+```python
+from viper_pqchain import co_signing_key_add_tx, fingerprint_file, long_term_attestation_tx
+
+# Once: key version 2, allowed to co-sign attestations only, active a few blocks from now.
+key_add = co_signing_key_add_tx(signer, chain_id=status.chain_id, nonce=nonce, fee=fee,
+                                key_version=2, valid_from_height=status.height + 5)
+client.submit_tx(sign_transaction(signer, status.fork_digest, key_add).tx_bytes)
+
+# Each attestation (the co-signature takes about 15 s in pure Python).
+with open("contract.pdf", "rb") as f:
+    fp = fingerprint_file(f)                      # SHA3-384 unless told otherwise
+tx = long_term_attestation_tx(signer, chain_id=status.chain_id, fork_digest=status.fork_digest,
+                              nonce=nonce, fee=fee, subject=signer.address, attestation_type=1,
+                              fingerprint=fp, schema_id=bytes(32), cosig_key_version=2)
+client.submit_tx(sign_transaction(signer, status.fork_digest, tx).tx_bytes)
+```
+
+The fee of `attestation_create_lt` includes the co-signature:
+`suggested_fee(calc, tx, cosigned=True)`. The short attestation (`attestation_create`, one
+32-byte hash) is `short_attestation_tx`; it needs `accept_256_bit_hash=True` (below).
+
+### An offline file (`viper-unsigned-tx/1`)
+
+`pqcd wallet prepare` writes, on a machine that reaches a node, a file with the decoded fields,
+the unsigned bytes, the preimage and their SHA3-256 (ADR-104, `specs/offline-signing.md`). The
+SDK reads it, checks it as `pqcd wallet sign-offline` does — the transaction is rebuilt from the
+fields and the file is refused if the bytes, the digest or the preimage differ — signs it and
+writes the `viper-signed-tx/1` file byte for byte as `pqcd` writes it. No network is used.
+
+```python
+from viper_pqchain import (check_unsigned_tx_file, sign_unsigned_tx_file, signed_tx_file_bytes,
+                           signed_tx_file_json, unsigned_tx_summary)
+
+text = open("unsigned.json").read()
+check_unsigned_tx_file(text, expected_chain_id="viper-testnet-7")
+print(unsigned_tx_summary(text))              # show it, ask before signing
+signed = sign_unsigned_tx_file(text, signer, expected_chain_id="viper-testnet-7")
+with open("signed.json", "x") as out:
+    out.write(signed_tx_file_json(signed))
+
+# On the online machine (or `pqcd wallet broadcast signed.json`):
+client.submit_tx(signed_tx_file_bytes(open("signed.json").read()))
+```
+
+The checks need no extra: `check_unsigned_tx_file`, `signed_tx_file_bytes` and
+`prepare_unsigned_tx_file` (which writes the unsigned file) use the standard library only.
+
+### Hardware wallets
+
+There is no Ledger (or other hardware wallet) application for this chain. An external signer
+— a hardware device, an HSM, an air-gapped machine — plugs in through the `viper-unsigned-tx/1`
+file of ADR-104: it reads the fields and the preimage, signs the 32 bytes with ML-DSA-65 and
+returns a `viper-signed-tx/1` file; this SDK and `pqcd` check both sides.
+
+### What it does not do
+
+- It signs with ML-DSA-65 only (not ML-DSA-44/87, not the composite key of ADR-088), and
+  co-signs with SLH-DSA-SHAKE-192s only.
+- It does not write keystores: create them with `pqcd wallet` (`new`, `import-seed`).
+- Python cannot overwrite immutable `bytes`: `destroy()` drops the references the `Signer`
+  holds; the memory is freed, not wiped.
 
 ## Methods
 
@@ -82,26 +179,13 @@ if att.long_term:
     print(att.long_term.sig_alg_id, att.long_term.cosig_alg_id)
 ```
 
-## Building an attestation
+## Building an attestation payload
 
-The SDK does not sign (it has no post-quantum signer): it computes the fingerprint and encodes
-the payload and the bytes the co-signature covers, byte for byte as the node does (the test
-vectors are shared with `crates/pqc-types`). **The default is the long-lived profile**: a
-fingerprint of 384 bits or more (`sha3-384`, `sha-384`, `sha3-512`, `sha-512`) and a payload
-that carries an SLH-DSA co-signature.
-
-```python
-from viper_pqchain.attest import (
-    attestation_cosig_preimage, encode_attestation_payload, fingerprint_file,
-)
-
-with open("contract.pdf", "rb") as f:
-    fp = fingerprint_file(f)                      # SHA3-384 unless told otherwise
-fields = dict(subject=subject, attestation_type=1, fingerprint_alg="sha3-384",
-              fingerprint=fp, schema_id=bytes(32), cosig_key_version=2)
-to_cosign = attestation_cosig_preimage(fork_digest=fork, sender=sender, nonce=nonce, **fields)
-payload = encode_attestation_payload(cosignature=slh_dsa_sign(to_cosign), **fields)
-```
+`fingerprint_file`, `encode_attestation_payload` and `attestation_cosig_preimage` encode the
+payload and the bytes the co-signature covers, byte for byte as the node does (the test
+vectors are shared with `crates/pqc-types`); `long_term_attestation_tx` above uses them. **The
+default is the long-lived profile**: a fingerprint of 384 bits or more (`sha3-384`, `sha-384`,
+`sha3-512`, `sha-512`) and a payload that carries an SLH-DSA co-signature.
 
 `encode_attestation_payload` refuses a 32-byte hash. The short attestation of the chain
 (`attestation_create`, a 256-bit hash and one signature) has its own encoder,
@@ -136,10 +220,11 @@ Malformed arguments raise `ValueError` before any request is made.
 ## Tests
 
 ```bash
-pip install pytest
-pytest sdk/python/tests
+pip install -e "sdk/python[sign,test]"
+pytest sdk/python/tests     # offline; without the sign extra the signing tests are skipped
 ```
 
 ## License
 
-Apache-2.0
+Apache-2.0. The optional `slh-dsa` dependency is LGPL-3.0-or-later: it is installed as a
+separate package and imported unmodified.

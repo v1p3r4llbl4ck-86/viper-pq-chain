@@ -233,6 +233,7 @@ pub(super) fn mempool_error_code(err: &MempoolError) -> (&'static str, StatusCod
         MempoolError::TransferExceedsBalance { .. } => {
             ("BALANCE_INSUFFICIENT", StatusCode::BAD_REQUEST)
         }
+        MempoolError::KeyPayloadInvalid(_) => ("INVALID_PAYLOAD", StatusCode::BAD_REQUEST),
     }
 }
 
