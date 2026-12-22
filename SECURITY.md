@@ -31,7 +31,20 @@ This is best effort from a single maintainer:
   Advisories) once a fix is out, crediting you if you wish. If we go silent
   for 90 days after your report, you are free to disclose.
 
-There is **no bug bounty** and no paid programme.
+## Recognition programme (bug bounty without money, for now)
+
+There is **no paid reward** today. A valid report is credited in the advisory and in
+[audit/HALL-OF-FAME.md](audit/HALL-OF-FAME.md), with its severity:
+
+| Severity | Examples |
+|---|---|
+| Critical | two conflicting blocks final with at most f faulty validators; value created, moved or burned outside the rules; a forged proof that verifies; remote code execution on a node |
+| High | a remote peer or API client stops a node or the network; a validator punished without fault; a key or keystore secret exposed |
+| Medium | a check that can be skipped without a direct loss (rate limit, admission rule); a wrong answer from a verifier that a careful user would notice |
+| Low | information leaks, hardening, documentation that promises more than the code does |
+
+If paid rewards start, they will be announced in this section with their amounts before they
+apply; nothing here promises one.
 
 ## Scope
 
@@ -52,4 +65,4 @@ We will not take action against anyone who reports in good faith, avoids
 harm to the network and to other people's data, and gives us a reasonable
 chance to fix before disclosing.
 
-Last updated: 2026-11-30
+Last updated: 2026-12-22

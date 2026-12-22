@@ -55,6 +55,7 @@ Runtime router (`pqcd devnet-serve`), always on:
 | GET | `/v1/light-client/attestations/latest` | the most recent header signed by a quorum of its sync committee, with the signatures (node runtime only; from v0.20.0) |
 | GET | `/v1/light-client/attestations/{height}` | the sync-committee signatures the node holds for the header at `height`, quorum or not (last 128 heights) |
 | GET | `/v/{attestation_id}` | HTML: the verification page a printed QR opens ([specs/print-qr.md](specs/print-qr.md)) (node runtime only) |
+| GET | `/explorer` | HTML: the block explorer of this node (ADR-102): blocks, transactions, accounts, attestations, validators, proposals, read from `/v1/*` here (node runtime only) |
 | GET | `/v1/proofs/{anchor_id}` | proof anchor (`anchor_id` = tx hash hex) |
 | GET | `/v1/validators` | validator set with `peer_id_hex` and the release declaration (`release_*`, TASK-271) |
 | GET | `/v1/validators/{address}` | one validator, with its release declaration |

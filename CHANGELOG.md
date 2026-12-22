@@ -8,6 +8,25 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.32.0 — a block explorer in every node; an audit request and a recognition programme (TASK-274, ADR-102) (2026-12-22)
+
+No rule change: the network rules stay at version 12.
+
+- **Added — the block explorer, `GET /explorer` (ADR-102, point 2 of the plan against the gaps).**
+  Every node with the public API serves one self-contained page: network numbers (height, rules
+  version, validators, base fee, epoch, protected mode), latest blocks and transactions, a block
+  with its transactions and commit signatures, a transaction with what it does (a transfer shows
+  recipient and amount, other payloads are decoded from CBOR), an account with its balance, keys,
+  transactions and attestations, an attestation with its verification page, the validators with
+  their declared release, governance proposals and votes. Search by height or by a 64-hex
+  identifier; Italian or English from the browser. It reads only `/v1/*` of the node that serves
+  it, under a content security policy that pins its script and style by hash, and never parses
+  chain data as HTML. On the test network: `https://pqchain.agwswebconsulting.it/explorer`.
+- **Added — `audit/REQUEST-FOR-AUDIT.md`**: what an audit firm needs to quote and start (scope by
+  priority with sizes, what is already checked, known limits, how to build, what we expect back).
+- **Changed — `SECURITY.md` has a recognition programme**: severities and credit in
+  `audit/HALL-OF-FAME.md`; no paid reward today, and none without an announcement first.
+
 ### 0.31.0 — the rules of consensus and governance, checked by machine (TASK-273, ADR-101) (2026-12-21)
 
 No rule change: the network rules stay at version 12.

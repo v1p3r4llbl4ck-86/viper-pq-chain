@@ -1,12 +1,16 @@
 # Audit entry point
 
 No external cryptographic or protocol audit has been completed yet. This
-directory is the entry point for one.
+directory is the entry point for one: start with
+[REQUEST-FOR-AUDIT.md](REQUEST-FOR-AUDIT.md) (scope by priority, sizes, what is already checked,
+how to build, what we expect back).
 
 - Scope, assets and threat assumptions: [specs/audit-scope.md](../specs/audit-scope.md) and
   [specs/threat-model.md](../specs/threat-model.md).
 - Consensus starter kit for auditors, including the Quint model:
   [specs/bft_consensus_README.md](../specs/bft_consensus_README.md), `specs/bft_consensus.qnt`.
+- Machine checks (Kani, Quint, Apalache) and what they found:
+  [specs/formal-verification.md](../specs/formal-verification.md), run with `scripts/formal.sh`.
 - Validator accountability in force (equivocation evidence, removal, penalty, known weaknesses):
   [specs/validator-accountability.md](../specs/validator-accountability.md).
 - Cryptographic conformance evidence: `tests/acvp/` (ACVP vectors) exercised by
