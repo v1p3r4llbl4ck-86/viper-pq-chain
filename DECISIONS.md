@@ -5465,3 +5465,98 @@ work: a 0.35 node learns 0.34 peers through Identify and dials them from its boo
 - A node reaches the network through any peer it has met before, not only its bootstrap list.
 - Restarting a node no longer hands the choice of its peers to whoever answers first.
 - One more file in the data directory; deleting it is safe (the book is rebuilt).
+
+## ADR-107 - A Light Client That Follows The Validator Set
+
+**Date:** 2026-12-23 · **Status:** Accepted · Point 7 of the plan against the gaps · No rule change, no wire-format change (new read-only HTTP routes only).
+
+### Context
+
+A verifier could check a block against a validator set it already held (`viper-evidence`,
+`pqc-light-client::verify_quorum`), and an evidence file walks from the genesis set to the set
+that signed one block. Nothing kept that walk: every check started again from the genesis, and a
+client that wanted to know "is this the head of the chain" had to fetch an evidence file built for
+some attestation, or run a node (KNOWN-ISSUES D-06). Tendermint-style light clients keep a
+*trusted state* (height, header hash, validator set) and move it forward by verifying headers.
+
+What the chain commits to, as of rules version 12:
+
+- A header does **not** carry a hash of the next validator set (`BlockHeader` has no such field;
+  adding one is a `header_version` bump, a rule change).
+- The `state_root` of block `H` is the root of the state *after* `H`, and that state holds every
+  validator record (category `0x07`) and, from rules version 5, every classical key
+  (category `0x12`). A range witness over a whole category (`state_category_witness`) proves the
+  list complete: nothing hidden, nothing added.
+- The set that signs block `H + 1` is the active set of the state after `H`. That is the rule
+  `viper-evidence` applies and that the G-09 snapshot proofs, checked by every node that starts
+  from a snapshot of `viper-testnet-7`, rely on.
+- Each node already keeps the list of blocks after which the active set (operator, consensus key,
+  classical key) changed, with the validator records and the witness of that block's state
+  (the evidence index of ADR-080, also used by the snapshot proofs of G-09).
+
+So the next validator set is provable from what is committed: a block signed by the set in force
+whose state root commits, through a category witness, to the complete new set. No consensus or
+header change is needed.
+
+### Decision
+
+1. **Sequential verification across every set change, no skipping.** The client trusts
+   `(height, block hash, state root, set in force for the next block, rules schedule, fork
+   digest)`. It moves forward only by:
+   - a **handoff**: a block above the trusted height, signed by more than two thirds of the
+     trusted set (the commit rule of the node: distinct signers of the set, ML-DSA-65 until rules
+     version 5, the composite ML-DSA-65 + ECDSA P-384 with the classical key proven in the same
+     state from version 6, the precommit preimage with its round from version 3, either preimage
+     below), whose state root commits to a complete validator list whose active set differs;
+     the new set becomes the trusted one;
+   - a **head**: the tip block signed by the trusted set, with the validator list of its state;
+     if that list's active set differs, the tip is a handoff and is taken as one.
+   A header signed by a set that is no longer in force is refused (its signers are not in the
+   trusted set, or not enough of them are). The check is the node's own code path, shared with
+   `viper-evidence::verify_finalized_block` (now built on the same two step functions), not a
+   second implementation of the cryptography.
+2. **No skipping mode with the one-third trust level.** The skipping rule of Tendermint (accept
+   a far header if more than a third of a trusted set signed it, within a trusting period) rests
+   on slashing within an unbonding period that the light client can measure. Here the client
+   would have to read a time from headers whose timestamp is not checked against a clock by
+   anyone it trusts, the unbonding period changed at rules version 7, and the number of set
+   changes is small (seven on `viper-testnet-7` in 37 000 blocks): sequential verification costs
+   one block and one validator list per change. Skipping can come later as its own decision.
+3. **The rules schedule** is the one compiled in for a known network (`viper_evidence::networks`),
+   extended by the schedule the node declares when the node knows more upgrades, as evidence
+   files are; the two must agree on every upgrade both list. The trusted state pins the schedule
+   it was built with; a node that declares a different past is refused.
+4. **Trust points:** the network's genesis file, a state file the client saved, or `height:hash`
+   of a block after which the set changed (the node serves the validator list of that block's
+   state). A `height:hash` elsewhere is refused: the node keeps validator lists only at change
+   heights and at the tip, and a list from a later block does not bind to an earlier hash
+   without walking every header between them.
+5. **Node routes** (read-only, no state change): `GET /v1/light/network` (the anchor: chain id,
+   fork version, genesis validators, rules schedule), `GET /v1/light/handoffs?after=H&limit=N`
+   (changes above `H`, oldest first, at most 32 per page, with the blocks' commit signatures and
+   the validator lists), `GET /v1/light/tip` (the tip block with its commit signatures and the
+   validator list of its state, one view under the state lock, limited per IP like evidence),
+   `GET /v1/light/blocks/{height}` (a block with its commit signatures). A client in front of a
+   0.35 node falls back to `GET /v1/evidence/{attestation_id}` of any attestation, which carries
+   the same handoffs, the tip and its validator list.
+6. **CLI:** `pqcd light sync --node URL --trust <genesis file | height:hash> [--state FILE]`
+   follows to the tip, prints every change it crossed and saves the state (written to a
+   temporary file and renamed); `pqcd light verify-tx <hash>` checks that a transaction is
+   listed in a block finalized by the set the light state holds for that height.
+7. **What is not checked, as for evidence files (KNOWN-ISSUES R-26 (b)):** from rules version 11
+   a vote counts only with a valid release declaration; the client counts every active signer.
+   A header it accepts still carries the signatures of more than two thirds of all active
+   validators.
+
+### Consequences
+
+- A client keeps a few kilobytes (the set and the history of sets since its trust point) and
+  verifies the head in one request after the first sync.
+- The client trusts the node to list every change. A node that leaves one out can only make the
+  client check later blocks against an older set: those blocks must then carry the signatures of
+  more than two thirds of that older set, and the validator list of the tip, which the tip's
+  signatures bind, shows the set in force. The trust limit is the one evidence files already
+  state (`viper_evidence::TRUST_LIMITS`): a quorum of the keys of a past set could sign another
+  history.
+- No change to blocks, votes, state or peer protocols: 0.35 and 0.36 nodes interoperate; the
+  new routes exist only on 0.36 nodes, and the client works against 0.35 nodes through evidence.

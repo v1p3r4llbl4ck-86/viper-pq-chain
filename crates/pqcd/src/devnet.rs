@@ -2488,6 +2488,14 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
         .route("/v1/blocks/{height}", get(handle_block))
         .route("/v1/attestations/{id}", get(handle_attestation))
         .route("/v1/evidence/{attestation_id}", get(handle_evidence))
+        // Light client that follows the validator set (ADR-107).
+        .route("/v1/light/network", get(light_api::handle_light_network))
+        .route("/v1/light/handoffs", get(light_api::handle_light_handoffs))
+        .route("/v1/light/tip", get(light_api::handle_light_tip))
+        .route(
+            "/v1/light/blocks/{height}",
+            get(light_api::handle_light_block),
+        )
         .route(
             "/v1/light-client/attestations/latest",
             get(handle_light_client_attestation_latest),
@@ -2581,6 +2589,7 @@ async fn handle_peers() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({ "count": peers.len(), "peers": peers }))
 }
 
+mod light_api;
 mod read_api;
 use read_api::{
     handle_account_attestations, handle_account_nonce, handle_algorithm_get,

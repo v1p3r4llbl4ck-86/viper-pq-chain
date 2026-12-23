@@ -3969,7 +3969,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-consensus"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ciborium",
  "criterion",
@@ -3990,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-crypto"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "bech32",
  "criterion",
@@ -4011,7 +4011,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-hsm"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "cryptoki",
@@ -4027,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-keystore"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4048,7 +4048,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-light-client"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ciborium",
  "hex",
@@ -4057,7 +4057,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-mempool"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "hex",
  "pqc-crypto",
@@ -4070,7 +4070,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-p2p"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -4091,7 +4091,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-state"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ciborium",
  "pqc-crypto",
@@ -4105,7 +4105,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-tsa"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "p256",
  "p384",
@@ -4117,7 +4117,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-tx"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ciborium",
  "hex",
@@ -4131,7 +4131,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-types"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ciborium",
  "hex",
@@ -4144,7 +4144,7 @@ dependencies = [
 
 [[package]]
 name = "pqcd"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -5944,7 +5944,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viper-archival-sidecar"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5969,7 +5969,7 @@ dependencies = [
 
 [[package]]
 name = "viper-evidence"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "ciborium",
  "hex",
@@ -5987,7 +5987,7 @@ dependencies = [
 
 [[package]]
 name = "viper-evidence-wasm"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.2",
@@ -5997,7 +5997,7 @@ dependencies = [
 
 [[package]]
 name = "viper-export"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -6026,7 +6026,7 @@ dependencies = [
 
 [[package]]
 name = "viper-trustlist"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "p256",

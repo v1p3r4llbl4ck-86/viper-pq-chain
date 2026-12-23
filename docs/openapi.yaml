@@ -35,7 +35,7 @@ tags:
   - name: Validators
     description: Validator set queries
   - name: Light client
-    description: Headers signed by the sync committee (SPEC-LIGHT-CLIENT-001)
+    description: Headers signed by the sync committee (SPEC-LIGHT-CLIENT-001) and the routes a light client follows the validator set with (ADR-107)
   - name: Attestations
     description: Lookup of finalized attestations by id (the on-chain layer beneath /api/credentials)
   - name: Proofs
@@ -735,6 +735,122 @@ paths:
                 $ref: "#/components/schemas/LightClientAttestation"
         "404":
           description: Nothing is kept for this height
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/light/network:
+    get:
+      tags: [Light client]
+      summary: The network a light client follows
+      description: >
+        Chain id, fork version, genesis validators and rules schedule of
+        this node (ADR-107, specs/light-client.md). A client compares it
+        with the genesis it trusts. Node runtime only.
+      operationId: getLightNetwork
+      responses:
+        "200":
+          description: The network anchor (as in an evidence file)
+          content:
+            application/json:
+              schema:
+                type: object
+        "503":
+          description: This network has no genesis validator set
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/light/handoffs:
+    get:
+      tags: [Light client]
+      summary: Validator-set changes above a height
+      description: >
+        `viper-light-handoffs-v1`: the blocks after which the active
+        validator set changed, above `after`, oldest first, each with its
+        commit signatures and the complete validator list of its state
+        with the witness to its state root. Node runtime only.
+      operationId: getLightHandoffs
+      parameters:
+        - name: after
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 32, default: 32 }
+      responses:
+        "200":
+          description: "`{format, index_height, handoffs, more}`"
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid `after` or `limit`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The validator-set index of this node does not reach back to genesis
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/light/tip:
+    get:
+      tags: [Light client]
+      summary: The tip block and the validator list of its state
+      description: >
+        `viper-light-tip-v1`: the tip block with its commit signatures and
+        the complete validator list of the state after it, one view under
+        the state lock. Shares the per-IP rate limit of `POST /v1/txs`.
+        Node runtime only.
+      operationId: getLightTip
+      responses:
+        "200":
+          description: "`{format, block, validators}`"
+          content:
+            application/json:
+              schema:
+                type: object
+        "429":
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: No block committed yet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/light/blocks/{height}:
+    get:
+      tags: [Light client]
+      summary: A block with its commit signatures
+      description: >
+        The block at `height` in the form evidence files carry it, commit
+        signatures included. Node runtime only.
+      operationId: getLightBlock
+      parameters:
+        - name: height
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: The block
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          description: No such block in this node's chain store
           content:
             application/json:
               schema:

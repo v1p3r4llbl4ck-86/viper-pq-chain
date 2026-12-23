@@ -2183,25 +2183,110 @@ fn check_attestation_matches_tx(
     }
     Ok(())
 }
-
-/// A block proven final from a genesis: what [`verify_finalized_block`]
-/// gives back.
+/// A block proven final: what [`verify_finalized_block`] and the light-client
+/// steps ([`verify_block_by`], [`verify_handoff_by`]) give back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalizedBlock {
     pub height: u64,
     pub hash: [u8; 32],
     pub state_root: [u8; 32],
+    /// The rules version the block states (and that is in force at its
+    /// height under the schedule it was checked with).
+    pub rules_version: u16,
+    /// How many commit signatures of the set verified.
+    pub signed_by: usize,
     /// The validator set that finalized the block: the one in force at its
     /// height, before the block's own changes.
     pub signers: SignerSet,
 }
 
-/// An active validator set as commit signatures are checked against it,
-/// comparable and nothing more: a node seeding its evidence index from a
-/// snapshot proof (G-09) asks whether the set after the snapshot block
-/// differs from the set that finalized it.
+/// An active validator set as commit signatures are checked against it. A
+/// node seeding its evidence index from a snapshot proof (G-09) compares two
+/// of them; a light client keeps one between runs ([`SignerSet::members`],
+/// [`SignerSet::from_members`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignerSet(ValidatorSet);
+
+/// One member of a [`SignerSet`], in the form a light client saves.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SignerEntry {
+    /// Operator address (32 bytes).
+    pub address: crate::HexBytes,
+    /// Algorithm of the consensus key (2 = ML-DSA-65).
+    pub consensus_alg_id: u16,
+    pub consensus_pk: crate::HexBytes,
+    /// The registered classical key (ECDSA P-384, 97 bytes): the second
+    /// half of the composite commit signature from rules version 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classical_pk: Option<crate::HexBytes>,
+}
+
+impl SignerSet {
+    /// Number of active validators.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Number of commit signatures that finalize a block under this set.
+    pub fn quorum(&self) -> usize {
+        quorum_size(self.0.len())
+    }
+
+    /// The members, ascending by address.
+    pub fn members(&self) -> Vec<SignerEntry> {
+        self.0
+            .iter()
+            .map(|(address, (alg, pk, classical))| SignerEntry {
+                address: address.as_slice().into(),
+                consensus_alg_id: *alg,
+                consensus_pk: pk.as_slice().into(),
+                classical_pk: classical.as_deref().map(Into::into),
+            })
+            .collect()
+    }
+
+    /// A set from saved members. Only for members the caller already
+    /// trusts (its own saved state): nothing here is proven.
+    pub fn from_members(members: &[SignerEntry]) -> Result<Self, String> {
+        let mut set = ValidatorSet::new();
+        for member in members {
+            if member.address.0.len() != 32 {
+                return Err(format!(
+                    "validator address {} is not 32 bytes",
+                    member.address.to_hex()
+                ));
+            }
+            if member.consensus_pk.0.is_empty() {
+                return Err(format!(
+                    "validator {} has no consensus key",
+                    member.address.to_hex()
+                ));
+            }
+            let previous = set.insert(
+                member.address.0.clone(),
+                (
+                    member.consensus_alg_id,
+                    member.consensus_pk.0.clone(),
+                    member.classical_pk.as_ref().map(|k| k.0.clone()),
+                ),
+            );
+            if previous.is_some() {
+                return Err(format!(
+                    "validator {} is listed twice",
+                    member.address.to_hex()
+                ));
+            }
+        }
+        if set.is_empty() {
+            return Err("the validator set is empty".into());
+        }
+        Ok(Self(set))
+    }
+}
 
 /// The active set the validator records of `proof` give, checked against
 /// `state_root` (the state of block `height`).
@@ -2220,6 +2305,135 @@ pub fn validator_set_of(
     .map(SignerSet)
 }
 
+/// What a light client needs to know of a network besides a validator set:
+/// the fork digest that scopes every signature and the rules schedule that
+/// says which signatures a block must carry. Derived from a
+/// [`NetworkAnchor`] by [`light_network`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LightNetwork {
+    pub chain_id: String,
+    pub fork_digest: [u8; 4],
+    /// Rules upgrades, oldest first: the anchor's, or the ones this build
+    /// knows for the network when it knows more.
+    pub schedule: Vec<RulesUpgrade>,
+}
+
+/// The network of `anchor` and its genesis validator set, as
+/// [`verify_finalized_block`] starts from them: the anchor checked, its
+/// rules schedule checked, the fork digest derived from the genesis
+/// validators and, for a network this build knows, compared with the
+/// compiled one; the compiled schedule taken when it lists more upgrades.
+/// Whether the two schedules agree where both list an upgrade is for the
+/// caller to require (`verify` does for evidence files).
+pub fn light_network(anchor: &NetworkAnchor) -> Result<(LightNetwork, SignerSet), VerifyError> {
+    let genesis_set = check_anchor(anchor)?;
+    check_schedule(&anchor.rules_schedule)?;
+    let genesis_root = hashing::genesis_validators_root(&anchor.genesis_validators);
+    let fork_digest = hashing::fork_digest(anchor.fork_version, &genesis_root);
+    let mut schedule: Vec<RulesUpgrade> = anchor.rules_schedule.clone();
+    if let Some(network) = known_network(&anchor.chain_id) {
+        ensure(
+            network.fork_digest == fork_digest,
+            Check::NetworkKnown,
+            || {
+                format!(
+                    "the genesis validators give fork digest {}, {} has {}",
+                    hex::encode(fork_digest),
+                    network.chain_id,
+                    hex::encode(network.fork_digest)
+                )
+            },
+        )?;
+        let compiled: Vec<RulesUpgrade> = network
+            .rules_schedule
+            .iter()
+            .map(|&(rules_version, activation_height)| RulesUpgrade {
+                rules_version,
+                activation_height,
+            })
+            .collect();
+        if compiled.len() > schedule.len() {
+            schedule = compiled;
+        }
+    }
+    Ok((
+        LightNetwork {
+            chain_id: anchor.chain_id.clone(),
+            fork_digest,
+            schedule,
+        },
+        SignerSet(genesis_set),
+    ))
+}
+
+/// Is `block` finalized by `set`? Header consistency (sizes, `tx_root`,
+/// `header_version` equal to the rules version in force at its height) and
+/// the commit quorum of the node: more than two thirds of `set`, each
+/// signer distinct and in the set, each signature valid under the rules of
+/// the block's version (composite from version 6, precommit preimage from
+/// version 3). Nothing about the block's own state: see
+/// [`verify_handoff_by`] for the set it leads to.
+pub fn verify_block_by(
+    network: &LightNetwork,
+    set: &SignerSet,
+    block: &EvidenceBlock,
+) -> Result<FinalizedBlock, VerifyError> {
+    finalized_by(network, set, block, Check::StateHeader, Check::StateQuorum)
+}
+
+fn finalized_by(
+    network: &LightNetwork,
+    set: &SignerSet,
+    block: &EvidenceBlock,
+    header_check: Check,
+    quorum_check: Check,
+) -> Result<FinalizedBlock, VerifyError> {
+    let checked = check_header(block, &network.schedule, header_check)?;
+    let signers = check_quorum(block, &checked, &set.0, &network.fork_digest, quorum_check)?;
+    Ok(FinalizedBlock {
+        height: checked.height,
+        hash: checked.hash,
+        state_root: checked.state_root,
+        rules_version: checked.rules_version,
+        signed_by: signers.len(),
+        signers: set.clone(),
+    })
+}
+
+/// One validator-set change: `handoff.block` finalized by `set` (as in
+/// [`verify_block_by`]), and its state root committing to a complete list of
+/// validator records whose active set (keys included) is not `set`. Returns
+/// the block and the new set, the one in force from the next block on.
+pub fn verify_handoff_by(
+    network: &LightNetwork,
+    set: &SignerSet,
+    handoff: &crate::types::Handoff,
+) -> Result<(FinalizedBlock, SignerSet), VerifyError> {
+    let finalized = finalized_by(
+        network,
+        set,
+        &handoff.block,
+        Check::HandoffsHeader,
+        Check::HandoffsQuorum,
+    )?;
+    let new_set = check_validator_set_proof(
+        &handoff.validators,
+        &finalized.state_root,
+        finalized.height,
+        Check::HandoffsWitness,
+        Check::HandoffsRecords,
+    )?;
+    // As in `verify`: an entry that changes nothing is not a handoff, and an
+    // evidence file built from it would not verify.
+    ensure(new_set != set.0, Check::HandoffsChange, || {
+        format!(
+            "the change at block {} leaves the validator set as it was",
+            finalized.height
+        )
+    })?;
+    Ok((finalized, SignerSet(new_set)))
+}
+
 /// Is `block` final on the network of `anchor`? The same chain of trust as
 /// [`verify`], without an attestation at the end: the genesis validators of
 /// the anchor, every validator-set change in `handoffs` finalized by the set
@@ -2235,81 +2449,20 @@ pub fn verify_finalized_block(
     handoffs: &[crate::types::Handoff],
     block: &EvidenceBlock,
 ) -> Result<FinalizedBlock, VerifyError> {
-    let genesis_set = check_anchor(anchor)?;
-    check_schedule(&anchor.rules_schedule)?;
-    let genesis_root = hashing::genesis_validators_root(&anchor.genesis_validators);
-    let fork_digest = hashing::fork_digest(anchor.fork_version, &genesis_root);
-    // The upgrades this build knows for the network, when the anchor lists
-    // fewer of them (as in `verify`).
-    let mut schedule: Vec<RulesUpgrade> = anchor.rules_schedule.clone();
-    if let Some(network) = known_network(&anchor.chain_id) {
-        ensure(
-            network.fork_digest == fork_digest,
-            Check::NetworkKnown,
-            || {
-                format!(
-                    "the genesis validators give fork digest {}, {} has {}",
-                    hex::encode(fork_digest),
-                    network.chain_id,
-                    hex::encode(network.fork_digest)
-                )
-            },
-        )?;
-        if network.rules_schedule.len() > schedule.len() {
-            schedule = network
-                .rules_schedule
-                .iter()
-                .map(|&(rules_version, activation_height)| RulesUpgrade {
-                    rules_version,
-                    activation_height,
-                })
-                .collect();
-        }
-    }
+    let (network, mut set) = light_network(anchor)?;
     let target = block.header.height;
-    let mut history: Vec<(u64, ValidatorSet)> = vec![(0, genesis_set)];
+    let mut previous_height = 0u64;
     for handoff in handoffs {
         let height = handoff.block.header.height;
-        let (previous_height, set) = history
-            .last()
-            .ok_or_else(|| VerifyError::new(Check::HandoffsOrder, "empty history"))?;
-        ensure(height > *previous_height, Check::HandoffsOrder, || {
+        ensure(height > previous_height, Check::HandoffsOrder, || {
             format!("the change at block {height} is listed after block {previous_height}")
         })?;
         ensure(height < target, Check::HandoffsOrder, || {
             format!("the change at block {height} is not before block {target}")
         })?;
-        let checked = check_header(&handoff.block, &schedule, Check::HandoffsHeader)?;
-        check_quorum(
-            &handoff.block,
-            &checked,
-            set,
-            &fork_digest,
-            Check::HandoffsQuorum,
-        )?;
-        let new_set = check_validator_set_proof(
-            &handoff.validators,
-            &checked.state_root,
-            height,
-            Check::HandoffsWitness,
-            Check::HandoffsRecords,
-        )?;
-        // As in `verify`: an entry that changes nothing is not a handoff,
-        // and an evidence file built from it would not verify.
-        ensure(&new_set != set, Check::HandoffsChange, || {
-            format!("the change at block {height} leaves the validator set as it was")
-        })?;
-        history.push((height, new_set));
+        let (_, new_set) = verify_handoff_by(&network, &set, handoff)?;
+        set = new_set;
+        previous_height = height;
     }
-    let checked = check_header(block, &schedule, Check::StateHeader)?;
-    let (_, set) = history
-        .last()
-        .ok_or_else(|| VerifyError::new(Check::HandoffsOrder, "empty history"))?;
-    check_quorum(block, &checked, set, &fork_digest, Check::StateQuorum)?;
-    Ok(FinalizedBlock {
-        height: checked.height,
-        hash: checked.hash,
-        state_root: checked.state_root,
-        signers: SignerSet(set.clone()),
-    })
+    verify_block_by(&network, &set, block)
 }

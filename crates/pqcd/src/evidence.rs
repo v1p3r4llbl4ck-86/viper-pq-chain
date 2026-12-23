@@ -29,8 +29,8 @@ use pqc_tx::{codec::encode_tx, compute_tx_hash, validate::FeeParams};
 use pqc_types::{account::Address, attestation::AttestationId, block::BlockHash};
 use viper_evidence::{
     AccountEntry, AccountProof, AttestationEntry, AttestationProof, Evidence, EvidenceBlock,
-    GenesisValidator, Handoff, Inclusion, NetworkAnchor, RulesUpgrade, StateAtTip, EVIDENCE_FORMAT,
-    EVIDENCE_FORMAT_V2,
+    GenesisValidator, Handoff, Inclusion, NetworkAnchor, RulesUpgrade, StateAtTip,
+    ValidatorSetProof, EVIDENCE_FORMAT, EVIDENCE_FORMAT_V2,
 };
 
 use crate::node::{
@@ -877,4 +877,76 @@ pub fn build_evidence(
         object_proof: None,
         anchors: None,
     })
+}
+
+/// The validator-set changes above `after`, oldest first, at most `limit`,
+/// as a light client follows them (ADR-107): each with its block (commit
+/// signatures included) and the validator records of its state. The second
+/// value says whether more changes follow. Unavailable when the index does
+/// not reach back to genesis: a list with a hole would make a client check
+/// later blocks against a set no longer in force.
+pub fn handoffs_after(
+    disk: &RocksDbChainStore,
+    index: &ValidatorSetIndex,
+    after: u64,
+    limit: usize,
+) -> std::result::Result<(Vec<Handoff>, bool), EvidenceError> {
+    index
+        .covers(index.last_height())
+        .map_err(EvidenceError::Unavailable)?;
+    let stored: Vec<StoredHandoff> = index
+        .handoffs()
+        .map_err(|e| EvidenceError::Inconsistent(format!("reading the index: {e:#}")))?
+        .into_iter()
+        .filter(|stored| stored.height > after)
+        .collect();
+    let more = stored.len() > limit;
+    let mut handoffs = Vec::with_capacity(stored.len().min(limit));
+    for stored in stored.into_iter().take(limit) {
+        handoffs.push(handoff_of(disk, stored)?);
+    }
+    Ok((handoffs, more))
+}
+
+/// The tip block with its commit signatures and the validator records of
+/// the state after it, checked against its state root (ADR-107). The caller
+/// holds the state lock, so state and chain store are one view.
+pub fn light_tip(
+    state: &StateStore,
+    disk: &RocksDbChainStore,
+) -> std::result::Result<(EvidenceBlock, ValidatorSetProof), EvidenceError> {
+    let tip = state.block_height();
+    if tip == 0 {
+        return Err(EvidenceError::Unavailable(
+            "no block has been committed yet".to_string(),
+        ));
+    }
+    if disk.height() != tip {
+        return Err(EvidenceError::Inconsistent(format!(
+            "the state is at height {tip}, the chain store at {}",
+            disk.height()
+        )));
+    }
+    let tip_block = stored_block(disk, tip, "the tip")?;
+    let root = tip_block.block.header.state_root.0;
+    let validators = validator_set_proof(state, &root).map_err(|e| {
+        EvidenceError::Inconsistent(format!(
+            "the validator witness does not match the state root of block {tip}: {e:#}"
+        ))
+    })?;
+    Ok((EvidenceBlock::from(&tip_block.block), validators))
+}
+
+/// A block with its commit signatures, in the form evidence files carry.
+pub fn light_block(
+    disk: &RocksDbChainStore,
+    height: u64,
+) -> std::result::Result<EvidenceBlock, EvidenceError> {
+    match disk.read_stored_block_at_height(height) {
+        Ok(Some(stored)) => Ok(EvidenceBlock::from(&stored.block)),
+        Ok(None) => Err(EvidenceError::NotFound),
+        Err(e) => Err(EvidenceError::Inconsistent(format!(
+            "block {height} could not be read: {e}"
+        ))),
+    }
 }

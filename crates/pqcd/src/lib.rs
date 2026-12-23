@@ -19,6 +19,7 @@ pub mod equivocation;
 pub mod evidence;
 pub mod hybrid;
 pub mod keystore;
+pub mod light;
 pub mod list_index;
 pub mod log_metrics;
 pub mod node;

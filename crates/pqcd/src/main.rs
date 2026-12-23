@@ -31,6 +31,8 @@
 //!   node outside the chain (OpenTimestamps, RFC 3161), by hand (ADR-081)
 //! - `pqcd lists reindex <node-config.json>` — rebuild the list index behind `GET /v1/txs` and
 //!   `GET /v1/attestations` from the stored blocks, node stopped
+//! - `pqcd light sync --node <url> [--trust <genesis.json | height:hash>] [--state <file>]` /
+//!   `light verify-tx <hash>` — a light client that follows the validator set (ADR-107)
 //! - `pqcd evidence reindex <node-config.json>` — rebuild the validator-set history index
 //!   of a stopped node (needed once on a node whose chain data predates the index)
 //! - `pqcd renew scan <dir|file>... --out <package>` / `renew anchor <package> --wallet <keystore> --node <url>` /
@@ -175,6 +177,7 @@ async fn main() -> Result<()> {
         },
         Some("batch") => cmd_batch(&args).await,
         Some("evidence") => cli::evidence::cmd_evidence(&args).await,
+        Some("light") => cli::light::cmd_light(&args).await,
         Some("imprint") => cli::imprint::cmd_imprint(&args),
         Some("lists") => cli::lists::cmd_lists(&args),
         Some("renew") => cli::renew::cmd_renew(&args).await,
@@ -228,7 +231,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some(cmd) => bail!(
-            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, export, faucet-serve, fork-digest, gui, keygen, keystore, lists, migrate-store, peer-id, print, release, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
+            "unknown command: {cmd}. Available: anchor, api-serve, bootstrap, ceremony, cold-storage-export, cold-storage-import, devnet-serve, evidence, export, faucet-serve, fork-digest, gui, keygen, keystore, light, lists, migrate-store, peer-id, print, release, renew, snapshot-export, snapshot-import, snapshot-prune, status, validate-tx, version, wallet"
         ),
     }
 }

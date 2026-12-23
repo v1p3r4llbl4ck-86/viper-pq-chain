@@ -14,6 +14,7 @@ pub mod faucet;
 pub mod gui;
 pub mod imprint;
 pub mod keygen;
+pub mod light;
 pub mod lists;
 pub mod peer;
 pub mod print;

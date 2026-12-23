@@ -8,6 +8,31 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.36.0 — a light client that follows the validator set (TASK-279, ADR-107) (2026-12-23)
+
+No rule change: the network rules stay at version 12. No change on the wire: blocks, votes and
+peer protocols are those of 0.35; mixed 0.35 / 0.36 networks work. The new HTTP routes exist only
+on 0.36 nodes, and the light client also works against 0.35 nodes through their evidence files.
+
+- **Added — `pqcd light sync --node <url> --trust <genesis.json | height:hash> [--state <file>]`**:
+  follows the chain from a trust point to the tip, one validator-set change at a time (a block
+  signed by more than two thirds of the set in force whose state root commits to the complete new
+  set), prints every change it crosses (validators joined, left, consensus key rotated, classical
+  key registered) and saves the light state (`viper-light-state-v1`). Every rules version is
+  checked as the node checks it (ML-DSA-65, the composite with ECDSA P-384 from version 6, the
+  precommit preimage from version 3).
+- **Added — `pqcd light verify-tx <hash>`**: the transaction is listed in a block finalized by the
+  set the light state holds for that block. `pqcd light show` prints the state.
+- **Added — routes** `GET /v1/light/network`, `/v1/light/handoffs?after=H&limit=N`,
+  `/v1/light/tip` (limited per IP like `/v1/evidence`), `/v1/light/blocks/{height}`
+  (`specs/light-client.md` §5).
+- **Added — `pqcd::light`** (`TrustedState`, `apply_handoff`, `verify_and_update`,
+  `LightClient`) and, in `viper-evidence`, the step functions `light_network`,
+  `verify_block_by`, `verify_handoff_by`; `verify_finalized_block` is now built on them
+  (behaviour unchanged). `FinalizedBlock` carries `rules_version` and `signed_by`; `SignerSet`
+  gains `len`, `quorum`, `members` and `from_members`.
+- **Docs** — ADR-107, `specs/light-client.md`, KNOWN-ISSUES D-06 closed with its limits.
+
 ### 0.35.0 — finding and keeping peers (TASK-278, ADR-106) (2026-12-23)
 
 No rule change: the network rules stay at version 12. No change on the wire for the protocols

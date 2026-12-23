@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-7` (release v0.35.0, TEST network)
+## Now — `viper-testnet-7` (release v0.36.0, TEST network)
 
 `viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
 the last network born from a new genesis because of an incompatible release. v0.5.0 is not
@@ -191,9 +191,10 @@ Open items with a reference; none is scheduled.
   `CommitSigner` trait in `pqc-hsm`; automatic key rotation follows,
   not precedes, the HSM.
 - **Light client that follows the validator set** (SPEC-LIGHT-CLIENT-001,
-  ADR-068, D-06): since v0.20.0 every node serves the signed headers with
-  their quorum; a client that tracks committee changes by itself is still
-  to write.
+  ADR-068, D-06): done in 0.36.0 (ADR-107, `specs/light-client.md`):
+  `pqcd light sync` follows every validator-set change from the genesis or
+  a checkpoint, sequentially. Still to do: a skipping mode with a trusting
+  period, and a client that reads release declarations (R-26).
 - **Cold-sync replay gate on real history** (follow-up): run the
   replay-equivalence check against exported testnet history, not only
   the synthetic pin vector.
