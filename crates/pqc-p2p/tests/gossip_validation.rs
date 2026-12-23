@@ -36,6 +36,7 @@ fn config(listen: SocketAddr) -> P2pConfig {
         max_peers_per_asn: 8,
         chain_id: CHAIN_ID.into(),
         hybrid_kem_enabled: false,
+        peering: Default::default(),
     }
 }
 

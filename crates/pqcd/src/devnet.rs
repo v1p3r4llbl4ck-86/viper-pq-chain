@@ -2198,6 +2198,11 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             state.clone(),
             shutdown_rx.clone(),
         )));
+        // ADR-106: on-chain validator bindings to the swarm.
+        tasks.push(tokio::spawn(validator_binding_sync_loop(
+            state.clone(),
+            shutdown_rx.clone(),
+        )));
     }
 
     if let Some(addr) = config.p2p_listen_addr.clone() {

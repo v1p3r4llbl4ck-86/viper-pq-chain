@@ -170,7 +170,9 @@ Top level:
 | `gossip_mesh_n`, `_low`, `_high` | GossipSub mesh size; leave the defaults. |
 | `devnet.upgrades[]` | Private and test networks only: `{rules_version, activation_height}` per rule upgrade, same list on every node. A public network ignores it (its schedule is compiled in, see `UPGRADES.md`). |
 | `devnet.idle_block_interval_ms` | Idle heartbeat. Unset: a block every `block_time_ms`, transactions or not. Set (e.g. `60000`): a proposer with an empty mempool builds a block only when the tip is this old; a waiting transaction is still built on the next `block_time_ms` tick. Not a consensus rule, but set it the same on every validator. Must be ≥ `block_time_ms`. Everything counted in blocks (key activation, epochs, unbonding, voting periods) takes longer in wall-clock time on an idle network; alert on "height flat" only well above this value. |
-| `validator_peer_ids[]` | Base58 PeerIds whose transaction gossip is admissible on the validator network. Empty = check off (§17.7). |
+| `validator_peer_ids[]` | Base58 PeerIds whose transaction gossip is admissible on the validator network. Empty = check off (§17.7). Since 0.35 these peers are also protected (never banned, redialled). |
+| `external_addrs[]` | Public multiaddrs this node advertises, e.g. `/dns4/<host>/tcp/26656`. Set it when the node listens on a private address (NAT, pod). Empty: an observed address is advertised only after peers in 3 distinct /16s and AutoNAT confirm it (ADR-106). |
+| `peering` | Optional, since 0.35 (ADR-106): address book, Kademlia discovery, outbound target (8, at most 2 per /16), anchors, bans, validator protection. Defaults fit a public network; `{"discovery": false}` = bootstrap peers only, as in 0.34. Every key: `specs/p2p-libp2p.md` §8.1. |
 
 Must be byte-for-byte identical across a network: `chain_id_hex`,
 `anchor_prev_hash_hex`, `fee_params`, `genesis_accounts`, `devnet.validators`
@@ -410,6 +412,7 @@ local alerts in depth.
 <data_dir>/evidence-index/ # validator-set history for evidence files (derived: `pqcd evidence reindex`, or `pqcd evidence seed`)
 <data_dir>/list-index/     # transactions in chain order for GET /v1/txs and /v1/attestations (derived: `pqcd lists reindex`)
 <data_dir>/anchors/        # external anchors, one JSON per window (§3; NOT derived: back it up)
+<data_dir>/p2p-addrbook.json # peers met before, anchors and bans (0.35, ADR-106; safe to delete: rebuilt)
 /var/log/pqchain/audit/    # audit-YYYYMMDD.jsonl (hash-chained)
 /etc/pqchain/node.json     # configuration (mode 0600 if it carries secrets)
 /etc/pqchain/keystore.json # validator signing seed(s), mode 0600 (§11.4)
@@ -704,6 +707,8 @@ Metric names are stable (a rename is a breaking change):
 | `pqchain_mempool_depth` | gauge | Pending transactions. |
 | `pqchain_p2p_peers_connected` | gauge | libp2p peers (counts peers, not connections, since 0.2.4). 0 on a non-validator = partitioned or stale bootstrap list. |
 | `pqchain_p2p_gossip_peers_healthy`, `_graylisted`, `_below_gossip`, `_below_publish`, `pqchain_p2p_gossip_peer_score_*` | gauge | GossipSub peer scoring. |
+| `pqchain_p2p_addrbook_entries`, `pqchain_p2p_outbound_peers`, `pqchain_p2p_banned_peers`, `pqchain_p2p_external_addrs`, `pqchain_p2p_validator_peers` | gauge | Peering (0.35, ADR-106). Outbound well under `peering.outbound_target` with a full address book = peers unreachable. |
+| `pqchain_p2p_bans_total`, `pqchain_p2p_inbound_refused_unbound_total` | counter | Bans issued; inbound peers refused by `peering.enforce_validator_bindings`. |
 | `pqchain_p2p_block_fetch_{requests_sent,requests_received,responses_received,failures}_total`, `pqchain_p2p_block_gap_total` | counter | Block fetch protocol. |
 | `pqchain_p2p_snapshot_{requests_sent,requests_received,responses_received,failures}_total` | counter | Snapshot cold start (§14). |
 | `pqchain_p2p_tx_rejected_unbound_peer_total` | counter | Transactions dropped by the validator PeerId allow-list (§17.7). |

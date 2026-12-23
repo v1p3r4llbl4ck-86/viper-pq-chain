@@ -23,8 +23,14 @@
 //! A PQ binding of the libp2p session identity to the on-chain validator key
 //! is tracked as a separate follow-up.
 //!
-//! Discovery: bootstrap → ENR-over-DNS → discv5/Kademlia → on-chain validator registry.
+//! Discovery (ADR-106): bootstrap peers and the persistent address book
+//! ([`addrbook`]), fed by Identify and Kademlia random walks; outbound
+//! peers kept at a target with /16 diversity, anchors redialled first at
+//! restart; on-chain validator bindings protect validator peers. ENR-over-DNS
+//! and discv5 are not implemented (`specs/p2p-libp2p.md` §11).
 
+#[cfg(feature = "libp2p-backend")]
+pub mod addrbook;
 pub mod block_fetch;
 pub mod block_fetch_by_hash;
 pub mod config;
@@ -38,9 +44,15 @@ pub mod topics;
 #[cfg(feature = "libp2p-backend")]
 pub mod behaviour;
 #[cfg(feature = "libp2p-backend")]
+pub mod discovery;
+#[cfg(feature = "libp2p-backend")]
+pub mod guard;
+#[cfg(feature = "libp2p-backend")]
 pub mod limits;
 #[cfg(feature = "libp2p-backend")]
 pub mod peer_score;
+#[cfg(feature = "libp2p-backend")]
+pub mod peering;
 #[cfg(feature = "libp2p-backend")]
 pub mod swarm;
 #[cfg(feature = "libp2p-backend")]
@@ -51,7 +63,7 @@ pub use block_fetch::{
     MAX_BLOCK_FETCH_RESPONSE_BYTES,
 };
 pub use block_fetch_by_hash::{BlockFetchByHashRequest, BlockFetchByHashResponse};
-pub use config::{NodeRole, P2pConfig};
+pub use config::{NodeRole, P2pConfig, PeeringConfig};
 pub use error::P2pError;
 pub use message::{GossipMessage, MessageType, MAX_BLOCK_TX_BYTES, MAX_GOSSIP_FRAME_BYTES};
 pub use peer::{validator_peer_id_matches, PeerInfo, ValidatorPeerId};

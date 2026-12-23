@@ -28,6 +28,7 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["full"] }
 tracing.workspace = true
 serde.workspace = true
+serde_json = "1"
 serde_repr = "0.1"
 ciborium.workspace = true
 futures = "0.3"
@@ -50,6 +51,7 @@ features = [
     "yamux",
     "gossipsub",
     "kad",
+    "autonat",
     "identify",
     "ping",
     "mdns",

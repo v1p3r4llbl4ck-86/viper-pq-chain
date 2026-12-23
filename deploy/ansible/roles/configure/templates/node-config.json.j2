@@ -105,7 +105,9 @@
     "quic_enabled": {{ viper_libp2p.quic_enabled | lower }}{% endif %}{% if viper_libp2p.tcp_tls_fallback is defined %},
     "tcp_tls_fallback": {{ viper_libp2p.tcp_tls_fallback | lower }}{% endif %}{% if viper_libp2p.max_peers_per_asn is defined %},
     "max_peers_per_asn": {{ viper_libp2p.max_peers_per_asn }}{% endif %}{% if viper_libp2p.validator_peer_ids is defined %},
-    "validator_peer_ids": {{ viper_libp2p.validator_peer_ids | to_json }}{% endif %}
+    "validator_peer_ids": {{ viper_libp2p.validator_peer_ids | to_json }}{% endif %}{% if viper_libp2p.external_addrs is defined %},
+    "external_addrs": {{ viper_libp2p.external_addrs | to_json }}{% endif %}{% if viper_libp2p.peering is defined %},
+    "peering": {{ viper_libp2p.peering | to_json }}{% endif %}
 
   }{% endif %}
 

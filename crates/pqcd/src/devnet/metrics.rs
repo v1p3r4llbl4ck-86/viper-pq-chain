@@ -246,6 +246,27 @@ pqchain_p2p_gossip_peer_score_highest {gossip_peer_score_highest:.3}
 # HELP pqchain_p2p_gossip_peer_score_last_sample_unix UNIX seconds of the last peer-score sample. Stays at 0 until the first sample fires (~30 s after libp2p starts). Operators alert when (now - last_sample) > 60 s = sampler is wedged. TASK-222.
 # TYPE pqchain_p2p_gossip_peer_score_last_sample_unix gauge
 pqchain_p2p_gossip_peer_score_last_sample_unix {gossip_peer_score_last_sample_unix}
+# HELP pqchain_p2p_addrbook_entries Peers held in the persistent address book (ADR-106).
+# TYPE pqchain_p2p_addrbook_entries gauge
+pqchain_p2p_addrbook_entries {peering_addrbook_entries}
+# HELP pqchain_p2p_outbound_peers Peers this node holds an outbound connection to (ADR-106; target libp2p.peering.outbound_target).
+# TYPE pqchain_p2p_outbound_peers gauge
+pqchain_p2p_outbound_peers {peering_outbound_peers}
+# HELP pqchain_p2p_banned_peers Peers banned right now for a gossip score below libp2p.peering.ban_score_threshold (ADR-106).
+# TYPE pqchain_p2p_banned_peers gauge
+pqchain_p2p_banned_peers {peering_banned_peers}
+# HELP pqchain_p2p_bans_total Bans issued since start (ADR-106).
+# TYPE pqchain_p2p_bans_total counter
+pqchain_p2p_bans_total {peering_bans_total}
+# HELP pqchain_p2p_external_addrs Addresses this node advertises: static external_addrs plus observed addresses confirmed by peers in distinct /16s and AutoNAT (ADR-106).
+# TYPE pqchain_p2p_external_addrs gauge
+pqchain_p2p_external_addrs {peering_external_addrs}
+# HELP pqchain_p2p_validator_peers Validator peers protected and kept connected: on-chain bindings (ADR-047) plus libp2p.validator_peer_ids (ADR-106).
+# TYPE pqchain_p2p_validator_peers gauge
+pqchain_p2p_validator_peers {peering_validator_peers}
+# HELP pqchain_p2p_inbound_refused_unbound_total Inbound connections refused on the validator network for want of an on-chain binding (libp2p.peering.enforce_validator_bindings; ADR-106).
+# TYPE pqchain_p2p_inbound_refused_unbound_total counter
+pqchain_p2p_inbound_refused_unbound_total {peering_refused_unbound}
 ",
         blocks_produced = guard.blocks_produced,
         blocks_imported = guard.blocks_imported,
@@ -287,6 +308,13 @@ pqchain_p2p_gossip_peer_score_last_sample_unix {gossip_peer_score_last_sample_un
         gossip_peer_score_lowest = crate::p2p::gossip_telemetry().lowest_score,
         gossip_peer_score_highest = crate::p2p::gossip_telemetry().highest_score,
         gossip_peer_score_last_sample_unix = crate::p2p::gossip_telemetry().last_sample_unix,
+        peering_addrbook_entries = pqc_p2p::peering::metrics::snapshot().addrbook_entries,
+        peering_outbound_peers = pqc_p2p::peering::metrics::snapshot().outbound_peers,
+        peering_banned_peers = pqc_p2p::peering::metrics::snapshot().banned_peers,
+        peering_bans_total = pqc_p2p::peering::metrics::snapshot().bans_total,
+        peering_external_addrs = pqc_p2p::peering::metrics::snapshot().external_addrs,
+        peering_validator_peers = pqc_p2p::peering::metrics::snapshot().validator_peers_bound,
+        peering_refused_unbound = pqc_p2p::peering::metrics::snapshot().refused_unbound,
     );
 
     // External anchors (ADR-081).

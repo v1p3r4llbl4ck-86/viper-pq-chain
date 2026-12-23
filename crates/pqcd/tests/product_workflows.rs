@@ -2177,6 +2177,7 @@ async fn start_distributed_validators_with(
             max_peers_per_asn: Some(8),
             validator_peer_ids: Vec::new(),
             identity: Default::default(),
+            peering: Default::default(),
         }
     };
 
@@ -2982,6 +2983,7 @@ async fn three_node_distributed_signing_20x_determinism() -> Result<()> {
                 max_peers_per_asn: Some(8),
                 validator_peer_ids: Vec::new(),
                 identity: Default::default(),
+                peering: Default::default(),
             }
         };
         let build_config = |own_idx: usize| -> NodeConfig {
@@ -3379,6 +3381,7 @@ async fn external_validator_registers_and_participates_in_quorum() -> Result<()>
             max_peers_per_asn: Some(8),
             validator_peer_ids: Vec::new(),
             identity: Default::default(),
+            peering: Default::default(),
         }
     };
 
@@ -3792,6 +3795,7 @@ async fn a_node_that_joins_late_reaches_the_tip() -> Result<()> {
         max_peers_per_asn: Some(8),
         validator_peer_ids: Vec::new(),
         identity: Default::default(),
+        peering: Default::default(),
     };
 
     let producer_libp2p = reserve_local_addr();
@@ -3893,6 +3897,7 @@ fn spawn_gossip_peer() -> GossipPeer {
         // Same (empty) chain id as the node fixture, same handshake.
         chain_id: String::new(),
         hybrid_kem_enabled: true,
+        peering: Default::default(),
     };
     let (handle, rx) = pqc_p2p::spawn_swarm(config, keypair).expect("swarm spawn");
     GossipPeer {
@@ -4011,6 +4016,7 @@ async fn a_frame_with_a_forged_signature_is_not_relayed() -> Result<()> {
         max_peers_per_asn: Some(8),
         validator_peer_ids: Vec::new(),
         identity: Default::default(),
+        peering: Default::default(),
     });
     write_config(&cfg_path, &cfg);
     let node = start_from_config_path(&cfg_path).await?;

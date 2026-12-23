@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use futures::StreamExt;
 use libp2p::{
     gossipsub::{self, IdentTopic},
+    identify,
     identity::Keypair,
     kad,
     multiaddr::Protocol,
@@ -49,6 +50,13 @@ const SILENT_PEER_REST: Duration = Duration::from_secs(30);
 
 /// How often connected peers are checked for missing subscriptions.
 const SILENT_PEER_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How often the outbound set is topped up from the address book and
+/// missing validator peers are redialled (ADR-106).
+const PEERING_MAINTAIN_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How often the address book is written to disk (when it changed).
+const ADDRBOOK_SAVE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// When each peer connected, and which peers this node is leaving alone
 /// for a while (`hang_up_on_silent_peers`).
@@ -146,6 +154,7 @@ use crate::{
     config::P2pConfig,
     error::P2pError,
     message::{GossipMessage, MessageType},
+    peering::Peering,
     snapshot_fetch::{SnapshotFetchRequest, SnapshotFetchResponse},
     topics::Topics,
     transport::validator_tcp_config,
@@ -201,6 +210,12 @@ pub enum SwarmCommand {
         verdict: GossipVerdict,
     },
     Dial(Multiaddr),
+    /// The on-chain validator PeerId bindings (ADR-047), as
+    /// `(operator, peer_id bytes)`: those peers are protected and, with
+    /// `enforce_validator_bindings`, the only inbound peers the validator
+    /// network admits besides bootstrap and pinned peers (ADR-106). An
+    /// empty list is the network without bindings: nothing is enforced.
+    SetValidatorPeers(Vec<([u8; 32], Vec<u8>)>),
     /// Initiate a block-fetch request against a specific peer.
     /// TASK-135 step 12 — the application MUST have validated the
     /// `request` via [`BlockFetchRequest::validate`] first.
@@ -396,6 +411,18 @@ impl SwarmHandle {
             .map_err(|_| P2pError::Transport("swarm task stopped".into()))
     }
 
+    /// Hand the swarm the on-chain validator PeerId bindings (see
+    /// [`SwarmCommand::SetValidatorPeers`]).
+    pub async fn set_validator_peers(
+        &self,
+        bindings: Vec<([u8; 32], Vec<u8>)>,
+    ) -> Result<(), P2pError> {
+        self.cmd_tx
+            .send(SwarmCommand::SetValidatorPeers(bindings))
+            .await
+            .map_err(|_| P2pError::Transport("swarm task stopped".into()))
+    }
+
     /// Issue a block-fetch request against `peer`. TASK-135 step 12.
     ///
     /// The response (or a failure) surfaces later as
@@ -580,11 +607,13 @@ pub fn spawn(config: P2pConfig, keypair: Keypair) -> Result<(SwarmHandle, SwarmE
             .map_err(|e| P2pError::Transport(format!("listen {addr}: {e}")))?;
         info!("p2p: listening on {addr}");
     }
+    let mut static_external: Vec<Multiaddr> = Vec::new();
     for ext in &config.external_addrs {
         match ext.parse::<Multiaddr>() {
             Ok(ma) => {
                 info!("p2p: advertising external address {ma}");
-                swarm.add_external_address(ma);
+                swarm.add_external_address(ma.clone());
+                static_external.push(ma);
             }
             Err(e) => warn!("invalid external address {ext}: {e}"),
         }
@@ -617,9 +646,20 @@ pub fn spawn(config: P2pConfig, keypair: Keypair) -> Result<(SwarmHandle, SwarmE
         }
     }
 
+    let mut peering = Peering::new(
+        config.peering.clone(),
+        *swarm.local_peer_id(),
+        &config.chain_id,
+        &bootstrap_peers,
+        &static_external,
+    );
+    peering.restore_bans(&mut swarm);
+    peering.on_start(&mut swarm, &|_| false);
+
     let (cmd_tx, cmd_rx) = mpsc::channel::<SwarmCommand>(64);
     let (event_tx, event_rx) = mpsc::channel::<ViperSwarmEvent>(256);
 
+    let kad_walk_interval = config.peering.kad_walk_interval;
     tokio::spawn(run_loop(
         swarm,
         cmd_rx,
@@ -628,11 +668,14 @@ pub fn spawn(config: P2pConfig, keypair: Keypair) -> Result<(SwarmHandle, SwarmE
         topics,
         bootstrap_peers,
         config.max_peers_per_asn,
+        peering,
+        kad_walk_interval,
     ));
 
     Ok((SwarmHandle { cmd_tx }, event_rx))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_loop(
     mut swarm: Swarm<ViperBehaviour>,
     mut cmd_rx: mpsc::Receiver<SwarmCommand>,
@@ -641,6 +684,8 @@ async fn run_loop(
     topics: Topics,
     bootstrap_peers: Vec<(PeerId, Multiaddr)>,
     max_inbound_per_subnet: usize,
+    mut peering: Peering,
+    kad_walk_interval: Duration,
 ) {
     // Pending inbound block-fetch requests: from the moment the swarm
     // surfaces a `BlockFetchRequestReceived` event until the application
@@ -701,9 +746,20 @@ async fn run_loop(
     silent_peer_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut links = PeerLinks {
         max_inbound_per_subnet,
-        exempt: bootstrap_peers.iter().map(|(peer, _)| *peer).collect(),
+        exempt: peering.protected(),
         ..PeerLinks::default()
     };
+
+    // ADR-106: top up the outbound set, walk the DHT, save the book.
+    let mut maintain_ticker = tokio::time::interval(PEERING_MAINTAIN_INTERVAL);
+    maintain_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    maintain_ticker.tick().await;
+    let mut walk_ticker = tokio::time::interval(kad_walk_interval.max(Duration::from_secs(1)));
+    walk_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    walk_ticker.tick().await;
+    let mut save_ticker = tokio::time::interval(ADDRBOOK_SAVE_INTERVAL);
+    save_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    save_ticker.tick().await;
 
     loop {
         tokio::select! {
@@ -719,13 +775,26 @@ async fn run_loop(
                     &mut pending_inbound_block_fetch_by_hash,
                     &mut next_block_fetch_by_hash_id,
                     &mut links,
+                    &mut peering,
                 ).await;
+            }
+            _ = maintain_ticker.tick() => {
+                let now = std::time::Instant::now();
+                let resting = |p: &PeerId| links.resting_until.get(p).is_some_and(|u| *u > now);
+                peering.maintain(&mut swarm, &resting);
+            }
+            _ = walk_ticker.tick() => {
+                peering.walk(&mut swarm);
+            }
+            _ = save_ticker.tick() => {
+                peering.save();
             }
             _ = redial_ticker.tick() => {
                 redial_missing_bootstrap_peers(&mut swarm, &bootstrap_peers, &links);
             }
             _ = peer_score_ticker.tick() => {
                 sample_peer_scores(&swarm);
+                peering.ban_tick(&mut swarm);
             }
             _ = silent_peer_ticker.tick() => {
                 hang_up_on_silent_peers(&mut swarm, &mut links);
@@ -752,6 +821,11 @@ async fn run_loop(
                     SwarmCommand::Dial(addr) => {
                         if let Err(e) = swarm.dial(addr.clone()) {
                             warn!("dial {addr}: {e}");
+                        }
+                    }
+                    SwarmCommand::SetValidatorPeers(bindings) => {
+                        if peering.set_bindings(&mut swarm, bindings) {
+                            links.exempt = peering.protected();
                         }
                     }
                     SwarmCommand::RequestBlocks { peer, request } => {
@@ -856,6 +930,7 @@ async fn run_loop(
                         }
                     }
                     SwarmCommand::Shutdown => {
+                        peering.save();
                         let _ = event_tx.send(ViperSwarmEvent::Stopped("shutdown".into())).await;
                         return;
                     }
@@ -972,6 +1047,7 @@ async fn handle_swarm_event(
     >,
     next_block_fetch_by_hash_id: &mut BlockFetchByHashRequestId,
     links: &mut PeerLinks,
+    peering: &mut Peering,
 ) {
     // `swarm` is borrowed mutably for the duration of this handler so
     // sub-behaviour callbacks (e.g. `send_response` on block-fetch) can
@@ -1034,12 +1110,25 @@ async fn handle_swarm_event(
                 debug!("gossipsub: {ev:?}");
             }
             ViperBehaviourEvent::Identify(ev) => {
+                if let identify::Event::Received {
+                    connection_id,
+                    peer_id,
+                    info,
+                } = &ev
+                {
+                    peering.on_identify(swarm, *peer_id, *connection_id, info);
+                }
                 debug!("identify: {ev:?}");
+            }
+            ViperBehaviourEvent::Autonat(ev) => {
+                peering.on_autonat(&ev);
+                debug!("autonat: {ev:?}");
             }
             ViperBehaviourEvent::Ping(ev) => {
                 debug!("ping: {ev:?}");
             }
             ViperBehaviourEvent::Kademlia(ev) => {
+                peering.on_kademlia(&ev);
                 debug!("kademlia: {ev:?}");
             }
             ViperBehaviourEvent::BlockFetch(ev) => {
@@ -1075,6 +1164,18 @@ async fn handle_swarm_event(
         },
         SwarmEvent::NewListenAddr { address, .. } => {
             info!("listening on {address}");
+            peering.on_new_listen_addr(&address);
+        }
+        SwarmEvent::OutgoingConnectionError { peer_id, error, .. } => {
+            let connected = peer_id.is_some_and(|p| swarm.is_connected(&p));
+            debug!(peer = ?peer_id, "outgoing connection failed: {error}");
+            peering.on_outgoing_error(peer_id, connected);
+        }
+        SwarmEvent::ExternalAddrConfirmed { address } => {
+            peering.on_external_addr_confirmed(swarm, &address);
+        }
+        SwarmEvent::ExternalAddrExpired { address } => {
+            peering.on_external_addr_expired(swarm, &address);
         }
         SwarmEvent::ConnectionEstablished {
             peer_id,
@@ -1094,6 +1195,7 @@ async fn handle_swarm_event(
                 swarm.close_connection(connection_id);
                 return;
             }
+            peering.on_connection_established(peer_id, connection_id, &endpoint);
             // Count peers, not connections: a peer reached over both QUIC
             // and TCP holds two connections but is one node.
             if num_established.get() == 1 {
@@ -1116,6 +1218,7 @@ async fn handle_swarm_event(
             ..
         } => {
             links.inbound_subnet.remove(&connection_id);
+            peering.on_connection_closed(connection_id);
             if num_established > 0 {
                 return;
             }

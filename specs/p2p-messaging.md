@@ -100,12 +100,16 @@ Discovery is layered; each layer is a fallback for the one above:
 
 Nodes MUST validate that peers on the validator network (port 26656) have a node ID that corresponds to an active validator on-chain. Peers that do not pass this check MUST be rejected at the transport level.
 
+*Implementation (0.35, ADR-106):* layers 3 and 4 are implemented — Kademlia (`/viper/<chain_id>/kad/1.0.0`) fed from Identify, a persistent address book with anchors, and the on-chain bindings of ADR-047 handed to the swarm. The transport-level check is `libp2p.peering.enforce_validator_bindings` (off by default; inbound peers on a Validator-role node; bootstrap and `validator_peer_ids` peers admitted; no effect while the chain has no binding). It is opt-in because a validator's inbound peers can include unbound sentries and full nodes; switching it on is safe once every validator holds a binding and those peers are bootstrap or pinned peers. Layer 2 (ENR-over-DNS) is not implemented. See `specs/p2p-libp2p.md` §8.1.
+
 ### 3a.6 Anti-Eclipse Measures
 
 - **Node ID binding**: each validator's libp2p node ID MUST be cryptographically bound to its on-chain validator public key. Unbounded node IDs MUST NOT be admitted to the validator network.
 - **ASN diversity**: no more than N connections (implementation-defined, RECOMMENDED ≤ 3 per /24, ≤ 5 per ASN) may originate from the same BGP ASN or /24 prefix. ASN lookup SHOULD use a MaxMind-compatible database updated at least monthly.
 - **Sentry pattern**: validators behind NAT or VPN SHOULD use ≥ 3 persistent outbound connections to sentry nodes chosen out-of-band (different operators, different ASNs, different jurisdictions).
 - **Address book rate-limit**: inbound peer advertisements MUST be rate-limited to prevent address book poisoning (lesson from Tendermint MConn).
+
+*Implementation (0.35, ADR-106):* node ID binding — see §3a.5. Diversity: inbound at most `max_peers_per_asn` per /24 (/48) since 0.27; outbound at most `peering.max_outbound_per_subnet` (2) per /16 (/32). No ASN database: a /16 stands for one operator or provider. Address book: entries are bucketed by the /16 (/32) of their source, at most 32 per bucket and 1024 in all; a full bucket evicts only entries that never connected or are failing; Kademlia lookups run at a fixed pace, so the advertisements a node takes in are bounded per interval. Anchors: the two longest-lived outbound peers are redialled first after a restart. Peers whose gossip score falls below the graylist threshold are banned for an hour.
 
 ### 3a.7 Deprecation of SSH Tunnel and HTTP Polling
 

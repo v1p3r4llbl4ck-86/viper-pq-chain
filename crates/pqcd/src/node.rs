@@ -246,6 +246,108 @@ pub struct Libp2pConfig {
     /// (ADR-079). Default: `ed25519`.
     #[serde(default)]
     pub identity: NodeIdentity,
+    /// Discovery, outbound peering, external address, bans and validator
+    /// protection (ADR-106). Absent = every default below.
+    #[serde(default)]
+    pub peering: Libp2pPeeringConfig,
+}
+
+/// `libp2p.peering` — ADR-106. Every field is optional; the defaults are
+/// those of [`pqc_p2p::PeeringConfig::default`]. A node.json written before
+/// 0.35 has no such section and gets them all.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Libp2pPeeringConfig {
+    /// Learn peers from Identify and Kademlia and dial them from the
+    /// persistent address book (`<data_dir>/p2p-addrbook.json`). Default:
+    /// true. `false`: bootstrap peers only, as before 0.35.
+    #[serde(default)]
+    pub discovery: Option<bool>,
+    /// Outbound connections to keep. Default: 8.
+    #[serde(default)]
+    pub outbound_target: Option<usize>,
+    /// Outbound connections from the address book to one IPv4 /16 or IPv6
+    /// /32. Default: 2. 0 = no limit.
+    #[serde(default)]
+    pub max_outbound_per_subnet: Option<usize>,
+    /// Outbound peers saved as anchors and dialled first at restart.
+    /// Default: 2.
+    #[serde(default)]
+    pub anchor_peers: Option<usize>,
+    /// Most peers in the address book. Default: 1024.
+    #[serde(default)]
+    pub addrbook_max_entries: Option<usize>,
+    /// Most address-book entries from one source /16 (/32). Default: 32.
+    #[serde(default)]
+    pub addrbook_bucket_cap: Option<usize>,
+    /// Keep and dial private, loopback and link-local addresses. Devnets
+    /// only. Default: false.
+    #[serde(default)]
+    pub allow_private_addrs: Option<bool>,
+    /// Peers in distinct /16s that must report the same observed address
+    /// before it is advertised. Default: 3. 0 = never advertise observed
+    /// addresses. Ignored while `external_addrs` is set.
+    #[serde(default)]
+    pub external_addr_confirmations: Option<usize>,
+    /// AutoNAT v1 dial-back before an observed address is advertised.
+    /// Default: true.
+    #[serde(default)]
+    pub autonat: Option<bool>,
+    /// Gossip score below which a peer is banned. Default: -4000 (the
+    /// graylist threshold).
+    #[serde(default)]
+    pub ban_score_threshold: Option<f64>,
+    /// Ban length in seconds. Default: 3600.
+    #[serde(default)]
+    pub ban_duration_secs: Option<u64>,
+    /// On a validator node, refuse inbound peers that are neither bound on
+    /// chain (ADR-047), nor bootstrap, nor in `validator_peer_ids` — only
+    /// while the chain has at least one binding. Default: false.
+    #[serde(default)]
+    pub enforce_validator_bindings: Option<bool>,
+    /// Seconds between Kademlia random walks. Default: 120.
+    #[serde(default)]
+    pub kad_walk_interval_secs: Option<u64>,
+}
+
+impl Libp2pPeeringConfig {
+    /// The swarm-side config, with `data_dir` for the address book and the
+    /// pinned validator PeerIds.
+    pub fn to_p2p(
+        &self,
+        data_dir: Option<std::path::PathBuf>,
+        pinned_validator_peers: Vec<String>,
+    ) -> pqc_p2p::PeeringConfig {
+        let d = pqc_p2p::PeeringConfig::default();
+        pqc_p2p::PeeringConfig {
+            data_dir,
+            discovery: self.discovery.unwrap_or(d.discovery),
+            outbound_target: self.outbound_target.unwrap_or(d.outbound_target),
+            max_outbound_per_subnet: self
+                .max_outbound_per_subnet
+                .unwrap_or(d.max_outbound_per_subnet),
+            anchor_peers: self.anchor_peers.unwrap_or(d.anchor_peers),
+            addrbook_max_entries: self.addrbook_max_entries.unwrap_or(d.addrbook_max_entries),
+            addrbook_bucket_cap: self.addrbook_bucket_cap.unwrap_or(d.addrbook_bucket_cap),
+            allow_private_addrs: self.allow_private_addrs.unwrap_or(d.allow_private_addrs),
+            external_addr_confirmations: self
+                .external_addr_confirmations
+                .unwrap_or(d.external_addr_confirmations),
+            autonat: self.autonat.unwrap_or(d.autonat),
+            ban_score_threshold: self.ban_score_threshold.unwrap_or(d.ban_score_threshold),
+            ban_duration: self
+                .ban_duration_secs
+                .map(std::time::Duration::from_secs)
+                .unwrap_or(d.ban_duration),
+            enforce_validator_bindings: self
+                .enforce_validator_bindings
+                .unwrap_or(d.enforce_validator_bindings),
+            pinned_validator_peers,
+            kad_walk_interval: self
+                .kad_walk_interval_secs
+                .map(std::time::Duration::from_secs)
+                .unwrap_or(d.kad_walk_interval),
+        }
+    }
 }
 
 /// Identity key of the node on the peer-to-peer network — ADR-079.

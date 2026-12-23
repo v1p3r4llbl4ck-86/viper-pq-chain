@@ -2963,3 +2963,50 @@ mod proposer_dispatch_tests;
 
 #[cfg(test)]
 mod gossip_verdict_tests;
+
+/// ADR-106: hand the libp2p swarm the on-chain validator PeerId bindings
+/// (ADR-047) at start and whenever they change. Bound peers are protected
+/// (never banned, never capped, always redialled) and, with
+/// `libp2p.peering.enforce_validator_bindings`, the only inbound peers a
+/// validator admits besides bootstrap and pinned ones. A chain without
+/// bindings sends an empty list once, which changes nothing.
+pub(super) async fn validator_binding_sync_loop(
+    state: SharedLiveNodeState,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<()> {
+    /// Bindings change by transaction, at most once a block; a validator
+    /// joining is found within this delay.
+    const BINDING_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+    let mut last: Option<Vec<([u8; 32], Vec<u8>)>> = None;
+    let mut first = true;
+    loop {
+        if !first {
+            tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                _ = tokio::time::sleep(BINDING_SYNC_INTERVAL) => {}
+            }
+        }
+        first = false;
+        let (bindings, handle) = {
+            let guard = state.lock().await;
+            (
+                crate::p2p::current_validator_bindings(&guard.state),
+                guard.p2p_handle.clone(),
+            )
+        };
+        let Some(handle) = handle else {
+            return Ok(());
+        };
+        if last.as_ref() != Some(&bindings) {
+            if handle.set_validator_peers(bindings.clone()).await.is_err() {
+                return Ok(());
+            }
+            last = Some(bindings);
+        }
+    }
+}

@@ -84,6 +84,13 @@ pub struct P2pConfig {
 
 Loaded from `config.yaml` under a new `p2p:` section (§10).
 
+*As built (0.35):* the struct carries the role and its three listen addresses, `bootstrap_peers`,
+`external_addrs`, the GossipSub mesh sizes, the transport switches, `max_peers_per_asn`,
+`chain_id`, `hybrid_kem_enabled`, and `peering: PeeringConfig` (§8.1, ADR-106). The modules
+added in 0.35: `addrbook` (persistent address book), `discovery` (selection, external-address
+confirmation, validator peers), `guard` (bans and the validator-binding gate as a network
+behaviour), `peering` (the swarm glue).
+
 ### 4.2 `message::MessageType` and `GossipMessage`
 
 The on-wire envelope is:
@@ -339,6 +346,40 @@ p2p:
   hybrid_kem_enabled: false       # M1 baseline; M1b flips this
 ```
 
+### 8.1 `libp2p.peering` (ADR-106, 0.35)
+
+Discovery, outbound peering, external address, bans and validator protection. Every key is
+optional; a `node.json` without the section gets the defaults.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `discovery` | `true` | Learn peers from Identify and Kademlia, keep them in `<data_dir>/p2p-addrbook.json`, dial them. `false`: bootstrap peers only, Kademlia routing table left empty (0.34 behaviour). |
+| `outbound_target` | 8 | Outbound connections kept open (bootstrap and validator peers included). |
+| `max_outbound_per_subnet` | 2 | Outbound connections from the address book into one IPv4 /16 or IPv6 /32 (0 = no limit). Protected peers are not counted. |
+| `anchor_peers` | 2 | Longest-lived outbound peers saved and dialled first at the next start. |
+| `addrbook_max_entries` | 1024 | Peers in the address book. |
+| `addrbook_bucket_cap` | 32 | Entries one source /16 (/32) may place in the book. |
+| `allow_private_addrs` | `false` | Keep and dial loopback, private, link-local and CGNAT addresses. Devnets only. |
+| `external_addr_confirmations` | 3 | Peers in distinct /16s (/32s) that must report the same observed address before it is advertised; 0 = never. Ignored while `external_addrs` is set. |
+| `autonat` | `true` | AutoNAT v1 dial-back required before an observed address is advertised. |
+| `ban_score_threshold` | -4000 | Gossip score under which a connected, unprotected peer is banned (the graylist threshold). |
+| `ban_duration_secs` | 3600 | Ban length. Bans survive a restart. |
+| `enforce_validator_bindings` | `false` | Role Validator only: refuse inbound peers neither bound on chain (ADR-047), nor in `validator_peer_ids`, nor bootstrap. No effect while the chain holds no binding. |
+| `kad_walk_interval_secs` | 120 | Kademlia random-walk period. |
+
+Rules the implementation MUST keep:
+
+- A peer-advertised address is stored or dialled only if it names a host (IP or DNS), is not
+  unspecified, not a relay (`/p2p-circuit`) and, unless `allow_private_addrs`, public.
+- An address-book entry counts against the bucket of its *source*; a full bucket evicts only an
+  entry that never connected or is failing (SPEC-P2P-001 §3a.6 "address book rate-limit").
+- An observed address is advertised only after `external_addr_confirmations` distinct-/16
+  reports and, with `autonat`, a dial-back; static `external_addrs` always win.
+- Bootstrap peers, `validator_peer_ids` and on-chain bound validators are never banned, are exempt
+  from the per-subnet inbound cap and are redialled; libp2p's connection caps (including two
+  connections per peer) apply to them as to everyone.
+- The Kademlia protocol is `/viper/<chain_id>/kad/1.0.0`.
+
 The legacy `ssh_tunnel_*` section MUST be removed from `config.yaml`. A startup guard in `pqcd` MUST refuse to boot if it encounters any legacy key and print a migration notice pointing to `docs/phase-8-m1-plan.md`.
 
 ---
@@ -375,6 +416,8 @@ M1 coverage targets, sequenced for early-return on break:
 | T5 | 2-swarm in-process — `/viper/block-fetch/1.0.0` round trip | integration | TASK-135 |
 | T6 | 2-swarm in-process — envelope/topic mismatch drops | integration | TASK-133 |
 | T7 | 3-node ansible convergence — 1h soak, canary tx + gossip metrics | system | TASK-144 |
+| T8 | Address book: source buckets and caps, back-off and ageing, bans, atomic save/load (`addrbook`); outbound /16 diversity, external-address confirmation, validator protection (`discovery`, `guard`) | unit | TASK-278 |
+| T9 | 3-swarm in-process — a node that knows one bootstrap peer finds a third through Kademlia, and after a restart with no bootstrap peer reaches it from its address book; with `discovery: false` it does not (`tests/discovery.rs`) | integration | TASK-278 |
 
 Unit + integration MUST be green in CI before TASK-141 (cutover playbook) is executed. The 3-node convergence test is the exit criterion for M1.
 
@@ -385,10 +428,10 @@ Unit + integration MUST be green in CI before TASK-141 (cutover playbook) is exe
 | # | Item | Deferred to |
 |---|------|-------------|
 | L1 | X25519MLKEM768 hybrid activation | M1b (ADR-041 2026-04-22 addendum) |
-| L2 | `ValidatorPeerId` publication via on-chain tx | M2 (ADR-042 integration) |
-| L3 | ENR-over-DNS (DNSSEC) bootstrap channel | Phase 8 hardening milestone |
-| L4 | discv5 ambient discovery | Phase 8 hardening milestone |
-| L5 | ASN-diversity caps enforcement | Phase 8 hardening milestone |
-| L6 | NAT traversal via DCUtR + circuit-relay-v2 (light client path) | Phase 9+ |
+| L2 | `ValidatorPeerId` publication via on-chain tx | Done (ADR-047). Since 0.35 the swarm reads the bindings: bound peers are protected and, with `peering.enforce_validator_bindings`, gate the validator network (ADR-106, §8.1) |
+| L3 | ENR-over-DNS (DNSSEC) bootstrap channel | Open. Since 0.35 a node also reaches the network through its persistent address book and Kademlia (ADR-106), so the bootstrap list is no longer the only door |
+| L4 | discv5 ambient discovery | Replaced by Kademlia under `/viper/<chain_id>/kad/1.0.0`, fed from Identify, with random walks (ADR-106). discv5 itself is not planned |
+| L5 | ASN-diversity caps enforcement | Partly done: inbound per /24 (/48) since 0.27 (G-11); outbound per /16 (/32) and address-book buckets per source /16 since 0.35 (ADR-106). No ASN table |
+| L6 | NAT traversal via DCUtR + circuit-relay-v2 (light client path) | Open. 0.35 adds AutoNAT v1 reachability checks and peer-confirmed external addresses (ADR-106); no UPnP, relay or hole punching |
 
 L1–L6 do not block M1; M1 success = "validator-private + VFN networks cutover to libp2p, HTTP peer endpoints removed, 3-node devnet-2 soaks 1h with canary green."

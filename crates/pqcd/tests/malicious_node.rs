@@ -168,6 +168,7 @@ async fn withhold_precommit_halts_three_node_chain() -> Result<()> {
             max_peers_per_asn: Some(8),
             validator_peer_ids: Vec::new(),
             identity: Default::default(),
+            peering: Default::default(),
         }
     };
 
@@ -437,6 +438,7 @@ async fn spin_three_node_fixture_with_attack(
             max_peers_per_asn: Some(8),
             validator_peer_ids: Vec::new(),
             identity: Default::default(),
+            peering: Default::default(),
         }
     };
 

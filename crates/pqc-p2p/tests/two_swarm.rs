@@ -49,6 +49,7 @@ fn n2_config(role: NodeRole, listen: SocketAddr) -> P2pConfig {
         // the rustls kx_groups list directly rather than running a
         // Swarm pair, see that file's preamble for the rationale).
         hybrid_kem_enabled: false,
+        peering: Default::default(),
     }
 }
 

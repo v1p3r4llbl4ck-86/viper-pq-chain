@@ -5379,3 +5379,89 @@ also asked about hardware wallets; no hardware wallet carries an ML-DSA applicat
   change to the transaction encoding must update the vectors in the same commit.
 - The TypeScript package has three runtime dependencies instead of none.
 
+
+## ADR-106 - Finding And Keeping Peers
+
+**Date:** 2026-12-23 · **Status:** Accepted · Point 6 of the plan against the gaps (comparison with Bitcoin Core, Ethereum, Cosmos) · No rule change, no wire-format change.
+
+### Context
+
+Up to 0.34 a node knew the peers in `libp2p.bootstrap_peers` and nothing else: Kademlia was built
+but never fed, nothing was remembered across a restart, there was no outbound target, the
+external address came only from `libp2p.external_addrs`, and the on-chain PeerId bindings of
+ADR-047 were stored but not used by the network layer. A network whose bootstrap node is down,
+or that the bootstrap node chooses to misdescribe, could not be reached by any other route.
+Bitcoin Core keeps a bucketed address book with anchor connections, go-ethereum a node database
+fed by discv5, CometBFT a PEX address book with a ban list.
+
+### Decision
+
+1. **Address book** (`pqc-p2p::addrbook`, `<data_dir>/p2p-addrbook.json`). Peers enter from
+   Identify (their own listen addresses; only peers that speak this chain's block-fetch
+   protocol), from the bootstrap list once identified, and from Kademlia lookups. Every entry
+   counts against the bucket of its source: the /16 (IPv4) or /32 (IPv6) of the connection the
+   advertisement came over, or, for a Kademlia result, of the advertised address. At most
+   `addrbook_bucket_cap` (32) entries per bucket and `addrbook_max_entries` (1024) in all; a full
+   bucket makes room only by dropping an entry that never connected or is failing. Failed dials
+   back off exponentially (30 s doubling, at most 1 h); five failures in a row, or seven days
+   neither seen nor connected, drop the entry. The file is written to a temporary file, synced
+   and renamed; one that does not parse is set aside and the book starts empty.
+2. **Kademlia** under a chain-scoped protocol name, `/viper/<chain_id>/kad/1.0.0`, fed from
+   Identify (only addresses that are public, unless `allow_private_addrs`), bootstrapped on the
+   first identified peer and every 5 minutes, and walked towards a random key every
+   `kad_walk_interval_secs` (120 s). Results go into the address book.
+3. **Outbound target** `outbound_target` (8), topped up every 10 s from the book, best entries
+   first, with at most `max_outbound_per_subnet` (2) outbound connections in one /16 (/32);
+   bootstrap and validator peers are not counted against that cap. **Anchors**: the
+   `anchor_peers` (2) longest-lived outbound peers are saved with the book and dialled first at
+   the next start.
+4. **External address.** Static `external_addrs` win: while one is set, no observed address is
+   advertised. Otherwise the address Identify reports (moved onto the listen port) is advertised
+   once `external_addr_confirmations` (3) peers in as many distinct /16s report it and AutoNAT v1
+   (`autonat`, on) had it dialled back. An address AutoNAT confirms on its own is taken back and
+   counts as its vote. No UPnP, no relay, no hole punching.
+5. **Validator peers.** pqcd hands the swarm the on-chain bindings of active, candidate and jailed
+   validators at start and every 30 s (`SwarmCommand::SetValidatorPeers`). Bound peers, the
+   pinned `validator_peer_ids` and the bootstrap peers are *protected*: never banned, exempt from
+   the per-subnet inbound cap, redialled every 10 s (looked up in the DHT
+   when the book has no address). With `enforce_validator_bindings` (off by default) a node of
+   role Validator refuses, before any behaviour sets up state for it, an inbound peer that is
+   neither bound (checked with `validator_peer_id_matches`), nor pinned, nor a bootstrap peer —
+   SPEC-P2P-002 §3a.5. While the chain holds no binding at all nothing is enforced, whatever the
+   setting: `viper-testnet-7` has none.
+6. **Bans.** Every 30 s a connected peer whose gossip score is below `ban_score_threshold`
+   (-4000, the graylist threshold) is banned for `ban_duration_secs` (3600): disconnected,
+   refused both ways, removed from the book and not redialled. Bans are saved with the book.
+7. **Configuration**: everything under `libp2p.peering`, every field optional. A node.json
+   without the section gets the defaults above; `discovery: false` gives back the 0.34 behaviour
+   (bootstrap peers only, Kademlia routing table left empty).
+
+### Compatibility
+
+Nothing on the wire changes for the protocols a 0.34 node speaks: gossip topics, message
+encoding, request-response protocols and Identify are those of 0.34. A 0.35 node adds two
+protocols a 0.34 node does not speak — Kademlia under the new name, AutoNAT
+(`/libp2p/autonat/1.0.0`) — and multistream negotiation refuses them cleanly; the 0.34 node's
+own Kademlia (`/ipfs/kad/1.0.0`, never queried by its code) is not spoken by 0.35. Mixed networks
+work: a 0.35 node learns 0.34 peers through Identify and dials them from its book.
+
+### What is not done
+
+- ENR-over-DNS and discv5 (`specs/p2p-libp2p.md` §11 L3, L4), ASN lookup (the cap is per /16),
+  UPnP, circuit relay and DCUtR (L6).
+- No address exchange protocol of our own (PEX): addresses travel only by Identify and Kademlia.
+- The Transaction-topic allow-list of SPEC-P2P-002 §4.4 is still `validator_peer_ids` from
+  config; on-chain bindings protect peers and gate the validator network but do not widen it.
+- Protected peers are not made GossipSub explicit peers: their messages still go through the
+  mesh and its scoring.
+- Protected peers do not bypass libp2p's connection limits (64 established inbound, two per
+  peer). The limits behaviour can only lift all of them at once, and with the per-peer cap lifted
+  the multi-node release-declaration and collusion tests timed out waiting for blocks and
+  transactions (twice in a row for the first); with the cap kept they pass. A
+  full inbound table can therefore still refuse a protected peer; its own redial then retries.
+
+### Consequences
+
+- A node reaches the network through any peer it has met before, not only its bootstrap list.
+- Restarting a node no longer hands the choice of its peers to whoever answers first.
+- One more file in the data directory; deleting it is safe (the book is rebuilt).

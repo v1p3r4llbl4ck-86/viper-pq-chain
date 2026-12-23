@@ -84,6 +84,96 @@ pub fn subnet_of(addr: &Multiaddr) -> Option<IpAddr> {
     }
 }
 
+/// The group an address belongs to for diversity and for address-book
+/// buckets (ADR-106): the /16 of a public IPv4 address, the /32 of a
+/// public IPv6 one. Coarser than [`subnet_of`] on purpose: one operator or
+/// one hosting provider very often holds a whole /16.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum NetGroup {
+    /// The first two octets of a public IPv4 address.
+    V4([u8; 2]),
+    /// The first four octets of a public IPv6 address.
+    V6([u8; 4]),
+    /// Loopback, private, link-local, CGNAT: one shared group, and never
+    /// counted for diversity.
+    Local,
+    /// No IP in the address (a DNS name): one shared group of its own.
+    Named,
+}
+
+/// The [`NetGroup`] of a multiaddr.
+pub fn group_of(addr: &Multiaddr) -> NetGroup {
+    let Some(ip) = addr.iter().find_map(|p| match p {
+        Protocol::Ip4(v4) => Some(IpAddr::V4(v4)),
+        Protocol::Ip6(v6) => Some(IpAddr::V6(v6)),
+        _ => None,
+    }) else {
+        return NetGroup::Named;
+    };
+    if !is_public_ip(ip) {
+        return NetGroup::Local;
+    }
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            NetGroup::V4([o[0], o[1]])
+        }
+        IpAddr::V6(v6) => {
+            let o = v6.octets();
+            NetGroup::V6([o[0], o[1], o[2], o[3]])
+        }
+    }
+}
+
+/// Whether `ip` is a public unicast address: not loopback, private,
+/// link-local, unspecified, CGNAT, unique-local or multicast.
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Whether a peer-advertised address may be kept and dialled: it must name
+/// a host (IP or DNS) and, unless `allow_private`, a public one. Addresses
+/// over relays (`/p2p-circuit`) and memory transports are refused.
+pub fn is_dialable(addr: &Multiaddr, allow_private: bool) -> bool {
+    let mut has_host = false;
+    for p in addr.iter() {
+        match p {
+            Protocol::Ip4(v4) if v4.is_unspecified() => return false,
+            Protocol::Ip6(v6) if v6.is_unspecified() => return false,
+            Protocol::Ip4(_) | Protocol::Ip6(_) => has_host = true,
+            Protocol::Dns(_) | Protocol::Dns4(_) | Protocol::Dns6(_) => {
+                has_host = true;
+            }
+            Protocol::P2pCircuit | Protocol::Memory(_) => return false,
+            _ => {}
+        }
+    }
+    if !has_host {
+        return false;
+    }
+    allow_private || group_of(addr) != NetGroup::Local
+}
+
 /// The kinds of request a peer can ask this node to serve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RequestKind {

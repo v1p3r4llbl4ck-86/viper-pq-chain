@@ -578,6 +578,13 @@ pub async fn start_libp2p(
         // libp2p-config wiring may surface this in node.json's [libp2p]
         // section; until then it is build-time + crate-default driven.
         hybrid_kem_enabled: true,
+        // ADR-106. The address book lives in the node's data directory;
+        // `validator_peer_ids` pinned in config are protected like peers
+        // bound on chain.
+        peering: cfg_section.peering.to_p2p(
+            Some(config.data_dir.clone()),
+            cfg_section.validator_peer_ids.clone(),
+        ),
     };
 
     // Parse the pinned validator PeerId allow-list once at bootstrap.
@@ -679,6 +686,20 @@ pub async fn start_libp2p(
         handle: Some(handle),
         inbound_rx: Some(inbound_rx),
     })
+}
+
+/// The on-chain validator PeerId bindings (ADR-047) of validators that are
+/// active, candidate or jailed, as `(operator, peer_id bytes)` sorted — what
+/// the swarm protects (ADR-106). Bindings of validators that left are not
+/// included: their peers are ordinary peers again.
+pub fn current_validator_bindings(state: &pqc_state::StateStore) -> Vec<([u8; 32], Vec<u8>)> {
+    let mut v: Vec<([u8; 32], Vec<u8>)> = state
+        .validator_peer_id_bindings()
+        .filter(|(_, peer)| state.peer_id_in_use(peer))
+        .map(|(op, peer)| (op.0, peer.to_vec()))
+        .collect();
+    v.sort();
+    v
 }
 
 /// Publish a gossip message iff `handle` is `Some` (libp2p enabled).

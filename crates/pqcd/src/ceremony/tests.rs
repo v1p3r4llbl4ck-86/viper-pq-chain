@@ -627,6 +627,44 @@ fn ceremony_turns_notary_routes_off_on_every_role() {
     assert!(checked > 0, "no role carried a nodeJson");
 }
 
+/// Every generated node.json names `libp2p.external_addrs` (ADR-106), and
+/// parses as a node config whose peering knobs are all defaults.
+#[test]
+fn every_role_names_external_addrs_and_loads_with_default_peering() {
+    let cfg = CeremonyConfig {
+        chain_id: "viper-pq-ceremony-ext".into(),
+        validators: 1,
+        block_time_ms: 500,
+        idle_block_interval_ms: None,
+        genesis_balance: 1_000_000_000,
+        image_repository: "ghcr.io/v1p3r4llbl4ck-86".into(),
+        image_tag: "main".into(),
+        release_name: "viper-test".into(),
+        namespace: "viper".into(),
+        deploy_token: None,
+        service_accounts: vec![],
+        validator_addresses: Vec::new(),
+    };
+    let (values, _, _) = generate_ceremony_values(&cfg).unwrap();
+    let roles = values["chainNode"].as_object().unwrap();
+    let mut checked = 0;
+    for (role, entry) in roles {
+        let Some(node_json) = entry["config"]["nodeJson"].as_str() else {
+            continue;
+        };
+        let parsed: serde_json::Value = serde_json::from_str(node_json).unwrap();
+        assert!(
+            parsed["libp2p"]["external_addrs"].is_array(),
+            "{role}: libp2p.external_addrs missing"
+        );
+        let l: crate::node::Libp2pConfig =
+            serde_json::from_value(parsed["libp2p"].clone()).unwrap();
+        assert_eq!(l.peering, Default::default(), "{role}");
+        checked += 1;
+    }
+    assert!(checked > 0, "no role carried a nodeJson");
+}
+
 /// `--idle-block-interval-ms` reaches every role's node.json, and is absent
 /// when not asked for (the node's default: a block at every tick).
 #[test]

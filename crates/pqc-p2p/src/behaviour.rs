@@ -5,9 +5,10 @@
 //! Identify + Ping + block-fetch request-response (TASK-135 step 12).
 
 use libp2p::{
+    autonat,
     gossipsub::{self, MessageAuthenticity, ValidationMode},
     identify, kad, ping, request_response,
-    swarm::NetworkBehaviour,
+    swarm::{behaviour::toggle::Toggle, NetworkBehaviour},
     PeerId, StreamProtocol,
 };
 use std::time::Duration;
@@ -39,6 +40,10 @@ pub type BlockFetchByHashBehaviour =
 #[derive(NetworkBehaviour)]
 #[behaviour(to_swarm = "ViperBehaviourEvent")]
 pub struct ViperBehaviour {
+    /// Bans and the validator-binding gate (ADR-106, [`crate::guard`]).
+    /// First, so a refused connection is refused before the behaviours
+    /// below set anything up for it.
+    pub guard: crate::guard::PeerGuard,
     pub gossipsub: gossipsub::Behaviour,
     pub kademlia: kad::Behaviour<kad::store::MemoryStore>,
     pub identify: identify::Behaviour,
@@ -48,6 +53,9 @@ pub struct ViperBehaviour {
     pub block_fetch_by_hash: BlockFetchByHashBehaviour,
     /// Inbound and per-peer connection caps (G-11, [`crate::limits`]).
     pub connection_limits: libp2p::connection_limits::Behaviour,
+    /// AutoNAT v1: asks peers to dial an observed address back before it is
+    /// advertised (ADR-106). Off with `peering.autonat = false`.
+    pub autonat: Toggle<autonat::Behaviour>,
 }
 
 /// Events emitted by the composed behaviour.
@@ -67,6 +75,13 @@ pub enum ViperBehaviourEvent {
     BlockFetch(request_response::Event<BlockFetchRequest, BlockFetchResponse>),
     SnapshotFetch(request_response::Event<SnapshotFetchRequest, SnapshotFetchResponse>),
     BlockFetchByHash(request_response::Event<BlockFetchByHashRequest, BlockFetchByHashResponse>),
+    Autonat(autonat::Event),
+}
+
+impl From<autonat::Event> for ViperBehaviourEvent {
+    fn from(e: autonat::Event) -> Self {
+        Self::Autonat(e)
+    }
 }
 
 impl From<gossipsub::Event> for ViperBehaviourEvent {
@@ -222,9 +237,24 @@ pub fn build_viper_behaviour(
         .with_peer_score(peer_score_params, peer_score_thresholds)
         .map_err(|e| P2pError::Config(format!("gossipsub peer-score: {e}")))?;
 
-    // Kademlia DHT — bootstrap peer discovery and routing.
+    // Kademlia DHT — peer discovery (ADR-106). The protocol name is scoped
+    // to the chain so a node never fills its routing table from another
+    // network's DHT; nodes before 0.35 spoke `/ipfs/kad/1.0.0` and never
+    // queried it, so nothing they did is lost.
     let store = kad::store::MemoryStore::new(local_peer_id);
-    let kademlia = kad::Behaviour::new(local_peer_id, store);
+    let kad_protocol = StreamProtocol::try_from_owned(kad_protocol_name(&config.chain_id))
+        .map_err(|e| P2pError::Config(format!("kademlia protocol id: {e}")))?;
+    let mut kad_cfg = kad::Config::new(kad_protocol);
+    if config.peering.discovery {
+        kad_cfg.set_periodic_bootstrap_interval(Some(Duration::from_secs(300)));
+    } else {
+        // Discovery off: the routing table stays empty (nothing is inserted
+        // on connect, `peering.rs` adds nothing), so no query ever runs and
+        // no peer is dialled through the DHT. The node still answers.
+        kad_cfg.set_periodic_bootstrap_interval(None);
+        kad_cfg.set_kbucket_inserts(kad::BucketInserts::Manual);
+    }
+    let kademlia = kad::Behaviour::with_config(local_peer_id, store, kad_cfg);
 
     // Identify — exchange listen addresses and protocol versions at connect time.
     let identify = identify::Behaviour::new(
@@ -308,7 +338,27 @@ pub fn build_viper_behaviour(
         block_fetch_by_hash_cfg,
     );
 
+    let autonat = Toggle::from(config.peering.autonat.then(|| {
+        autonat::Behaviour::new(
+            local_peer_id,
+            autonat::Config {
+                // Dial-back only from and to public addresses: on a private
+                // devnet there is nothing to learn.
+                only_global_ips: !config.peering.allow_private_addrs,
+                ..autonat::Config::default()
+            },
+        )
+    }));
+
+    // No `bypass_peer_id`: it would lift the per-peer cap too (ADR-106).
+    let connection_limits =
+        libp2p::connection_limits::Behaviour::new(crate::limits::connection_limits());
+
     Ok(ViperBehaviour {
+        guard: crate::guard::PeerGuard::new(
+            config.peering.enforce_validator_bindings
+                && matches!(config.role, crate::config::NodeRole::Validator),
+        ),
         gossipsub,
         kademlia,
         identify,
@@ -316,8 +366,12 @@ pub fn build_viper_behaviour(
         block_fetch,
         snapshot_fetch,
         block_fetch_by_hash,
-        connection_limits: libp2p::connection_limits::Behaviour::new(
-            crate::limits::connection_limits(),
-        ),
+        connection_limits,
+        autonat,
     })
+}
+
+/// Kademlia protocol name of a chain: `/viper/<chain_id>/kad/1.0.0`.
+pub fn kad_protocol_name(chain_id: &str) -> String {
+    format!("/viper/{chain_id}/kad/1.0.0")
 }

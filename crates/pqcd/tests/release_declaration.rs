@@ -271,6 +271,7 @@ async fn start(dir: &TempDir) -> Result<Network> {
                 max_peers_per_asn: Some(8),
                 validator_peer_ids: Vec::new(),
                 identity: Default::default(),
+                peering: Default::default(),
             }),
             anchors: Default::default(),
             sender_budget: Default::default(),

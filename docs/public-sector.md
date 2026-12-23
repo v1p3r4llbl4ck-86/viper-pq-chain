@@ -1,7 +1,7 @@
 # Viper PQ Chain per la pubblica amministrazione e la conservazione
 
 *Scheda per enti pubblici, conservatori, archivi e autorità che si occupano di sicurezza
-informatica. Stato al 22 dicembre 2026, release v0.34.0, rete di prova `viper-testnet-7`.
+informatica. Stato al 23 dicembre 2026, release v0.35.0, rete di prova `viper-testnet-7`.
 English version below.*
 
 ## Il problema
@@ -73,7 +73,7 @@ documenti sono CC BY 4.0. Dettagli in [`../LICENSE.md`](../LICENSE.md).
 # Viper PQ Chain for public administration and long-term archiving
 
 *For public bodies, archives, long-term preservation services and cybersecurity
-authorities. As of 22 December 2026, release v0.34.0, test network `viper-testnet-7`.*
+authorities. As of 23 December 2026, release v0.35.0, test network `viper-testnet-7`.*
 
 ## The problem
 

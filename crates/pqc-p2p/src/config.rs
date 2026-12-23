@@ -52,6 +52,83 @@ pub struct P2pConfig {
     /// offers the group on every TCP/TLS and QUIC handshake by itself and
     /// this flag changes nothing.
     pub hybrid_kem_enabled: bool,
+    /// Discovery, outbound peering, external address, ban list and
+    /// validator protection (ADR-106). Every field has a default that keeps
+    /// a node which never heard of it working as before.
+    pub peering: PeeringConfig,
+}
+
+/// How a node finds, keeps and refuses peers beyond its bootstrap list —
+/// ADR-106, `specs/p2p-libp2p.md` §11.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeeringConfig {
+    /// Directory the address book (`p2p-addrbook.json`) lives in. `None`:
+    /// the book is kept in memory only and starts empty at every start.
+    pub data_dir: Option<std::path::PathBuf>,
+    /// Learn peers from Identify and Kademlia, keep them in the address
+    /// book and dial them up to `outbound_target`. `false`: bootstrap peers
+    /// only, as before 0.35.
+    pub discovery: bool,
+    /// Outbound connections this node keeps open (bootstrap and validator
+    /// peers included). Dials from the address book stop at this number.
+    pub outbound_target: usize,
+    /// Outbound connections to one IPv4 /16 or IPv6 /32 the address book
+    /// may open. Bootstrap and validator peers are not counted.
+    pub max_outbound_per_subnet: usize,
+    /// Outbound peers remembered as anchors and dialled first at restart.
+    pub anchor_peers: usize,
+    /// Most peers the address book holds.
+    pub addrbook_max_entries: usize,
+    /// Most peers one source group (the /16 or /32 the advertisement came
+    /// from) may place in the address book.
+    pub addrbook_bucket_cap: usize,
+    /// Keep and dial loopback, private and link-local addresses. Only for a
+    /// devnet on one host or one LAN: on a public network a peer could steer
+    /// this node at its own internal services.
+    pub allow_private_addrs: bool,
+    /// Distinct peers, each in a distinct /16 (or /32), that must report
+    /// the same observed address before it is advertised as external.
+    pub external_addr_confirmations: usize,
+    /// Ask peers to dial back the observed address (AutoNAT v1) before it is
+    /// advertised. With it off the confirmations alone decide.
+    pub autonat: bool,
+    /// A peer whose gossip score falls below this is banned. Default: the
+    /// graylist threshold of `peer_score`.
+    pub ban_score_threshold: f64,
+    /// How long a ban lasts.
+    pub ban_duration: std::time::Duration,
+    /// On the validator network (role `Validator`), refuse an inbound peer
+    /// that is neither bound on chain (ADR-047), nor a bootstrap peer, nor
+    /// in `validator_peer_ids`. Applies only while the chain has at least
+    /// one binding; off by default.
+    pub enforce_validator_bindings: bool,
+    /// Pinned validator PeerIds (`libp2p.validator_peer_ids`): protected
+    /// like on-chain bound peers.
+    pub pinned_validator_peers: Vec<String>,
+    /// How often a Kademlia random walk looks for new peers.
+    pub kad_walk_interval: std::time::Duration,
+}
+
+impl Default for PeeringConfig {
+    fn default() -> Self {
+        Self {
+            data_dir: None,
+            discovery: true,
+            outbound_target: 8,
+            max_outbound_per_subnet: 2,
+            anchor_peers: 2,
+            addrbook_max_entries: 1024,
+            addrbook_bucket_cap: 32,
+            allow_private_addrs: false,
+            external_addr_confirmations: 3,
+            autonat: true,
+            ban_score_threshold: -4000.0,
+            ban_duration: std::time::Duration::from_secs(3600),
+            enforce_validator_bindings: false,
+            pinned_validator_peers: Vec::new(),
+            kad_walk_interval: std::time::Duration::from_secs(120),
+        }
+    }
 }
 
 impl P2pConfig {
@@ -71,6 +148,7 @@ impl P2pConfig {
             max_peers_per_asn: 3,
             chain_id: chain_id.into(),
             hybrid_kem_enabled: true,
+            peering: PeeringConfig::default(),
         }
     }
 }

@@ -89,6 +89,18 @@ viper_libp2p_common:
   # validator's deterministic PeerId once the on-chain ValidatorPeerId
   # registry lands in M2.
   validator_peer_ids: []
+  # Public multiaddrs this node advertises (Identify/Kademlia), e.g.
+  # "/dns4/boot1.example.org/udp/26656/quic-v1". Set per host when the node
+  # listens on a private address behind NAT. Empty: the node advertises an
+  # observed address only once peers in 3 distinct /16s and AutoNAT agree
+  # on it (ADR-106).
+  external_addrs: []
+  # ADR-106 knobs (libp2p.peering) are left to their defaults; uncomment to
+  # override, e.g.:
+  # peering:
+  #   outbound_target: 8
+  #   max_outbound_per_subnet: 2
+  #   enforce_validator_bindings: false
 
 # ── SECURITY-FIX-PLAN.md §1 — validator keystore migration ───────────────
 #

@@ -8,6 +8,38 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.35.0 — finding and keeping peers (TASK-278, ADR-106) (2026-12-23)
+
+No rule change: the network rules stay at version 12. No change on the wire for the protocols
+0.34 speaks; mixed 0.34 / 0.35 networks work.
+
+- **Added — persistent address book** (`<data_dir>/p2p-addrbook.json`, `pqc-p2p::addrbook`).
+  Peers learned from Identify, from the bootstrap list and from Kademlia are kept across
+  restarts, bucketed by the /16 (/32) of their source (32 per bucket, 1024 in all), aged out after
+  five failed dials in a row or seven days unseen, written atomically. Anchors: the two
+  longest-lived outbound peers are dialled first at the next start.
+- **Added — Kademlia discovery** under `/viper/<chain_id>/kad/1.0.0`, fed from Identify (public
+  addresses only unless `libp2p.peering.allow_private_addrs`), with random walks every 120 s.
+- **Added — outbound target** (8) topped up from the address book with at most two outbound
+  connections per /16 (/32).
+- **Added — peer-confirmed external address**: with no static `external_addrs`, an observed
+  address is advertised once peers in three distinct /16s report it and AutoNAT v1 had it dialled
+  back. Static `external_addrs` still win.
+- **Added — validator peers from the chain**: the ADR-047 bindings of active, candidate and jailed
+  validators reach the swarm every 30 s; those peers, the pinned `validator_peer_ids` and the
+  bootstrap peers are never banned, are exempt from the per-subnet inbound cap and are
+  redialled; libp2p's connection caps, two connections per peer included, still apply to them.
+  `libp2p.peering.enforce_validator_bindings` (off by default) makes a validator refuse unbound
+  inbound peers; nothing is enforced while the chain holds no binding.
+- **Added — ban list**: a peer whose gossip score falls below -4000 is banned for an hour
+  (disconnected, refused, out of the address book); bans survive a restart.
+- **Added — metrics** `pqchain_p2p_addrbook_entries`, `pqchain_p2p_outbound_peers`,
+  `pqchain_p2p_banned_peers`, `pqchain_p2p_bans_total`, `pqchain_p2p_external_addrs`,
+  `pqchain_p2p_validator_peers`, `pqchain_p2p_inbound_refused_unbound_total`.
+- **Config** — every knob under the optional `libp2p.peering` section (`specs/p2p-libp2p.md`
+  §8.1); a node.json without it gets the defaults, `discovery: false` gives back the 0.34
+  behaviour. `pqcd ceremony` and the Ansible template now write `libp2p.external_addrs`.
+
 ### 0.34.0 — the SDKs sign; a key_add the executor refuses is refused at admission (TASK-277, ADR-105) (2026-12-22)
 
 No rule change: the network rules stay at version 12.
