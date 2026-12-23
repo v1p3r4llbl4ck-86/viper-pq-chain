@@ -115,6 +115,10 @@ jobs:
           path: .
           format: cyclonedx-json
           output-file: dist/viper-pq-chain-${{ github.ref_name }}.cdx.json
+          # The release job attaches dist/*. Left on, a re-run (to add a desktop
+          # package that had no runner) finds the release already there and
+          # fails attaching with a read-only token, skipping the release job.
+          upload-release-assets: false
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist
