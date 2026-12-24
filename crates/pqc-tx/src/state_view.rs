@@ -52,4 +52,12 @@ pub trait StateView: Send + Sync {
     fn fork_digest(&self) -> ForkDigest {
         ForkDigest::viper_research_1()
     }
+
+    /// For a `Delegate`, `Undelegate` or `ValidatorSetCommission`, the
+    /// verdict execution would give against this state (ADR-109): `Some(Err)`
+    /// with the reason when it would refuse it. `None` for any other message
+    /// type, and by default (test doubles: left to execution).
+    fn staking_admission(&self, _tx: &pqc_types::Transaction) -> Option<Result<(), String>> {
+        None
+    }
 }

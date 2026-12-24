@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v13"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V12;
-/// With `test-rules-v13` the build also knows a version 13 that changes
+#[cfg(not(feature = "test-rules-v14"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V13;
+/// With `test-rules-v14` the build also knows a version 14 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v13")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 13;
+#[cfg(feature = "test-rules-v14")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 14;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -169,6 +169,23 @@ pub const RULES_VERSION_V12: u16 = 12;
 /// (rules version 12)?
 pub fn protected_mode(rules_version: u16) -> bool {
     rules_version >= RULES_VERSION_V12
+}
+
+/// Rules version 13 — delegation and open validator entry (ADR-109). An
+/// account can bond stake to a validator (`Delegate`), take it back after
+/// the unbonding period (`Undelegate`); a validator sets the commission it
+/// keeps on the fees it earns (`ValidatorSetCommission`), and shares the
+/// rest with its delegators. A candidate enters the active set on stake:
+/// self-bond plus delegations of at least
+/// [`crate::staking::VALIDATOR_MIN_POWER`], one per activation height,
+/// highest first; one that entered so and lost its stake leaves. Votes
+/// still count one per validator. Up to version 12 none of this exists.
+pub const RULES_VERSION_V13: u16 = 13;
+
+/// Are delegation and open entry in force under `rules_version` (rules
+/// version 13)?
+pub fn delegation(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V13
 }
 
 /// How long protected mode lasts after a slash, in blocks (ADR-100 §3):
@@ -476,6 +493,7 @@ pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
         (10, 29_000),
         (11, 32_000),
         (12, 34_000),
+        (13, 42_000),
     ],
 )];
 
@@ -600,6 +618,15 @@ mod proofs {
         assert!(declared_quorum(RULES_VERSION_V11) && !declared_quorum(RULES_VERSION_V10));
         assert!(protected_mode(RULES_VERSION_V12) && !protected_mode(RULES_VERSION_V11));
     }
+
+    #[kani::proof]
+    fn the_switch_of_version_13_stays_on() {
+        let low: u16 = kani::any();
+        let high: u16 = kani::any();
+        kani::assume(low <= high);
+        assert!(!delegation(low) || delegation(high));
+        assert!(delegation(RULES_VERSION_V13) && !delegation(RULES_VERSION_V12));
+    }
 }
 
 #[cfg(test)]
@@ -710,7 +737,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v13"))]
+    #[cfg(not(feature = "test-rules-v14"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
@@ -726,25 +753,26 @@ mod tests {
                 up(10, 900),
                 up(11, 1_000),
                 up(12, 1_100),
-                up(13, 1_200)
+                up(13, 1_200),
+                up(14, 1_300)
             ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 13,
-                supported: 12
+                rules_version: 14,
+                supported: 13
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v13"))]
+    #[cfg(not(feature = "test-rules-v14"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 13),
+            s.check_header(50, 14),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 13,
-                supported: 12
+                found: 14,
+                supported: 13
             })
         );
         assert_eq!(

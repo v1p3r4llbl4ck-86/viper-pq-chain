@@ -69,12 +69,16 @@ pub(crate) mod batch;
 pub(crate) mod hybrid;
 pub(crate) mod long_term;
 pub(crate) mod offline;
+pub(crate) mod staking;
 pub use batch::cmd_batch;
 pub use hybrid::{cmd_wallet_hybrid_status, cmd_wallet_register_classical_key};
 pub use long_term::{
     cmd_wallet_attest, cmd_wallet_attest_lt, cmd_wallet_hybrid_key_add, cmd_wallet_lt_key_add,
 };
 pub use offline::{cmd_wallet_broadcast, cmd_wallet_prepare, cmd_wallet_sign_offline};
+pub use staking::{
+    cmd_wallet_delegate, cmd_wallet_delegations, cmd_wallet_set_commission, cmd_wallet_undelegate,
+};
 
 /// The signing-domain prefix of the chain behind `node` (ADR-053 §T1.2), read
 /// from its `/v1/status`. Everything a wallet signs for that chain starts from
@@ -2007,10 +2011,11 @@ fn exit_status_word(record: &serde_json::Value) -> String {
     }
 }
 
-/// `apply_validator_exit` takes an active validator and, from rules
-/// version 7, a jailed one.
+/// `apply_validator_exit` takes an active validator, from rules version 7
+/// a jailed one, and from rules version 13 a candidate (the node refuses
+/// it before).
 fn exit_allowed_from(status: &str) -> bool {
-    matches!(status, "active" | "jailed")
+    matches!(status, "active" | "jailed" | "candidate")
 }
 
 #[cfg(test)]
@@ -2035,10 +2040,11 @@ mod exit_validator_tests {
     }
 
     #[test]
-    fn only_an_active_or_jailed_validator_can_leave() {
+    fn only_an_active_jailed_or_candidate_validator_can_leave() {
         assert!(exit_allowed_from("active"));
         assert!(exit_allowed_from("jailed"));
-        for s in ["candidate", "unbonding", "exited", "unknown"] {
+        assert!(exit_allowed_from("candidate"));
+        for s in ["unbonding", "exited", "unknown"] {
             assert!(!exit_allowed_from(s), "{s}");
         }
     }

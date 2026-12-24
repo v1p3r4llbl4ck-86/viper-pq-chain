@@ -8,10 +8,32 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
-### Next (0.37.0, not yet released)
+### 0.37.0 — delegation and open validator entry, rules version 13 at block 42 000 (TASK-281, ADR-109) (2026-12-24)
 
-No rule change, no change on the wire, no change to what a node does: benchmark code, scripts
-and documents.
+**Consensus rule change.** Rules version 13 (delegation and open entry) is scheduled on
+`viper-testnet-7` at block **42 000** (`UPGRADES.md`). Every node must run v0.37.0 before that
+height; a node on an older release stops following the chain there and says so. Every other change
+below is benchmark code, scripts and documents.
+
+- **Added — delegation and open validator entry, rules version 13 (TASK-281, ADR-109,
+  [specs/delegation.md](specs/delegation.md))**. Three transactions: `Delegate` (`0x0408`) bonds
+  test coins to a validator, `Undelegate` (`0x0409`) returns them after the unbonding period of
+  self-bonds (201 600 + 2 blocks), `ValidatorSetCommission` (`0x040A`, default 1 000 bps, at most
+  5 000, steps of at most 500 once every 14 400 blocks). The fees a validator is paid are shared
+  with its delegators, net of commission, in proportion to stake; a slash takes the same fraction
+  of its delegations and of undelegations started at or after the evidence height. A candidate
+  registers with a self-bond of 10^10 venom and enters the set at an activation height when its
+  self-bond plus delegations reach 10^12, one per activation height, highest stake first, ready
+  to sign and declared, never in protected mode, at most 24 active; one that entered so and falls
+  below the floor leaves; a candidate may exit. **Votes still count one per validator**: stake
+  decides admission, removal and the share of fees, not voting weight, so the quorum, the light
+  client and evidence files are unchanged. State category `0x19` (no leaf before the first
+  staking transaction: earlier state roots unchanged), in checkpoints. Mempool admission runs the
+  executor's checks (`STAKING_REFUSED`). Routes `GET /v1/validators/{address}/delegations` and
+  `GET /v1/accounts/{address}/delegations`; CLI `pqcd wallet delegate | undelegate |
+  set-commission | delegations`; `pqcd wallet exit-validator` accepts a candidate. The test-only
+  feature `test-rules-v13` is now `test-rules-v14`. Test coins only: nothing here is an offer or
+  a promised amount.
 
 - **Added — benchmarks of the current network (TASK-280, ADR-108)**: [docs/benchmarks.md](docs/benchmarks.md)
   says what was measured, how, on what machine and what the numbers do not say; the raw results

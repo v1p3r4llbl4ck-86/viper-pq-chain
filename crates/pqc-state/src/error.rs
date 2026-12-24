@@ -263,6 +263,30 @@ pub enum ApplyError {
     #[error("PROTECTED_MODE: the chain is in protected mode after a slash (until height {until}); governance proposals, ValidatorRegister and ValidatorUnjail wait until it ends")]
     ProtectedMode { until: u64 },
 
+    // delegation and open entry (ADR-109, rules version 13)
+    #[error("DELEGATION_NOT_ACTIVE: Delegate, Undelegate and ValidatorSetCommission are valid from rules version 13")]
+    DelegationNotActive,
+    #[error("DELEGATION_VALIDATOR_NOT_FOUND: no validator is registered at this address")]
+    DelegationValidatorNotFound,
+    #[error("DELEGATION_VALIDATOR_NOT_OPEN: stake can be delegated only to a candidate or active validator that is not tombstoned")]
+    DelegationValidatorNotOpen,
+    #[error("DELEGATION_TO_SELF: a validator's own stake is its self-bond, not a delegation")]
+    DelegationToSelf,
+    #[error("DELEGATION_TOO_SMALL: a delegation, and what an undelegation leaves of it, is at least {minimum} venom")]
+    DelegationTooSmall { minimum: u128 },
+    #[error("DELEGATION_AMOUNT_ZERO: the amount must be above zero")]
+    DelegationAmountZero,
+    #[error("DELEGATORS_FULL: the validator already has {max} delegators")]
+    DelegatorsFull { max: usize },
+    #[error("DELEGATION_NOT_FOUND: the sender has no delegation of that amount to this validator (delegated: {delegated} venom)")]
+    DelegationNotFound { delegated: u128 },
+    #[error("UNBONDING_FULL: {0}")]
+    UnbondingFull(String),
+    #[error("COMMISSION_REFUSED: {0}")]
+    CommissionRefused(String),
+    #[error("COMMISSION_VALIDATOR_NOT_ELIGIBLE: sender must be a registered validator that has not exited and is not tombstoned")]
+    CommissionValidatorNotEligible,
+
     // release declarations (ADR-098, rules version 10)
     #[error("RELEASE_DECLARATION_NOT_ACTIVE: ValidatorDeclareRelease and ReleasePublisherUpdate are valid from rules version 10")]
     ReleaseDeclarationNotActive,

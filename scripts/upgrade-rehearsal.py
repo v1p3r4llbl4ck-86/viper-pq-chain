@@ -23,7 +23,7 @@ REHEARSE_RULES_VERSION=3 rehearses rules version 3 (agreement in two voting
 phases, ADR-077): PQCD_OLD is a v0.6.x release, PQCD_NEW a build that knows
 version 3. The versions below the rehearsed one are in force from the first
 blocks on every node, old binary included. For a version with no released
-rule yet, PQCD_NEW can be a build with the test-only feature `test-rules-v13`.
+rule yet, PQCD_NEW can be a build with the test-only feature `test-rules-v14`.
 From version 7 on, the base holds version 6 (hybrid consensus signatures):
 it comes at block 30 and the validator registers its classical key before.
 Ports 46656-46677 on 127.0.0.1 must be free.

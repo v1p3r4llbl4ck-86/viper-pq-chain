@@ -61,4 +61,11 @@ pub enum MempoolError {
     /// `(sender, nonce)` slot.
     #[error("KEY_PAYLOAD_INVALID: {0}")]
     KeyPayloadInvalid(String),
+
+    /// A `Delegate`, `Undelegate` or `ValidatorSetCommission` execution
+    /// would refuse against the current state (ADR-109): before rules
+    /// version 13, a validator that does not take delegations, an amount
+    /// that is not delegated, a commission change out of bounds...
+    #[error("STAKING_REFUSED: {0}")]
+    StakingRefused(String),
 }

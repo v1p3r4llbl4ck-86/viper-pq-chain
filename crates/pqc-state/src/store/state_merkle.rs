@@ -520,6 +520,13 @@ pub(super) fn compute_classical_key_leaf_hash(key: &pqc_types::ValidatorClassica
     d.finish()
 }
 
+/// Leaf of a validator's staking record (category `0x19`, ADR-109).
+pub(super) fn compute_staking_leaf_hash(record: &pqc_types::staking::ValidatorStaking) -> [u8; 32] {
+    let mut d = TaggedHasher::new(b"VIPER-STAKING-V1");
+    d.push_chunk(&record.leaf_payload());
+    d.finish()
+}
+
 /// Leaf of the release publishers (category `0x16`, ADR-098): the count,
 /// then the addresses in ascending order.
 pub(super) fn compute_release_publishers_leaf_hash(

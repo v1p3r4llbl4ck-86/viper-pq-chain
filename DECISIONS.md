@@ -5611,3 +5611,112 @@ rerun them.
   1 s blocks the CPU of the reference machine starts to count, around 40 per second
   (`docs/benchmarks.md`, KNOWN-ISSUES R-28). This is a property of the parameters, recorded,
   not changed here.
+
+## ADR-109 - Delegation And Open Validator Entry
+
+**Date:** 2026-12-24 · **Status:** Accepted · Point 9 of the plan against the gaps · Rule change: rules version 13. New transactions, new state category `0x19`, no change to blocks, votes, quorum or peer protocols.
+
+### Context
+
+As of rules version 12 a validator enters by registering with a self-bond of at least
+`VALIDATOR_MIN_SELF_BOND` (10^12  units, ADR-078). The faucet gives 10^7  units a day, so the bond
+can only come from whoever holds the coins of the test network: admission is "by invitation" in
+practice, through a transfer of coins that then belong to the guest. Nobody but the operator can
+put stake behind a validator, and the operator cannot take back what it gave.
+
+Every quorum of the chain counts validators, one vote each (`pqc_types::quorum`, ADR-101): the
+commit rule, the two-phase machine, governance, `viper-evidence`, the light client of ADR-107 and
+the Kani proofs. The four validators of `viper-testnet-7` registered before version 4 and hold a
+self-bond of 10^6  units each. Fees are paid half to the proposer and half in equal parts to the
+active validators (`distribute_block_fees`); there is no other reward. Equivocation slashes the
+self-bond (5 %, correlation multiplier) and tombstones the validator.
+
+### Decision
+
+1. **Validators keep one vote each.** Stake (self-bond plus delegations, the validator's
+   *power*) decides who may enter, in which order, who must leave, and how the fees a validator
+   earns are shared; it does not weight votes. Stake-weighted votes would change the commit rule,
+   the light client, evidence files and their verifier in other languages, governance and the
+   formal proofs at once, and on a network whose coins are held by one operator they would give
+   that operator's choices more weight, not less. It can come later as its own rules version;
+   nothing here prevents it. The light client of ADR-107 is unchanged: the set is still the
+   active records of category `0x07`, and every change of it is a handoff it verifies.
+2. **Delegation (`Delegate`, `0x0408`).** Payload `{1: validator (32 bytes), 2: amount (16 bytes
+   big-endian)}`. The amount leaves the sender's balance and is bonded to the validator. Refused:
+   below rules version 13; an amount below `MIN_DELEGATION` (10^7  units, one faucet drip) for a new
+   delegation, or zero; the validator unknown, tombstoned, or not candidate or active; the sender
+   is the validator itself (its stake is its self-bond); a validator that already has
+   `MAX_DELEGATORS_PER_VALIDATOR` (64) delegators, for a new delegator; a balance below the amount.
+3. **Undelegation (`Undelegate`, `0x0409`).** Same payload. The amount leaves the delegation and
+   waits for the unbonding period of self-bonds (`unbonding_release_height`, 201 600 blocks plus
+   two under version 7 and later), then returns to the delegator's balance at the end of that
+   block. What stays delegated is zero or at least `MIN_DELEGATION`. At most
+   `MAX_UNBONDING_PER_DELEGATION` (4) unbondings per delegator and validator, and
+   `MAX_UNBONDING_PER_VALIDATOR` (256) per validator, are pending at once. Allowed whatever the
+   validator's status. **No redelegation**: moving stake is an undelegation and a new delegation,
+   so a stake is never bonded to two validators at once and is never moved away from a slash.
+4. **Commission (`ValidatorSetCommission`, `0x040A`).** Payload `{1: commission_bps (uint)}`,
+   sent by the validator. Default `DEFAULT_COMMISSION_BPS` (1 000, 10 %), at most
+   `MAX_COMMISSION_BPS` (5 000); a change moves it by at most `MAX_COMMISSION_STEP_BPS` (500)
+   and comes at least `COMMISSION_CHANGE_INTERVAL_BLOCKS` (14 400, one day of blocks) after the
+   previous change. A delegator who disagrees has the time of one change to undelegate.
+5. **Sharing what a validator earns.** From version 13, every amount `R` a validator is paid
+   from the fees of a block (its proposer share, its pool share, the rounding remainder) is split
+   when it has delegations: `C = R × commission / 10 000` stays with the validator; of the rest,
+   each delegator receives `⌊(R − C) × d / P⌋` where `d` is its bonded delegation and `P` the
+   validator's power; what the floors leave goes to the validator. The split is computed with
+   exact 256-bit intermediate products, delegators in address order. Every base unit paid is credited
+   once: nothing is created or burned. This is a share of fees the network already pays, in test
+   coins; there is no issuance and no promised amount.
+6. **Open entry.** From version 13:
+   - `ValidatorRegister` needs a self-bond of `VALIDATOR_MIN_SELF_BOND_V13` (10^10  units) and
+     enters a candidate, as from version 4. A candidate may leave with `ValidatorExit`
+     (unbonding as for an active validator).
+   - At an activation height (a multiple of 60) a candidate is **eligible** when its power is at
+     least `VALIDATOR_MIN_POWER` (10^12, the floor of version 4: a validator still stands on the
+     same stake, now gathered from delegators), it is ready to sign (classical key, version 6),
+     it holds a release declaration valid at the next height (version 11), the chain is not in
+     protected mode at the next height (version 12), and the active set has fewer than
+     `VALIDATOR_MAX_ACTIVE_SET_SIZE` (24) members. **At most one** eligible candidate becomes
+     active per activation height: the one with the highest power, then the earliest
+     registration, then the lowest address. One change at a time keeps every handoff of the light
+     client a change of one validator and gives operators sixty blocks to react.
+   - A validator that became active under version 13 and whose power has fallen below
+     `VALIDATOR_MIN_POWER` starts unbonding at the next activation height (as by `ValidatorExit`),
+     unless it is the last active validator. This is how stake that admitted a validator can
+     remove it: the holder undelegates. Validators active before version 13 are not subject to it
+     (the four of `viper-testnet-7` hold 10^6  units each and would otherwise all leave at once).
+   - No allowlist, no operator signature, no governance vote: what admits is stake. On
+     `viper-testnet-7` the stake is, in practice, the operator's, so the operator admits a guest
+     by delegating to it, and can withdraw by undelegating, without giving it coins.
+7. **Slashing reaches delegations.** A slash under version 13 takes the same fraction (after the
+   correlation multiplier) of every bonded delegation to the slashed validator and of every
+   pending undelegation from it that started at or after the height of the evidence. The amounts
+   go to the account the self-bond slash goes to. The correlation ledger keeps counting
+   self-bonds only, as before.
+8. **State.** Category `0x19`, one leaf per validator that has a commission set, a delegation or
+   a pending undelegation, keyed by the validator's address: commission, height of its last
+   change, whether the validator entered under version 13, delegations in delegator order,
+   pending undelegations in (release height, delegator, start height) order. No leaf exists before
+   the first transaction of version 13, so every state root of earlier heights is unchanged and
+   blocks before the activation replay as they did.
+9. **Feature.** Execution of the three transactions, the split and the slash of delegations are
+   behind `token_economics`; a build without it refuses the transactions
+   (`TokenEconomicsDisabled`) and has no leaf of category `0x19`.
+10. **Schedule.** Version 13 is scheduled on `viper-testnet-7` at block 42 000 by v0.37.0
+    (`UPGRADES.md`), and on local and test networks as their schedules say.
+
+### Consequences
+
+- Anyone can run a candidate; it enters when holders of enough stake delegate to it. On a
+  network whose coins come from one operator this does not by itself open the set: it moves the
+  decision from a transfer of coins to a delegation that can be withdrawn.
+- With one vote each, a validator that enters and stays silent weighs on the quorum as before.
+  The defences are the power floor, one entry per sixty blocks, the cap of 24, and removal when
+  its delegators withdraw; there is still no removal for downtime (KNOWN-ISSUES).
+- A delegator's stake is exposed to its validator's slash for the whole unbonding period, and
+  locked for it after undelegating.
+- 64 delegators per validator can be filled by small delegations from many accounts; the floor
+  of one faucet drip makes that cost 64 drips. Recorded in KNOWN-ISSUES.
+- Fee crediting costs one account update per delegator of each paid validator per block, at most
+  64 × 24.

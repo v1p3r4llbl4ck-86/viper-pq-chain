@@ -398,6 +398,123 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /v1/accounts/{address}/delegations:
+    get:
+      tags: [Accounts, Validators]
+      summary: Delegations of an account (rules version 13, ADR-109)
+      description: |
+        The account's bonded delegations and pending undelegations, across validators. Amounts
+        are decimal strings of venom, the test coins of a test network. Empty lists before rules
+        version 13. `specs/delegation.md`.
+      operationId: getAccountDelegations
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: The account's delegations (possibly none)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      delegator: { type: string }
+                      delegations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            validator: { type: string }
+                            amount: { type: string }
+                      unbonding:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            validator: { type: string }
+                            amount: { type: string }
+                            start_height: { type: integer }
+                            release_height: { type: integer }
+        "400":
+          description: Malformed address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/validators/{address}/delegations:
+    get:
+      tags: [Validators]
+      summary: Stake of a validator (rules version 13, ADR-109)
+      description: |
+        Self-bond, delegations, pending undelegations, power (self-bond plus delegations) and
+        commission of a validator. Power decides admission and the share of fees, not the weight
+        of votes: every validator counts once. Amounts are decimal strings of venom.
+      operationId: getValidatorDelegations
+      parameters:
+        - name: address
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: The validator's stake
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      validator: { type: string }
+                      status: { type: string }
+                      self_bond: { type: string }
+                      delegated: { type: string }
+                      power: { type: string }
+                      commission_bps: { type: integer }
+                      commission_changed_at: { type: integer, nullable: true }
+                      entered_on_stake: { type: boolean }
+                      delegations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            delegator: { type: string }
+                            amount: { type: string }
+                      unbonding:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            delegator: { type: string }
+                            amount: { type: string }
+                            start_height: { type: integer }
+                            release_height: { type: integer }
+        "400":
+          description: Malformed address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No validator at this address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   # ── Algorithms ──────────────────────────────────────────────────────────────
   /v1/algorithms:
     get:

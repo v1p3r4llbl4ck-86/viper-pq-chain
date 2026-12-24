@@ -297,7 +297,16 @@ pub fn apply_submit_equivocation_evidence<V: SignatureVerifier>(
     }
 
     // Step 3: credit slash_amount to treasury (create account if absent).
-    credit_treasury(store, slash_amount)?;
+    // Rules version 13 (ADR-109 §7): the same fraction of the stake
+    // delegated to the validator goes to the same account. The correlation
+    // ledger below keeps counting the self-bond alone.
+    let delegated_slash = crate::apply::delegation::slash_delegations(
+        store,
+        &validator_addr,
+        effective_fraction_bps,
+        evidence.height,
+    );
+    credit_treasury(store, slash_amount.saturating_add(delegated_slash))?;
 
     // Step 3a: record this slash in the correlation ledger (ADR-048, D-02).
     // Recorded AFTER treasury credit but still inside the same apply_tx working

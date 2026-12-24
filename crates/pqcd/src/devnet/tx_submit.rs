@@ -234,6 +234,7 @@ pub(super) fn mempool_error_code(err: &MempoolError) -> (&'static str, StatusCod
             ("BALANCE_INSUFFICIENT", StatusCode::BAD_REQUEST)
         }
         MempoolError::KeyPayloadInvalid(_) => ("INVALID_PAYLOAD", StatusCode::BAD_REQUEST),
+        MempoolError::StakingRefused(_) => ("STAKING_REFUSED", StatusCode::BAD_REQUEST),
     }
 }
 

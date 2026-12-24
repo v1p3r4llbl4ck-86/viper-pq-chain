@@ -114,7 +114,7 @@ default = ["token_economics"]
 ## Test only: the build also applies rules version 2 (a no-op upgrade that
 ## exists to exercise an upgrade boundary, `tests/upgrade_boundary.rs`).
 ## A node built with it says so at startup. Never part of a release build.
-test-rules-v13 = ["pqc-types/test-rules-v13"]
+test-rules-v14 = ["pqc-types/test-rules-v14"]
 
 ## Test only: the local network `viper-release-test` has a release publisher
 ## (`tests/release_declaration.rs`, ADR-098). A node built with it says so at
@@ -187,6 +187,10 @@ rqrr = { version = "0.11", default-features = false }
 # without it every assertion is vacuously true. Never run them vacuously.
 [[test]]
 name = "release_declaration"
+required-features = ["test-release-publishers"]
+
+[[test]]
+name = "delegation_devnet"
 required-features = ["test-release-publishers"]
 
 [[test]]

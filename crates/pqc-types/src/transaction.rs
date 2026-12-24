@@ -49,6 +49,10 @@ pub enum MsgType {
     // A validator declares the release it runs (ADR-098). Valid from rules
     // version 10.
     ValidatorDeclareRelease = 0x0407,
+    // Delegation and open entry (ADR-109). Valid from rules version 13.
+    Delegate = 0x0408,
+    Undelegate = 0x0409,
+    ValidatorSetCommission = 0x040A,
     // Archival-overlay transactions (ADR-045, SPEC-ARCHIVAL-001 §4.6, TASK-161).
     ArchivalRecordSubmit = 0x0700,
     ArchivalRecordAddAnchor = 0x0701,
@@ -79,6 +83,9 @@ impl MsgType {
             0x0405 => Some(Self::ValidatorRegisterArchivalKey),
             0x0406 => Some(Self::ValidatorRegisterClassicalKey),
             0x0407 => Some(Self::ValidatorDeclareRelease),
+            0x0408 => Some(Self::Delegate),
+            0x0409 => Some(Self::Undelegate),
+            0x040A => Some(Self::ValidatorSetCommission),
             0x0700 => Some(Self::ArchivalRecordSubmit),
             0x0701 => Some(Self::ArchivalRecordAddAnchor),
             0x0702 => Some(Self::ArchivalRecordRenew),
@@ -89,7 +96,11 @@ impl MsgType {
     pub fn required_permission_bit(self) -> u32 {
         use crate::keyset::allowed_tx;
         match self {
-            Self::VaultCreate | Self::VaultPolicyUpdate | Self::TokenTransfer => allowed_tx::VAULT,
+            Self::VaultCreate
+            | Self::VaultPolicyUpdate
+            | Self::TokenTransfer
+            | Self::Delegate
+            | Self::Undelegate => allowed_tx::VAULT,
             Self::AttestationCreate
             | Self::AttestationRevoke
             | Self::ProofAnchor
@@ -106,6 +117,7 @@ impl MsgType {
             | Self::ValidatorRegisterArchivalKey
             | Self::ValidatorRegisterClassicalKey
             | Self::ValidatorDeclareRelease
+            | Self::ValidatorSetCommission
             | Self::ArchivalRecordSubmit
             | Self::ArchivalRecordAddAnchor
             | Self::ArchivalRecordRenew => allowed_tx::GOVERNANCE,

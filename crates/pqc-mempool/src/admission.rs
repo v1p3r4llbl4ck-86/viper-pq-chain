@@ -165,6 +165,14 @@ pub fn try_admit(
             .map_err(|e| MempoolError::KeyPayloadInvalid(e.to_string()))?;
     }
 
+    // ── Step 5d: a staking transaction execution would refuse ────────────────
+    // Delegate / Undelegate / ValidatorSetCommission (ADR-109) are checked
+    // with the executor's own rules against the current state, so that one
+    // that can never be included does not hold the sender's nonce slot.
+    if let Some(Err(reason)) = state.staking_admission(&tx) {
+        return Err(MempoolError::StakingRefused(reason));
+    }
+
     // ── Step 6: Replacement policy — SPEC-FEE-001 §11 ────────────────────────
     let mut replaced_hash: Option<[u8; 32]> = None;
 

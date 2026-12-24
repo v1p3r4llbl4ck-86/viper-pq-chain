@@ -625,6 +625,7 @@ fn write_versioned_checkpoint(dir: &Path, version: u16) {
             release_publishers: None,
             release_declarations: Vec::new(),
             protected_mode: None,
+            staking: Vec::new(),
         },
     };
     write_cbor(&checkpoints_dir.join(CHECKPOINT_FILE), &record).unwrap();
@@ -945,4 +946,45 @@ fn a_checkpoint_carries_protected_mode() {
     assert_eq!(restored.state_root(), root);
     assert_eq!(restored.protected_mode(), state.protected_mode());
     assert!(restored.protected_at(500 + pqc_types::PROTECTED_MODE_BLOCKS));
+}
+
+/// A checkpoint carries the staking records (ADR-109), and does not name
+/// them while there are none.
+#[test]
+fn a_checkpoint_carries_staking_records() {
+    use crate::storage::{record_into_state, state_into_record};
+    use pqc_types::staking::{PendingUndelegation, ValidatorStaking};
+    let fork_digest = pqc_types::ForkDigest([7, 7, 7, 7]);
+    let mut state = StateStore::new();
+    state.set_fork_digest(fork_digest);
+    let named = |state: &StateStore| {
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&state_into_record(state), &mut bytes).unwrap();
+        bytes.windows(7).any(|w| w == b"staking")
+    };
+    assert!(!named(&state));
+
+    let mut st = ValidatorStaking {
+        commission_bps: Some(1_200),
+        commission_changed_at: Some(40),
+        entered_on_stake: true,
+        ..Default::default()
+    };
+    st.delegations.insert([3; 32], 5_000_000_000);
+    st.push_unbonding(PendingUndelegation {
+        delegator: [4; 32],
+        amount: u128::MAX / 3,
+        start_height: 50,
+        release_height: 201_652,
+    });
+    state.set_validator_staking(&pqc_types::account::Address([2; 32]), st.clone());
+    let root = state.state_root();
+    assert!(named(&state));
+    let restored =
+        record_into_state(state_into_record(&state), &[], fork_digest).expect("checkpoint");
+    assert_eq!(restored.state_root(), root);
+    assert_eq!(
+        restored.validator_staking(&pqc_types::account::Address([2; 32])),
+        Some(&st)
+    );
 }

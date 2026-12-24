@@ -9,6 +9,7 @@ pub mod archival;
 pub mod attestation;
 pub mod classical_key;
 pub mod consensus_rotate;
+pub mod delegation;
 pub mod governance;
 pub mod key_mgmt;
 pub mod proof_anchor;
@@ -24,7 +25,7 @@ use pqc_tx::validate::{actual_fee_breakdown, FeeParams};
 use pqc_types::{
     account::{Account, Address},
     keyset::KeySet,
-    transaction::Transaction,
+    transaction::{MsgType, Transaction},
 };
 
 /// Passthrough verifier for devnet builds without the `pq-verifier` feature.
@@ -128,6 +129,16 @@ pub fn apply_tx(
     // version or links is not executed at all, as when the payload decoder
     // knew no such key: checked before the gas, so it is never included.
     attestation::check_object_relations_active(store, tx)?;
+    // Before rules version 13 the staking transactions do not exist: a node
+    // of an earlier release cannot even decode them, so they are never
+    // executed, not even as out of gas (ADR-109).
+    if matches!(
+        tx.msg_type,
+        MsgType::Delegate | MsgType::Undelegate | MsgType::ValidatorSetCommission
+    ) && !pqc_types::delegation(store.rules_version())
+    {
+        return Err(ApplyError::DelegationNotActive);
+    }
 
     if tx.gas_limit < scheduled_gas {
         settle_sender(store, tx, tx.fee)?;
@@ -172,8 +183,6 @@ pub fn apply_tx(
 }
 
 fn apply_payload(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyError> {
-    use pqc_types::transaction::MsgType;
-
     // ADR-100 §3: while the chain is protected after a slash, nothing that
     // changes the rules or brings a validator (back) in.
     if matches!(
@@ -217,6 +226,16 @@ fn apply_payload(store: &mut StateStore, tx: &Transaction) -> Result<(), ApplyEr
         }
         MsgType::ValidatorRegisterClassicalKey => dispatch_register_classical_key(store, tx),
         MsgType::ValidatorDeclareRelease => release::apply_validator_declare_release(store, tx),
+        #[cfg(feature = "token_economics")]
+        MsgType::Delegate => delegation::apply_delegate(store, tx),
+        #[cfg(feature = "token_economics")]
+        MsgType::Undelegate => delegation::apply_undelegate(store, tx),
+        #[cfg(feature = "token_economics")]
+        MsgType::ValidatorSetCommission => delegation::apply_set_commission(store, tx),
+        #[cfg(not(feature = "token_economics"))]
+        MsgType::Delegate | MsgType::Undelegate | MsgType::ValidatorSetCommission => {
+            Err(ApplyError::TokenEconomicsDisabled)
+        }
         MsgType::ArchivalRecordSubmit => dispatch_archival_record_submit(store, tx),
         MsgType::ArchivalRecordAddAnchor => {
             let h = store.block_height();
@@ -310,8 +329,10 @@ pub fn distribute_block_fees(
     }
 
     // Empty-pool fallback: all validator_fees to proposer (backward compat, tests).
+    // From rules version 13 every amount a validator earns is shared with
+    // its delegators (ADR-109 §5); before, it is credited as is.
     if pool_validators.is_empty() {
-        credit_account(store, proposer, validator_fees);
+        delegation::credit_earning(store, proposer, validator_fees, credit_account);
         return;
     }
 
@@ -325,11 +346,16 @@ pub fn distribute_block_fees(
     let pool_distributed = per_validator.saturating_mul(pool_count);
     let remainder = pool_total.saturating_sub(pool_distributed);
 
-    credit_account(store, proposer, proposer_priority.saturating_add(remainder));
+    delegation::credit_earning(
+        store,
+        proposer,
+        proposer_priority.saturating_add(remainder),
+        credit_account,
+    );
 
     if per_validator > 0 {
         for addr in pool_validators {
-            credit_account(store, addr, per_validator);
+            delegation::credit_earning(store, addr, per_validator, credit_account);
         }
     }
 }

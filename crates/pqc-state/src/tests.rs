@@ -344,6 +344,10 @@ mod hybrid;
 // Validator accountability, rules version 7 (ADR-090).
 mod accountability;
 
+// Delegation and open entry, rules version 13 (ADR-109).
+#[cfg(feature = "token_economics")]
+mod delegation;
+
 // Release publishers and declarations, rules version 10 (ADR-098).
 mod release;
 

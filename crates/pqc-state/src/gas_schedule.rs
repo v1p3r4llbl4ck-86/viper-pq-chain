@@ -134,6 +134,13 @@ pub const GAS_VALIDATOR_REGISTER_CLASSICAL_KEY: u64 = 40;
 /// validator registrations that check a proof.
 pub const GAS_VALIDATOR_DECLARE_RELEASE: u64 = 20;
 
+/// Gas cost for `Delegate` and `Undelegate` (ADR-109): two balance or
+/// record updates and a leaf of at most 64 delegations, twice a transfer.
+pub const GAS_DELEGATION: u64 = 10;
+
+/// Gas cost for `ValidatorSetCommission` (ADR-109): one record update.
+pub const GAS_VALIDATOR_SET_COMMISSION: u64 = 5;
+
 /// Return the deterministic scheduled gas for a supported operation.
 pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> {
     match msg_type {
@@ -158,6 +165,8 @@ pub fn scheduled_gas_for_msg_type(msg_type: MsgType) -> Result<u64, ApplyError> 
         MsgType::ValidatorRegisterArchivalKey => Ok(GAS_VALIDATOR_REGISTER_ARCHIVAL_KEY),
         MsgType::ValidatorRegisterClassicalKey => Ok(GAS_VALIDATOR_REGISTER_CLASSICAL_KEY),
         MsgType::ValidatorDeclareRelease => Ok(GAS_VALIDATOR_DECLARE_RELEASE),
+        MsgType::Delegate | MsgType::Undelegate => Ok(GAS_DELEGATION),
+        MsgType::ValidatorSetCommission => Ok(GAS_VALIDATOR_SET_COMMISSION),
         MsgType::ArchivalRecordSubmit => Ok(GAS_ARCHIVAL_RECORD_SUBMIT),
         MsgType::ArchivalRecordAddAnchor => Ok(GAS_ARCHIVAL_RECORD_ADD_ANCHOR),
         MsgType::ArchivalRecordRenew => Ok(GAS_ARCHIVAL_RECORD_RENEW),

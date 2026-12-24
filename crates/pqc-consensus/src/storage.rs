@@ -1236,6 +1236,22 @@ pub(crate) struct StateSnapshotRecord {
     /// rules version 12. Not written before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     protected_mode: Option<ProtectedModeSnapshotRecord>,
+    /// Staking records of validators (ADR-109), from rules version 13. Not
+    /// written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    staking: Vec<StakingSnapshotRecord>,
+}
+
+/// A validator's staking record in a checkpoint (ADR-109).
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StakingSnapshotRecord {
+    validator: [u8; 32],
+    commission_bps: Option<u16>,
+    commission_changed_at: Option<u64>,
+    entered_on_stake: bool,
+    delegations: Vec<([u8; 32], u128)>,
+    /// `(delegator, amount, start_height, release_height)`.
+    unbonding: Vec<([u8; 32], u128, u64, u64)>,
 }
 
 /// Protected mode in a checkpoint (ADR-100).
@@ -1949,6 +1965,21 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
             until: p.until,
             cause: p.cause,
         }),
+        staking: state
+            .staking_in_order()
+            .map(|(validator, st)| StakingSnapshotRecord {
+                validator: validator.0,
+                commission_bps: st.commission_bps,
+                commission_changed_at: st.commission_changed_at,
+                entered_on_stake: st.entered_on_stake,
+                delegations: st.delegations.iter().map(|(d, a)| (*d, *a)).collect(),
+                unbonding: st
+                    .unbonding
+                    .iter()
+                    .map(|e| (e.delegator, e.amount, e.start_height, e.release_height))
+                    .collect(),
+            })
+            .collect(),
     }
 }
 
@@ -2309,6 +2340,30 @@ pub(crate) fn record_into_state(
         until: p.until,
         cause: p.cause,
     }));
+
+    // Staking records — ADR-109.
+    for rec in record.staking {
+        let mut st = pqc_types::staking::ValidatorStaking {
+            commission_bps: rec.commission_bps,
+            commission_changed_at: rec.commission_changed_at,
+            entered_on_stake: rec.entered_on_stake,
+            delegations: rec
+                .delegations
+                .into_iter()
+                .filter(|(_, a)| *a > 0)
+                .collect(),
+            unbonding: Vec::new(),
+        };
+        for (delegator, amount, start_height, release_height) in rec.unbonding {
+            st.push_unbonding(pqc_types::staking::PendingUndelegation {
+                delegator,
+                amount,
+                start_height,
+                release_height,
+            });
+        }
+        state.set_validator_staking(&Address(rec.validator), st);
+    }
 
     // Identity, not state: a checkpoint does not carry it (see
     // `StateStore::set_fork_digest`).

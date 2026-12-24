@@ -103,6 +103,9 @@ pub enum StateCategory {
     /// Protected mode — ADR-100. A single leaf, present from the first
     /// slash under rules version 12.
     ProtectedMode = 0x18,
+    /// Delegations, pending undelegations and commission of a validator —
+    /// ADR-109. Written from rules version 13 only.
+    Staking = 0x19,
 }
 
 /// The chain in protected mode (ADR-100 §3): a slash under rules version
@@ -665,6 +668,12 @@ pub struct StateStore {
     /// at a height `h` when `h <= until`.
     protected_mode: Option<ProtectedMode>,
 
+    // ── Delegation and open entry (ADR-109, rules version 13) ────────────────
+    /// Per validator: commission, delegations, pending undelegations, and
+    /// whether it entered on stake. A record with nothing in it is removed,
+    /// so no leaf exists before the first transaction of version 13.
+    staking: std::collections::BTreeMap<[u8; 32], pqc_types::staking::ValidatorStaking>,
+
     // ── Governance-scheduled software upgrades (ADR-031) ─────────────────────
     /// Pending binary upgrades voted through governance.  Keyed by proposal_id.
     /// Each entry is checked against `BlockHeader.timestamp` at its
@@ -853,6 +862,7 @@ impl StateStore {
             release_declarations: HashMap::new(),
             release_declaration_leaf_hashes: HashMap::new(),
             protected_mode: None,
+            staking: std::collections::BTreeMap::new(),
         }
     }
 
@@ -1580,6 +1590,35 @@ impl StateStore {
                 self.validator_leaf_hashes.insert(operator.0, leaf);
             }
         }
+        // Rules version 13 (ADR-109): undelegations whose release height
+        // has come return to their delegators, in validator then entry
+        // order. The caller credits them like the self-bonds above.
+        if pqc_types::delegation(rules_version) {
+            let due: Vec<[u8; 32]> = self
+                .staking
+                .iter()
+                .filter(|(_, st)| {
+                    st.unbonding
+                        .first()
+                        .is_some_and(|e| e.release_height <= current_height)
+                })
+                .map(|(op, _)| *op)
+                .collect();
+            for op in due {
+                let Some(mut st) = self.staking.get(&op).cloned() else {
+                    continue;
+                };
+                let split = st
+                    .unbonding
+                    .partition_point(|e| e.release_height <= current_height);
+                for entry in st.unbonding.drain(..split) {
+                    if entry.amount > 0 {
+                        exits.push((Address(entry.delegator), entry.amount));
+                    }
+                }
+                self.set_validator_staking(&Address(op), st);
+            }
+        }
         exits
     }
 
@@ -2010,6 +2049,41 @@ impl StateStore {
         ));
     }
 
+    /// The staking record of `validator` (ADR-109), if it has one.
+    pub fn validator_staking(
+        &self,
+        validator: &Address,
+    ) -> Option<&pqc_types::staking::ValidatorStaking> {
+        self.staking.get(&validator.0)
+    }
+
+    /// Every staking record, in validator address order.
+    pub fn staking_in_order(
+        &self,
+    ) -> impl Iterator<Item = (Address, &pqc_types::staking::ValidatorStaking)> {
+        self.staking.iter().map(|(a, s)| (Address(*a), s))
+    }
+
+    /// Replace the staking record of `validator`; an empty record is
+    /// removed, so that it leaves no leaf.
+    pub fn set_validator_staking(
+        &mut self,
+        validator: &Address,
+        record: pqc_types::staking::ValidatorStaking,
+    ) {
+        if record.is_empty() {
+            self.staking.remove(&validator.0);
+        } else {
+            self.staking.insert(validator.0, record);
+        }
+    }
+
+    /// Self-bond plus bonded delegations of `validator` (ADR-109).
+    pub fn validator_power(&self, validator: &Address) -> u128 {
+        let own = self.validators.get(&validator.0).map_or(0, |v| v.self_bond);
+        own.saturating_add(self.staking.get(&validator.0).map_or(0, |s| s.delegated()))
+    }
+
     /// Restore [`Self::protected_mode`] from a checkpoint.
     pub fn restore_protected_mode(&mut self, protected: Option<ProtectedMode>) {
         self.protected_mode = protected;
@@ -2373,12 +2447,96 @@ impl StateStore {
         {
             return;
         }
+        if pqc_types::delegation(self.rules_version) {
+            self.process_open_entry(height);
+            return;
+        }
         self.process_epoch_transitions(
             height,
             pqc_types::VALIDATOR_ACTIVATION_PERIOD_BLOCKS,
             pqc_types::VALIDATOR_UNBONDING_PERIOD,
             &ChurnConfig::default(),
         );
+    }
+
+    /// Rules version 13 (ADR-109): the set changes on stake at an
+    /// activation height `height` (the block just executed).
+    ///
+    /// 1. A validator that entered on stake and whose power fell below
+    ///    [`pqc_types::staking::VALIDATOR_MIN_POWER`] starts unbonding, as by
+    ///    `ValidatorExit`, unless it is the last active validator.
+    /// 2. Then at most [`pqc_types::staking::ACTIVATIONS_PER_PERIOD_V13`]
+    ///    eligible candidates become active, highest power first, then
+    ///    earliest registration, then lowest address. Eligible: power at
+    ///    least the floor, ready to sign (version 6), a release declaration
+    ///    valid at the next height (version 11), the chain not protected at
+    ///    the next height (version 12), and room in the set.
+    fn process_open_entry(&mut self, height: u64) {
+        use pqc_types::staking::{ACTIVATIONS_PER_PERIOD_V13, VALIDATOR_MIN_POWER};
+        let next = height.saturating_add(1);
+
+        let mut leaving: Vec<Address> = self
+            .staking
+            .iter()
+            .filter(|(op, st)| {
+                st.entered_on_stake
+                    && self
+                        .validators
+                        .get(*op)
+                        .is_some_and(|v| v.status == ValidatorStatus::Active)
+            })
+            .map(|(op, _)| Address(*op))
+            .filter(|op| self.validator_power(op) < VALIDATOR_MIN_POWER)
+            .collect();
+        leaving.sort_by_key(|a| a.0);
+        for operator in leaving {
+            if self.active_validator_count() <= 1 {
+                break;
+            }
+            if let Some(record) = self.validators.get_mut(&operator.0) {
+                record.status = ValidatorStatus::Unbonding {
+                    start_height: height,
+                };
+            }
+            self.commit_validator_mutation(&operator);
+            tracing::info!(height, "a validator below the stake floor leaves the set");
+        }
+
+        if self.protected_at(next) {
+            return;
+        }
+        let hybrid = pqc_types::hybrid_consensus(self.rules_version);
+        let declared = pqc_types::declared_quorum(self.rules_version);
+        let mut eligible: Vec<(u128, u64, [u8; 32])> = Vec::new();
+        for record in self.validators.values() {
+            if record.status != ValidatorStatus::Candidate || record.tombstoned {
+                continue;
+            }
+            let operator = record.operator.clone();
+            let power = self.validator_power(&operator);
+            if power < VALIDATOR_MIN_POWER {
+                continue;
+            }
+            if hybrid && !self.validator_ready_for_hybrid(&operator) {
+                continue;
+            }
+            if declared && !crate::apply::release::declaration_valid_at(self, &operator, next) {
+                continue;
+            }
+            eligible.push((power, record.registered_height, operator.0));
+        }
+        eligible.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        for (_, _, op) in eligible.into_iter().take(ACTIVATIONS_PER_PERIOD_V13) {
+            if self.active_validator_count() >= pqc_types::VALIDATOR_MAX_ACTIVE_SET_SIZE {
+                break;
+            }
+            let operator = Address(op);
+            self.activate_validator(&operator, height);
+            let mut st = self.staking.get(&op).cloned().unwrap_or_default();
+            st.entered_on_stake = true;
+            self.set_validator_staking(&operator, st);
+            tracing::info!(height, "a candidate enters the set on stake");
+        }
     }
 
     /// Compute the state root via a binary Merkle tree (ADR-053 §T3.1).
@@ -2644,6 +2802,16 @@ impl StateStore {
         if let Some(protected) = &self.protected_mode {
             visit(StateCategory::ProtectedMode, b"", &protected.leaf_payload());
         }
+
+        // category 0x19: staking records (sort by 32-byte validator address,
+        // from rules version 13) — ADR-109.
+        for (validator, record) in &self.staking {
+            visit(
+                StateCategory::Staking,
+                validator,
+                &compute_staking_leaf_hash(record),
+            );
+        }
     }
 
     /// Return the current adaptive base fee for the compute dimension
@@ -2851,6 +3019,10 @@ impl pqc_tx::state_view::StateView for StateStore {
 
     fn fork_digest(&self) -> pqc_types::ForkDigest {
         self.fork_digest
+    }
+
+    fn staking_admission(&self, tx: &pqc_types::Transaction) -> Option<Result<(), String>> {
+        crate::apply::delegation::admission_check(self, tx).map(|r| r.map_err(|e| e.to_string()))
     }
 }
 

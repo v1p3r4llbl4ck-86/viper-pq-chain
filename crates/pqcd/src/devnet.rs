@@ -1982,9 +1982,9 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v13")]
+    #[cfg(feature = "test-rules-v14")]
     tracing::warn!(
-        "built with test-rules-v13: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v14: this binary applies a test-only rules version and is not a release build"
     );
     #[cfg(feature = "test-release-publishers")]
     tracing::warn!(
@@ -2562,6 +2562,14 @@ fn api_router(state: SharedLiveNodeState, api: crate::node::ApiConfig) -> Router
             .route(
                 "/v1/accounts/{address}/attestations",
                 get(handle_account_attestations),
+            )
+            .route(
+                "/v1/accounts/{address}/delegations",
+                get(staking_api::handle_account_delegations),
+            )
+            .route(
+                "/v1/validators/{address}/delegations",
+                get(staking_api::handle_validator_delegations),
             );
     }
 
@@ -2602,6 +2610,7 @@ async fn handle_peers() -> axum::Json<serde_json::Value> {
 
 mod light_api;
 mod read_api;
+mod staking_api;
 use read_api::{
     handle_account_attestations, handle_account_nonce, handle_algorithm_get,
     handle_algorithms_list, handle_archival_record_by_epoch, handle_archival_records_list,

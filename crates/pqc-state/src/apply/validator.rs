@@ -48,10 +48,15 @@ pub fn apply_validator_register(
     }
     // Rules version 4 (ADR-078): a floor on the bond.
     let admission_rules = store.rules_version() >= pqc_types::RULES_VERSION_V4;
-    if admission_rules && payload.self_bond < pqc_types::VALIDATOR_MIN_SELF_BOND {
-        return Err(ApplyError::ValidatorBondTooLow {
-            minimum: pqc_types::VALIDATOR_MIN_SELF_BOND,
-        });
+    // Rules version 13 (ADR-109): a smaller floor; the rest of the stake
+    // needed to enter can come from delegators.
+    let minimum = if pqc_types::delegation(store.rules_version()) {
+        pqc_types::staking::VALIDATOR_MIN_SELF_BOND_V13
+    } else {
+        pqc_types::VALIDATOR_MIN_SELF_BOND
+    };
+    if admission_rules && payload.self_bond < minimum {
+        return Err(ApplyError::ValidatorBondTooLow { minimum });
     }
 
     let accountability = pqc_types::bonded_accountability(store.rules_version());
@@ -147,7 +152,11 @@ pub fn apply_validator_exit(store: &mut StateStore, tx: &Transaction) -> Result<
             .ok_or(ApplyError::ValidatorNotFound)?;
         let jailed_may_exit = pqc_types::bonded_accountability(store.rules_version())
             && record.status == ValidatorStatus::Jailed;
-        if record.status != ValidatorStatus::Active && !jailed_may_exit {
+        // Rules version 13 (ADR-109): a candidate that does not gather the
+        // stake to enter can leave too.
+        let candidate_may_exit = pqc_types::delegation(store.rules_version())
+            && record.status == ValidatorStatus::Candidate;
+        if record.status != ValidatorStatus::Active && !jailed_may_exit && !candidate_may_exit {
             return Err(ApplyError::ValidatorNotActive);
         }
         record.status == ValidatorStatus::Active

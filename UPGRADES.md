@@ -20,6 +20,7 @@ A network is born once, from its genesis. After that its rules do not change wit
 | `viper-testnet-7` | 10 | 29000 | v0.28.0 | Release declarations (ADR-098, TASK-271): the release publishers enter the state (leaf `VIPER-RELEASE-PUBLISHERS-V1`, filled from the network's list at this block) and governance changes them with `ReleasePublisherUpdate` (proposal kind 0x09). A validator declares the release it runs with `ValidatorDeclareRelease` (0x0407): an attestation of a release publisher and the steps from its tree root to the `pqcd` blob; the declaration stays valid while the attestation is neither revoked nor expired, and for 1 440 blocks after. Before this block both transactions are not executed. |
 | `viper-testnet-7` | 11 | 32000 | v0.28.0 | Declared quorum (ADR-098 §4-§5): a block is final with the commit signatures of more than two thirds of all active validators, counting only those that hold a valid release declaration; votes of the others are ignored. A node without a valid declaration, or whose own executable differs from the one it declared, does not sign (`CANNOT SIGN`). Every validator must declare between block 29000 and this block. |
 | `viper-testnet-7` | 12 | 34000 | v0.30.0 | Protected mode (ADR-100, TASK-272): a valid `SubmitEquivocationEvidence` puts the chain in protected mode for 14 400 blocks (a later slash extends it). Meanwhile a `GovernanceProposal` is refused and a passed proposal takes effect only after the end, `ValidatorRegister` and `ValidatorUnjail` are refused; everything else works. The record is state category 0x18, in checkpoints and in `/v1/status.protected_mode`. Validator nodes submit the evidence they see themselves from v0.30.0, at any height. |
+| `viper-testnet-7` | 13 | 42000 | v0.37.0 | Delegation and open entry (ADR-109, TASK-281): `Delegate` (`0x0408`), `Undelegate` (`0x0409`, unbonding of 201 600 + 2 blocks, as self-bonds) and `ValidatorSetCommission` (`0x040A`, default 1 000 bps, at most 5 000, steps of 500 at most once a day of blocks). The fees a validator is paid are shared with its delegators, net of commission, in proportion to stake; a slash takes the same fraction of its delegations. `ValidatorRegister` needs a self-bond of 10 000 000 000 venom; a candidate enters at an activation height when its self-bond plus delegations reach 1 000 000 000 000 venom (one per activation height, highest first, ready to sign, declared, not in protected mode, at most 24 active); one that entered so and falls below the floor leaves. Votes count one per validator, as before. State category 0x19. Before this block the three transactions are not executed. |
 
 `viper-testnet-7` is live since 2026-12-01. Networks up to `viper-testnet-6` were replaced by a new genesis at each incompatible release and are listed in [`genesis/README.md`](genesis/README.md).
 
@@ -181,3 +182,15 @@ the chain from an empty disk, and the three state roots were equal. A consensus 
 rotation under version 7, with composite signatures in force, was rehearsed the same day
 (`scripts/key-rotation-rehearsal.py`). No validator that the
 operator does not run is admitted before it is in force (spec §8).
+
+## Delegation and open entry: rules version 13 (ADR-109)
+
+In force on `viper-testnet-7` from block 42 000, scheduled by v0.37.0 (register above, `BUILTIN_SCHEDULES`,
+`KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`). A node left on v0.36.0 or earlier stops
+at block 41 999 and says why. Below its first block nothing changes: same transactions, same state
+root, same checkpoint bytes (category 0x19 has no leaves until the first staking transaction).
+
+What operators do: nothing for the four validators, whose self-bonds are not subject to the floor.
+To admit a guest without giving it coins, an account that holds stake delegates to its candidate
+(`pqcd wallet delegate`); undelegating removes it at the next activation height after its stake
+falls below the floor. Every node of the network must run v0.37.0 or later before the height.
