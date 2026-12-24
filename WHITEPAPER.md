@@ -266,9 +266,14 @@ fee = base_fee + byte_fee × tx_bytes + sigverify_fee[alg_id] + exec_fee × gas_
 
 ### 9.3 Fee Classes
 
-Registry-baseline coefficients (`crates/pqc-crypto/src/registry.rs`):
+Registry-baseline coefficients (`crates/pqc-crypto/src/registry.rs`). The verify rates are
+the registry's reference figures from eBATS (assembly-optimised implementations, AMD Zen 4 at
+3.8 GHz), not measurements of this software. The pure-Rust implementations `pqcd` uses are
+several times slower: on one core of a shared virtual machine, a median of 0.64 ms to verify an
+ML-DSA-65 signature (about 1,600 per second), 2.0 ms for the composite ML-DSA-65 + ECDSA P-384
+one and 8.4 ms for SLH-DSA-SHAKE-192s ([docs/benchmarks.md](docs/benchmarks.md)).
 
-| Algorithm | Sig size | Verify throughput | Fee class | Consensus-eligible |
+| Algorithm | Sig size | Verify throughput (eBATS reference) | Fee class | Consensus-eligible |
 |-----------|----------|------------------|-----------|-------------------|
 | ML-DSA-44 | 2,420 B | ~89,000/s | V-B standard | No (ADR-046) |
 | ML-DSA-65 | 3,309 B | ~55,000/s | V-B standard | Yes |

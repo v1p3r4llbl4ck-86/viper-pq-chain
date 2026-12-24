@@ -211,6 +211,11 @@ block time in the config. They were not re-run for the public release.
 
 ### Load test
 
+> The numbers of the current release, taken on a local network of four validators with
+> composite consensus signatures and on the public network, are in
+> [docs/benchmarks.md](docs/benchmarks.md) (`scripts/bench-all.sh`). The figures in this section
+> and the next are history: one node, a 200 ms block time, other hardware, earlier releases.
+
 `crates/pqcd/tests/load_test.rs` (`load_test_smoke`) injects N
 independent senders, each with its own ML-DSA-65 key and one signed
 transaction, pre-signed outside the timer, with calibrated fee
@@ -252,7 +257,7 @@ the clone into reference-count increments. Storage: 10,000 ML-DSA-65
 transactions at ~3,600 B each is ~36 MB of block data; at 100 TPS
 sustained that extrapolates to ~31 GB/day.
 
-Protocol targets (SPEC-TEST-001): §3.3 devnet ≥ 100 TPS — met in the 2026 benchmark above (129.4, retired network, earlier release);
+Protocol targets (SPEC-TEST-001): §3.3 devnet ≥ 100 TPS — met in the 2026 benchmark above (129.4, retired network, earlier release, one node at a 200 ms block time; at the block size and block time of the public network the ceiling is far lower, see docs/benchmarks.md);
 §4.5 ≥ 200 TPS — not met; the next bottleneck is the HashMap clone in
 `StateStore::clone()` (~6 ms per block at 10,000 accounts).
 

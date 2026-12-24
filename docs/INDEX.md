@@ -20,12 +20,14 @@ an integrator or an auditor needs beyond that.
 | deploying on Kubernetes | [../charts/viper-pq-chain/README.md](../charts/viper-pq-chain/README.md) (`pqcd ceremony` + Helm) |
 | deploying on hosts | [../deploy/ansible/README.md](../deploy/ansible/README.md) |
 | reading the plan | [../ROADMAP.md](../ROADMAP.md) |
+| asking how fast it is | [benchmarks.md](benchmarks.md) |
 
 ## Current documents
 
 | File | What |
 |---|---|
 | [operators/RUNBOOK.md](operators/RUNBOOK.md) | build, configure, run, join, troubleshoot a node; `pqcd` command reference |
+| [benchmarks.md](benchmarks.md) | measured performance (micro-benchmarks, a local four-validator network, the public network observed), the machine, what the numbers do not say; raw results in `benchmarks/<date>/` |
 | [operators/GENESIS.md](operators/GENESIS.md) | how a network is born: ceremony, install, verification, publication, first external node |
 | [validator-onboarding.md](validator-onboarding.md) | joining `viper-testnet-7` as a full/rpc/archive node; how validators are admitted |
 | [validator-invitation.md](validator-invitation.md) | for an organisation invited to run a validator: what it takes, what happens when the machine is off, how to leave (Italian and English) |

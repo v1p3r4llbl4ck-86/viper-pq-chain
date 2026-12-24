@@ -4051,6 +4051,7 @@ name = "pqc-light-client"
 version = "0.36.0"
 dependencies = [
  "ciborium",
+ "criterion",
  "hex",
  "pqc-crypto",
 ]
@@ -4120,6 +4121,7 @@ name = "pqc-tx"
 version = "0.36.0"
 dependencies = [
  "ciborium",
+ "criterion",
  "hex",
  "pqc-crypto",
  "pqc-types",
@@ -5972,6 +5974,7 @@ name = "viper-evidence"
 version = "0.36.0"
 dependencies = [
  "ciborium",
+ "criterion",
  "hex",
  "pqc-crypto",
  "pqc-tsa",

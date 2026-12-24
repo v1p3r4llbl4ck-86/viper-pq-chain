@@ -1,0 +1,190 @@
+{
+  "node": "https://pqchain.agwswebconsulting.it",
+  "started_unix": 1798064213,
+  "pqcd_version": "pqcd 0.36.0\nViper PQ Chain node (pqcd)",
+  "blocks": {
+    "chain_id": "viper-testnet-7",
+    "configured_block_time_ms": 6000,
+    "quorum": 3,
+    "active_validators": 4,
+    "first_height": 32479,
+    "last_height": 37478,
+    "blocks": 5000,
+    "window_seconds": 290424.769625886,
+    "fetch_seconds": 1744.8,
+    "interval_s": {
+      "n": 4999,
+      "unit": "s",
+      "min": 6.136029424,
+      "median": 60.376448139,
+      "mean": 58.09657323982516,
+      "p95": 61.413811708299995,
+      "p99": 62.281855318260014,
+      "max": 203.400893511
+    },
+    "intervals_over_2x_target": 4789,
+    "commit_signers_histogram": {
+      "3": 5000
+    },
+    "commit_bytes": {
+      "n": 5000,
+      "unit": "B",
+      "min": 10215,
+      "median": 10215.0,
+      "mean": 10215.0,
+      "p95": 10215.0,
+      "p99": 10215.0,
+      "max": 10215
+    },
+    "blocks_with_round_above_0": 24,
+    "transactions": 254,
+    "blocks_with_transactions": 253,
+    "tx_per_block_when_nonempty": {
+      "n": 253,
+      "unit": "tx",
+      "min": 1,
+      "median": 1,
+      "mean": 1.0039525691699605,
+      "p95": 1.0,
+      "p99": 1.0,
+      "max": 2
+    },
+    "bytes_used_when_nonempty": {
+      "n": 253,
+      "unit": "B",
+      "min": 3431,
+      "median": 3431,
+      "mean": 4216.324110671937,
+      "p95": 5357.0,
+      "p99": 19755.0,
+      "max": 19755
+    },
+    "observed_tps": 0.0008745810501190825,
+    "rules_versions": [
+      11,
+      12
+    ]
+  },
+  "lag": {
+    "observed_seconds": 600,
+    "heights_seen": 10,
+    "poll_interval_s": 0.25,
+    "proposal_to_visible_s": {
+      "n": 10,
+      "unit": "s",
+      "min": 0.2121872901916504,
+      "median": 0.5775065422058105,
+      "mean": 0.5346792221069336,
+      "p95": 0.7967599391937257,
+      "p99": 0.842688627243042,
+      "max": 0.8541707992553711
+    },
+    "note": "includes the clock offset between this machine and the proposer, and up to one poll interval"
+  },
+  "light": {
+    "runs": [
+      {
+        "wall_s": 0.7512345460709184,
+        "cpu_s": 0.735751
+      },
+      {
+        "wall_s": 0.5051031290786341,
+        "cpu_s": 0.2505249999999999
+      },
+      {
+        "wall_s": 0.40788722806610167,
+        "cpu_s": 0.29737
+      },
+      {
+        "wall_s": 0.2916942919837311,
+        "cpu_s": 0.16385500000000008
+      },
+      {
+        "wall_s": 0.31055468798149377,
+        "cpu_s": 0.14195499999999994
+      }
+    ],
+    "wall_s": {
+      "n": 5,
+      "unit": "s",
+      "min": 0.2916942919837311,
+      "median": 0.40788722806610167,
+      "mean": 0.4532947766361758,
+      "p95": 0.7020082626724615,
+      "p99": 0.7413892893912271,
+      "max": 0.7512345460709184
+    },
+    "cpu_s": {
+      "n": 5,
+      "unit": "s",
+      "min": 0.14195499999999994,
+      "median": 0.2505249999999999,
+      "mean": 0.3178912,
+      "p95": 0.6480748,
+      "p99": 0.7182157600000001,
+      "max": 0.735751
+    },
+    "output_tail": [
+      "set change: block 2689 (ab6c2b1f83e14298\u2026, rules v3, signed by 3 of 3): 3 -> 4 validators; joined: 4cf93d57b45e2fb4",
+      "set change: block 13603 (a8b93454fcbd2208\u2026, rules v5, signed by 3 of 4): 4 -> 4 validators; classical key registered: 4cf93d57b45e2fb4",
+      "set change: block 13604 (ac8b930165bd531d\u2026, rules v5, signed by 3 of 4): 4 -> 4 validators; classical key registered: 101513f29a1074aa",
+      "set change: block 13605 (65ff282e5a9be63b\u2026, rules v5, signed by 3 of 4): 4 -> 4 validators; classical key registered: a0b3c3b9ea861a3f",
+      "set change: block 13606 (98655a30f7b79482\u2026, rules v5, signed by 3 of 4): 4 -> 4 validators; classical key registered: a53a553dee07ee69",
+      "SYNCED: block 0 -> 37472 (viper-testnet-7), 7 validator-set change(s) crossed, tip 7c7bb3b5becaa9b7\u2026 signed by 3; 4 validators in force; via light-client routes; state saved to /tmp/viper-bench-live-c9e28p86/light-state-4.json"
+    ],
+    "lines_mentioning_a_change": 8
+  },
+  "evidence": {
+    "attestation_id": "d1097a12bf4ff002fbf67ed0f119e46154527e9a2c90b7115005ed09e8b03626",
+    "evidence_file_bytes": 376980,
+    "fetch_wall_s": 0.3216538920532912,
+    "verify_exit_codes": [
+      0
+    ],
+    "verify_wall_s": {
+      "n": 5,
+      "unit": "s",
+      "min": 0.04811167099978775,
+      "median": 0.05406802904326469,
+      "mean": 0.05534064681269228,
+      "p95": 0.06333333416841924,
+      "p99": 0.06490841000340879,
+      "max": 0.06530217896215618
+    },
+    "verify_cpu_s": {
+      "n": 5,
+      "unit": "s",
+      "min": 0.04617400000000016,
+      "median": 0.04895299999999991,
+      "mean": 0.05648440000000001,
+      "p95": 0.07321340000000012,
+      "p99": 0.07513548000000013,
+      "max": 0.07561600000000013
+    },
+    "verdict": null
+  },
+  "probe": {
+    "sent": 20,
+    "final": 20,
+    "faucet_wall_s": null,
+    "gap_s": 5.0,
+    "submit_to_final_s": {
+      "n": 20,
+      "unit": "s",
+      "min": 0.9650945663452148,
+      "median": 1.5681612491607666,
+      "mean": 3.0393511414527894,
+      "p95": 7.730639541149141,
+      "p99": 8.807472245693205,
+      "max": 9.076680421829224
+    },
+    "sample_hashes": [
+      "b93e50e71154714ac105e6b5d8599b815a25eb2222b73d3cbe0649b344acd123",
+      "25c9c33a7a517b40506c8ea7b1b53946ab7a07cee4a97dca144d642e43ddc314",
+      "6492bfaceab6ffd1d2fda40d361e1dcbb122a686621e5792307adf86534517ca",
+      "739bc4ba23bd06221f130041e439d4476a5d77fdd09ef5c7108ee4583ca70981",
+      "84bb997f57457b8608fd6b91f672930ef16289ef70588c390e4d748a5c46c5ba"
+    ],
+    "note": "includes the CLI start, the nonce lookup, signing, the HTTP round trips and a 0.2 s poll"
+  }
+}

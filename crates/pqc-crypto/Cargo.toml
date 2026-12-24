@@ -82,6 +82,11 @@ name = "sig_verify"
 harness = false
 required-features = ["ml-dsa-backend"]
 
+[[bench]]
+name = "hybrid_sigs"
+harness = false
+required-features = ["pq-verifier"]
+
 # ACVP (FIPS 204 / FIPS 205) conformance harness — TASK-154.
 # Gated behind the full `pq-verifier` feature so `cargo test -p pqc-crypto`
 # with default features stays fast. Tests inside are additionally `#[ignore]`d,

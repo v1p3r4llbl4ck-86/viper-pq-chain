@@ -102,7 +102,9 @@ fn transfer_tx_raw(nonce: u64, sig_fill: u8) -> Vec<u8> {
         msg_type: MsgType::TokenTransfer,
         sender: SENDER,
         nonce,
-        fee: 0,
+        // Above the floor of the base fee (BASE_FEE_MIN), which applies from
+        // the first committed block: with 0 the second transfer is refused.
+        fee: 1_000,
         fee_tip: 0,
         gas_limit: 100_000,
         payload,
@@ -296,6 +298,43 @@ fn bench_build_next_block(c: &mut Criterion) {
     });
 }
 
+// ── Bench: state root and state witness (TASK-280) ───────────────────────────
+//
+// The state root every block commits to, a witness for one account leaf (what
+// an evidence file and a light client's validator-set proof carry) and its
+// check. 1,000 and 10,000 accounts, each with an ML-DSA-65 key.
+
+fn bench_state_root_and_witness(c: &mut Criterion) {
+    use pqc_state::{verify_state_range_witness, StateCategory};
+
+    let mut group = c.benchmark_group("state/root_and_witness");
+    group.sample_size(20);
+    for n in [1_000usize, 10_000] {
+        let store = state_with_n_accounts_realistic(n);
+        let root = store.state_root();
+        let mut target = [0u8; 32];
+        target[0] = ((n / 2) & 0xff) as u8;
+        target[1] = (((n / 2) >> 8) & 0xff) as u8;
+        let witness = store
+            .state_leaf_witness(StateCategory::Account, &target)
+            .expect("the account is in the state");
+        verify_state_range_witness(&witness, &root).expect("the witness folds to the root");
+
+        group.bench_with_input(BenchmarkId::new("state_root", n), &n, |b, _| {
+            b.iter(|| black_box(store.state_root()));
+        });
+        group.bench_with_input(BenchmarkId::new("leaf_witness", n), &n, |b, _| {
+            b.iter(|| {
+                black_box(store.state_leaf_witness(StateCategory::Account, black_box(&target)))
+            });
+        });
+        group.bench_with_input(BenchmarkId::new("verify_witness", n), &n, |b, _| {
+            b.iter(|| verify_state_range_witness(black_box(&witness), black_box(&root)).unwrap());
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_empty_block,
@@ -304,5 +343,6 @@ criterion_group!(
     bench_state_clone_large,
     bench_state_root_scaling,
     bench_build_next_block,
+    bench_state_root_and_witness,
 );
 criterion_main!(benches);

@@ -27,3 +27,8 @@ token_economics = ["pqc-types/token_economics"]
 hex.workspace = true
 pqc-crypto = { path = "../pqc-crypto", features = ["stub-verifier"] }
 proptest.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "tx_codec"
+harness = false

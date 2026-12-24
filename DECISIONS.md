@@ -5560,3 +5560,54 @@ header change is needed.
   history.
 - No change to blocks, votes, state or peer protocols: 0.35 and 0.36 nodes interoperate; the
   new routes exist only on 0.36 nodes, and the client works against 0.35 nodes through evidence.
+
+## ADR-108 - How Performance Is Measured And Published
+
+**Date:** 2026-12-23 · **Status:** Accepted · Point 8 of the plan against the gaps · No rule change, no wire-format change.
+
+### Context
+
+The repository carried performance numbers of three kinds: Criterion medians taken on a
+development workstation in the spring (TESTING.md), a single-node load test at a 200 ms block
+time on a retired network ("129.4 effective TPS"), and verify rates from eBATS for
+assembly-optimised implementations on another processor (the "Verify throughput" column of
+WHITEPAPER §9.3). None was taken on the network that runs now: four validators, composite
+ML-DSA-65 + ECDSA P-384 consensus signatures, 6 s blocks, at most 256 KiB of transactions per
+block. A reader could not tell which numbers described this software, on what machine, nor
+rerun them.
+
+### Decision
+
+1. **A number is published only with the script that produced it and its raw output.**
+   `scripts/bench-all.sh` reruns the whole set and writes JSON/CSV plus a summary
+   (`scripts/bench-summary.py`); the run behind `docs/benchmarks.md` is kept under
+   `docs/benchmarks/<date>/`. Every figure has a unit, a median and a spread (p95, or the
+   Criterion confidence interval), and the machine it ran on.
+2. **Three levels, kept apart.** Micro-benchmarks (Criterion, one core) for the cryptography and
+   the verification steps; a local network of four validators in one process
+   (`crates/pqcd/tests/bench_devnet.rs`, `#[ignore]`) for throughput and time to finality at
+   chosen offered loads; read-only observation of the public test network for what the network
+   actually does. Numbers from one level are not presented as numbers of another.
+3. **The public network is observed, not loaded.** Measurements of `viper-testnet-7` only read
+   the public API, except an optional probe of at most 50 transfers, one at a time, from a
+   faucet wallet to itself (`scripts/bench-live.py --probe-txs`), to time submission to
+   finality as a user sees it. Capacity is measured on the local network only.
+4. **The local network runs the rules that cost something.** Two-phase agreement, composite
+   consensus signatures (rules version 6, after the validators register their classical keys),
+   execution re-checks (version 8), up to version 10. Versions 11 and 12 are left out: they need
+   release declarations, and change no per-block work without equivocation evidence.
+5. **Old numbers are labelled, not silently kept.** Where an earlier figure stays (history,
+   external references), it says what it measured; claims the measurements contradict are
+   corrected.
+
+### Consequences
+
+- `docs/benchmarks.md` states what was measured, how, on what hardware, and what the numbers
+  do not say (one machine, four validators, transfers only, a shared virtual machine).
+- Rerunning on other hardware is one command; numbers from different machines are not mixed in
+  one table.
+- The throughput ceiling of the current parameters is set by the block size limit and the
+  block time, not by signature verification: about 11 transfers per second at 6 s blocks; with
+  1 s blocks the CPU of the reference machine starts to count, around 40 per second
+  (`docs/benchmarks.md`, KNOWN-ISSUES R-28). This is a property of the parameters, recorded,
+  not changed here.

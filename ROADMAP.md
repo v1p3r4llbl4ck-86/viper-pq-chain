@@ -98,6 +98,11 @@ TCP/TLS 1.3, both with X25519MLKEM768; a full node serving the read API. Anyone 
 as a `full` node with `scripts/join-testnet.sh`. Next: external `full`/`rpc` nodes; validator
 admission stays closed until the author announces it.
 
+Measured performance of this release (TASK-280, ADR-108): [docs/benchmarks.md](docs/benchmarks.md).
+On the network, a transfer is final a median 1.6 s after `pqcd wallet send`; on a local
+network of four validators the current block size and block time carry about 11 transfers per
+second, which is the ceiling to raise before the network carries real load (KNOWN-ISSUES R-28).
+
 ## Retired — plan used for `viper-testnet-2` (2026-08-25 → 2026-09-23)
 
 The plan below is what `viper-testnet-2` was built against; kept as the record. Not all of it was reached.

@@ -8,6 +8,35 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### Next (0.37.0, not yet released)
+
+No rule change, no change on the wire, no change to what a node does: benchmark code, scripts
+and documents.
+
+- **Added — benchmarks of the current network (TASK-280, ADR-108)**: [docs/benchmarks.md](docs/benchmarks.md)
+  says what was measured, how, on what machine and what the numbers do not say; the raw results
+  are in `docs/benchmarks/2026-12-23/`. Headline: on `viper-testnet-7` a transfer is final a
+  median 1.6 s after `pqcd wallet send` (20 transfers); a block holds at most 76 ML-DSA-65
+  transfers, so the public network's parameters carry about 11 transfers per second (measured on
+  a local network of four validators with composite signatures); verifying a composite
+  ML-DSA-65 + ECDSA P-384 signature takes 2.0 ms on one core, checking that a block of the
+  four-validator network is final 5.7 ms, a light sync from the genesis 0.41 s.
+- **Added — Criterion benches** `pqc-crypto/hybrid_sigs` (composite and SLH-DSA-SHAKE-192s sign
+  and verify), `pqc-tx/tx_codec`, `viper-evidence/commit_verify` (4, 16, 64 validators),
+  `pqc-light-client/light_verify`, and the group `state/root_and_witness` in
+  `pqc-consensus/block_throughput`.
+- **Added — `crates/pqcd/tests/bench_devnet.rs`** (`#[ignore]`): four validators in one process
+  under offered loads, writes JSON (`BENCH_OUT`); `DevnetNodeHandle::block_tx_hashes_at`.
+- **Added — `scripts/bench-all.sh`** (reruns everything), `scripts/bench-live.py` (read-only
+  measurements of a public node; `--probe-txs N`, at most 50, sends transfers one at a time),
+  `scripts/bench-summary.py` (CSV and Markdown summary).
+- **Fixed — `block_throughput/sequential_blocks`** panicked from the second transfer (fee 0 under
+  the base fee floor); its transfers now pay 1 000.
+- **Docs** — WHITEPAPER §9.3: the verify rates are eBATS reference figures, with the measured
+  ones beside; TESTING.md: the older load test and Criterion figures marked as history;
+  KNOWN-ISSUES R-10 brought up to date (four validators, 10 215 bytes of commit signatures per
+  block), R-28 (what the measured capacity is and where it stops); ROADMAP, README, docs/INDEX.
+
 ### 0.36.0 — a light client that follows the validator set (TASK-279, ADR-107) (2026-12-23)
 
 No rule change: the network rules stay at version 12. No change on the wire: blocks, votes and

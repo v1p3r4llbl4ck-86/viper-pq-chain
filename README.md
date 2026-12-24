@@ -197,6 +197,7 @@ test map, load-test baselines and fuzz harnesses.
 | [DECISIONS.md](DECISIONS.md) | every architecture decision (ADR-001 …), superseded ones marked |
 | [docs/operators/RUNBOOK.md](docs/operators/RUNBOOK.md), [docs/validator-onboarding.md](docs/validator-onboarding.md) | run and join |
 | [KNOWN-ISSUES.md](KNOWN-ISSUES.md), [ROADMAP.md](ROADMAP.md) | what is open, what is next |
+| [docs/benchmarks.md](docs/benchmarks.md) | measured performance: signatures, block and light-client verification, a local four-validator network under load, the public network observed; how to rerun (`scripts/bench-all.sh`) |
 | [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md) | disclosure, contributions |
 | [docs/validator-invitation.md](docs/validator-invitation.md) | for an organisation invited to run a validator: what it takes, what happens when the machine is off, how to leave |
 | [docs/gui.md](docs/gui.md) | the graphical interface (`pqcd gui`), for people who do not use a terminal |

@@ -1,0 +1,341 @@
+{
+  "block_time_ms": 6000,
+  "commit_signatures_per_block": 3,
+  "consensus_signature": "ML-DSA-65 + ECDSA P-384 (0x0030)",
+  "harness": "crates/pqcd/tests/bench_devnet.rs",
+  "idle": {
+    "blocks": 10,
+    "interval_s": {
+      "max": 7.755534423828125,
+      "mean": 6.577748860677083,
+      "median": 6.41323486328125,
+      "min": 6.230664306640625,
+      "n": 9,
+      "p95": 7.438756103515625,
+      "p99": 7.692178759765626,
+      "unit": "s"
+    }
+  },
+  "level_seconds": 60,
+  "levels": [
+    {
+      "accepted": 120,
+      "achieved_tps": 1.8697943847006995,
+      "block_interval_s": {
+        "max": 6.62770751953125,
+        "mean": 6.503629096137153,
+        "median": 6.52113525390625,
+        "min": 6.293433837890625,
+        "n": 9,
+        "p95": 6.62466669921875,
+        "p99": 6.62709935546875,
+        "unit": "s"
+      },
+      "blocks_carrying_load": 10,
+      "final": 120,
+      "first_submit_to_last_final_s": 64.1781796875,
+      "injection_seconds": 59.513174452,
+      "mempool_peak_validator_1": 12,
+      "not_final_at_deadline": 0,
+      "offered_tps": 2,
+      "rejected_at_submission": 0,
+      "submit_to_final_s": {
+        "max": 7.09418408203125,
+        "mean": 3.774693202718099,
+        "median": 3.8574156494140626,
+        "min": 0.292074462890625,
+        "n": 120,
+        "p95": 6.613942517089844,
+        "p99": 6.900812028808594,
+        "unit": "s"
+      },
+      "transfer_bytes": {
+        "max": 3433.0,
+        "mean": 3433.0,
+        "median": 3433.0,
+        "min": 3433.0,
+        "n": 120,
+        "p95": 3433.0,
+        "p99": 3433.0,
+        "unit": "B"
+      },
+      "transfers": 120,
+      "tx_bytes_per_block": {
+        "max": 48062.0,
+        "mean": 41196.0,
+        "median": 44629.0,
+        "min": 17165.0,
+        "n": 10,
+        "p95": 46517.15,
+        "p99": 47753.03,
+        "unit": "B"
+      },
+      "tx_per_block": {
+        "max": 14.0,
+        "mean": 12.0,
+        "median": 13.0,
+        "min": 5.0,
+        "n": 10,
+        "p95": 13.55,
+        "p99": 13.91,
+        "unit": "tx"
+      }
+    },
+    {
+      "accepted": 300,
+      "achieved_tps": 4.524995951697347,
+      "block_interval_s": {
+        "max": 8.12620751953125,
+        "mean": 6.784447428385417,
+        "median": 6.6401962890625,
+        "min": 6.37383349609375,
+        "n": 9,
+        "p95": 7.6609820312500005,
+        "p99": 8.033162421875002,
+        "unit": "s"
+      },
+      "blocks_carrying_load": 10,
+      "final": 300,
+      "first_submit_to_last_final_s": 66.29840185546875,
+      "injection_seconds": 59.884820295,
+      "mempool_peak_validator_1": 43,
+      "not_final_at_deadline": 0,
+      "offered_tps": 5,
+      "rejected_at_submission": 0,
+      "submit_to_final_s": {
+        "max": 8.613388916015625,
+        "mean": 4.058290865071614,
+        "median": 4.024489135742188,
+        "min": 0.390452392578125,
+        "n": 300,
+        "p95": 7.183711376953126,
+        "p99": 8.109724885253906,
+        "unit": "s"
+      },
+      "transfer_bytes": {
+        "max": 3433.0,
+        "mean": 3433.0,
+        "median": 3433.0,
+        "min": 3433.0,
+        "n": 300,
+        "p95": 3433.0,
+        "p99": 3433.0,
+        "unit": "B"
+      },
+      "transfers": 300,
+      "tx_bytes_per_block": {
+        "max": 137320.0,
+        "mean": 102990.0,
+        "median": 113289.0,
+        "min": 6866.0,
+        "n": 10,
+        "p95": 128050.90000000001,
+        "p99": 135466.18,
+        "unit": "B"
+      },
+      "tx_per_block": {
+        "max": 40.0,
+        "mean": 30.0,
+        "median": 33.0,
+        "min": 2.0,
+        "n": 10,
+        "p95": 37.300000000000004,
+        "p99": 39.46,
+        "unit": "tx"
+      }
+    },
+    {
+      "accepted": 600,
+      "achieved_tps": 9.262802893626352,
+      "block_interval_s": {
+        "max": 7.462783935546875,
+        "mean": 6.782592719184028,
+        "median": 6.72560498046875,
+        "min": 6.50130322265625,
+        "n": 9,
+        "p95": 7.264046337890624,
+        "p99": 7.423036416015624,
+        "unit": "s"
+      },
+      "blocks_carrying_load": 10,
+      "final": 600,
+      "first_submit_to_last_final_s": 64.77520971679688,
+      "injection_seconds": 59.904006823,
+      "mempool_peak_validator_1": 67,
+      "not_final_at_deadline": 0,
+      "offered_tps": 10,
+      "rejected_at_submission": 0,
+      "submit_to_final_s": {
+        "max": 8.36093359375,
+        "mean": 4.104171561686197,
+        "median": 4.072325317382813,
+        "min": 0.5033359375,
+        "n": 600,
+        "p95": 7.178613391113281,
+        "p99": 7.855161887207031,
+        "unit": "s"
+      },
+      "transfer_bytes": {
+        "max": 3433.0,
+        "mean": 3433.0,
+        "median": 3433.0,
+        "min": 3433.0,
+        "n": 600,
+        "p95": 3433.0,
+        "p99": 3433.0,
+        "unit": "B"
+      },
+      "transfers": 600,
+      "tx_bytes_per_block": {
+        "max": 257475.0,
+        "mean": 205980.0,
+        "median": 230011.0,
+        "min": 72093.0,
+        "n": 10,
+        "p95": 248205.90000000002,
+        "p99": 255621.18,
+        "unit": "B"
+      },
+      "tx_per_block": {
+        "max": 75.0,
+        "mean": 60.0,
+        "median": 67.0,
+        "min": 21.0,
+        "n": 10,
+        "p95": 72.30000000000001,
+        "p99": 74.46000000000001,
+        "unit": "tx"
+      }
+    },
+    {
+      "accepted": 900,
+      "achieved_tps": 10.473099871107062,
+      "block_interval_s": {
+        "max": 8.50013916015625,
+        "mean": 6.921446980794271,
+        "median": 6.784844970703125,
+        "min": 6.498567138671875,
+        "n": 12,
+        "p95": 7.8817580200195305,
+        "p99": 8.376462932128907,
+        "unit": "s"
+      },
+      "blocks_carrying_load": 13,
+      "final": 900,
+      "first_submit_to_last_final_s": 85.93444262695313,
+      "injection_seconds": 59.935967401,
+      "mempool_peak_validator_1": 280,
+      "not_final_at_deadline": 0,
+      "offered_tps": 15,
+      "rejected_at_submission": 0,
+      "submit_to_final_s": {
+        "max": 77.73380932617188,
+        "mean": 15.207904797634543,
+        "median": 5.948589721679688,
+        "min": 0.582345458984375,
+        "n": 900,
+        "p95": 61.60553813476561,
+        "p99": 72.13440164306641,
+        "unit": "s"
+      },
+      "transfer_bytes": {
+        "max": 3433.0,
+        "mean": 3433.0,
+        "median": 3433.0,
+        "min": 3433.0,
+        "n": 900,
+        "p95": 3433.0,
+        "p99": 3433.0,
+        "unit": "B"
+      },
+      "transfers": 900,
+      "tx_bytes_per_block": {
+        "max": 260908.0,
+        "mean": 237669.23076923078,
+        "median": 260908.0,
+        "min": 89258.0,
+        "n": 13,
+        "p95": 260908.0,
+        "p99": 260908.0,
+        "unit": "B"
+      },
+      "tx_per_block": {
+        "max": 76.0,
+        "mean": 69.23076923076923,
+        "median": 76.0,
+        "min": 26.0,
+        "n": 13,
+        "p95": 76.0,
+        "p99": 76.0,
+        "unit": "tx"
+      }
+    },
+    {
+      "accepted": 1200,
+      "achieved_tps": 10.964136735241091,
+      "block_interval_s": {
+        "max": 7.43008642578125,
+        "mean": 6.718592864990235,
+        "median": 6.656255126953125,
+        "min": 6.480279541015625,
+        "n": 16,
+        "p95": 7.053001770019531,
+        "p99": 7.354669494628905,
+        "unit": "s"
+      },
+      "blocks_carrying_load": 17,
+      "final": 1200,
+      "first_submit_to_last_final_s": 109.4477412109375,
+      "injection_seconds": 59.953272806,
+      "mempool_peak_validator_1": 567,
+      "not_final_at_deadline": 0,
+      "offered_tps": 20,
+      "rejected_at_submission": 0,
+      "submit_to_final_s": {
+        "max": 107.69983959960938,
+        "mean": 25.724182782796227,
+        "median": 6.55189697265625,
+        "min": 0.541029052734375,
+        "n": 1200,
+        "p95": 80.87243803710935,
+        "p99": 93.90310770263672,
+        "unit": "s"
+      },
+      "transfer_bytes": {
+        "max": 3433.0,
+        "mean": 3433.0,
+        "median": 3433.0,
+        "min": 3433.0,
+        "n": 1200,
+        "p95": 3433.0,
+        "p99": 3433.0,
+        "unit": "B"
+      },
+      "transfers": 1200,
+      "tx_bytes_per_block": {
+        "max": 260908.0,
+        "mean": 242329.41176470587,
+        "median": 260908.0,
+        "min": 85825.0,
+        "n": 17,
+        "p95": 260908.0,
+        "p99": 260908.0,
+        "unit": "B"
+      },
+      "tx_per_block": {
+        "max": 76.0,
+        "mean": 70.58823529411765,
+        "median": 76.0,
+        "min": 25.0,
+        "n": 17,
+        "p95": 76.0,
+        "p99": 76.0,
+        "unit": "tx"
+      }
+    }
+  ],
+  "max_block_tx_bytes": 262144,
+  "rules_version": 10,
+  "setup_seconds": 162.136985023,
+  "validators": 4
+}

@@ -21,6 +21,11 @@ ciborium.workspace = true
 [dev-dependencies]
 pqc-crypto = { path = "../pqc-crypto", features = ["stub-verifier"] }
 hex.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "light_verify"
+harness = false
 
 [lints]
 workspace = true

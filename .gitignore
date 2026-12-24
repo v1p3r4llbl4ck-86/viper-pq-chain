@@ -93,3 +93,6 @@ release/genesis/
 
 # Apalache work directory (scripts/formal.sh)
 _apalache-out/
+
+# scripts/bench-all.sh default output (published runs go under docs/benchmarks/<date>/)
+bench-results/

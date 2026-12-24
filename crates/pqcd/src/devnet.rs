@@ -695,6 +695,17 @@ impl DevnetNodeHandle {
             .map(|block| block.header.header_version)
     }
 
+    /// The transaction hashes of the canonical block at `height`, in block
+    /// order (the load benchmark finds when each transaction became final).
+    pub async fn block_tx_hashes_at(&self, height: u64) -> Option<Vec<[u8; 32]>> {
+        let guard = self.state.lock().await;
+        guard
+            .disk
+            .chain()
+            .get_block_by_height(height)
+            .map(|block| block.tx_hashes.iter().map(|hash| hash.0).collect())
+    }
+
     /// `BlockHeader.timestamp` of the canonical block at `height`.
     pub async fn block_timestamp_at(&self, height: u64) -> Option<u64> {
         let guard = self.state.lock().await;

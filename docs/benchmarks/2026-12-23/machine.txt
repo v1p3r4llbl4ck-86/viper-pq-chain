@@ -1,0 +1,16 @@
+date_utc: 2026-12-23T23:29:31Z
+commit: ccc05314
+rustc: rustc 1.97.1 (8bab26f4f 2026-07-14) (Red Hat 1.97.1-4.el9_9)
+kernel: Linux 5.14.0-741.35.1.el9_9.x86_64
+CPU(s):                                  8
+Model name:                              AMD EPYC Processor (with IBPB)
+Thread(s) per core:                      1
+Core(s) per socket:                      8
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+               total        used        free      shared  buff/cache   available
+Mem:            23Gi       8.7Gi       7.8Gi       244Mi       7.3Gi        14Gi
+cgroup memory.max: 10737418240
+cgroup cpu.max: 400000 100000
+nice: 15
+load average at start: 4.25 5.17 5.38
