@@ -8,6 +8,26 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.38.0 — a silent validator leaves the set, rules version 14 at block 48 000 (TASK-282, ADR-110) (2026-12-26)
+
+**Consensus rule change.** Rules version 14 is scheduled on `viper-testnet-7` at block **48 000**
+(`UPGRADES.md`). Every node must run v0.38.0 before that height; a node on an older release stops
+following the chain there and says so.
+
+- **Added — removal of a validator that stopped working (TASK-282, ADR-110,
+  [specs/delegation.md](specs/delegation.md))**. A validator that entered on stake and has not been
+  the proposer of a block for 7 200 blocks (half a day of six-second blocks, about five days on an
+  idle network) starts unbonding at the next activation height. No penalty: self-bond and
+  delegations come back after the normal unbonding period, and it may register again. The
+  validators active before rules version 13 are not subject to it. The measure is the proposer
+  named in the header, the same for every node; commit signatures differ from node to node and
+  cannot be one. `GET /v1/validators/{address}/delegations` says `last_proposed_height` and
+  `silent_exit_height`. State roots before the activation are unchanged. The test-only feature
+  `test-rules-v14` is now `test-rules-v15`; `test-short-liveness` (test only) shortens the window.
+- **Checked — delegation on the live network**: a delegation of 12 000 000 venom to a validator of
+  `viper-testnet-7`, seven blocks with fees (43 426 to 43 432) split as ADR-109 §5 says to the
+  venom, three refusals, an undelegation pending until block 245 034.
+
 ### 0.37.0 — delegation and open validator entry, rules version 13 at block 42 000 (TASK-281, ADR-109) (2026-12-24)
 
 **Consensus rule change.** Rules version 13 (delegation and open entry) is scheduled on

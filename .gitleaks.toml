@@ -1,7 +1,7 @@
 # gitleaks allow-list for viper-pq-chain
 #
-# This config extends the default gitleaks ruleset. The `[allowlist]`
-# section tells gitleaks to ignore matches that are demonstrably not
+# This config extends the default gitleaks ruleset. The `[[allowlists]]`
+# sections tell gitleaks to ignore matches that are demonstrably not
 # real credential leaks. Every entry below is justified inline so a
 # future audit can re-verify by re-reading the comment + the cited
 # file.
@@ -27,7 +27,7 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "viper-pq-chain known false positives — see comments for each entry"
 
 # ── ACVP test vectors ──────────────────────────────────────────────
@@ -105,4 +105,27 @@ commits = [
     # `sonar.projectKey`, the public project name — not a credential.
     # SonarCloud was removed the same day (a249fdd).
     "d727af666e648604b01b58476ffebccc44155fb0",
+]
+
+# ── Public evidence and sample reports, by the name of the field ──────
+# `generic-api-key` fires on any long value next to a name with "key" or
+# "token". The names below never hold a credential:
+# - `sort_key`: the position of a leaf in the public state tree, in every
+#   proof under release-proofs/ and in the evidence fixtures;
+# - `TokenId`, `EntityKey`: identifiers in the sample reports of the
+#   European DSS library (crates/pqcd/tests/fixtures/dss/);
+# - a doc comment of crates/viper-export/src/vc.rs with a JSON-LD type.
+# Matched on the field name, not on the path: anything else in those files
+# still fires.
+[[allowlists]]
+description = "fields of public evidence files and DSS sample reports"
+regexTarget = "match"
+regexes = [
+    '''sort_key"\s*:\s*"[0-9a-f]+"''',
+    '''TokenId"\s*:\s*"''',
+    '''EntityKey"\s*:\s*"''',
+    # The identifier of a signed object in the same reports: "D-" and its
+    # SHA-256.
+    '''Token"\s*:\s*"D-[0-9A-F]{64}"''',
+    '''credential of a document: `''',
 ]

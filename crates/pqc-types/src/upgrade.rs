@@ -24,13 +24,13 @@ pub const RULES_VERSION_V1: u16 = 1;
 /// Highest rules version this build can apply. A header above it is not
 /// "invalid", it is from the future: the node must stop following and tell
 /// the operator to upgrade.
-#[cfg(not(feature = "test-rules-v14"))]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V13;
-/// With `test-rules-v14` the build also knows a version 14 that changes
+#[cfg(not(feature = "test-rules-v15"))]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = RULES_VERSION_V14;
+/// With `test-rules-v15` the build also knows a version 15 that changes
 /// nothing but the header version: it exists to exercise a boundary this
 /// release has no real rule for yet (an old node meeting a newer network).
-#[cfg(feature = "test-rules-v14")]
-pub const MAX_SUPPORTED_RULES_VERSION: u16 = 14;
+#[cfg(feature = "test-rules-v15")]
+pub const MAX_SUPPORTED_RULES_VERSION: u16 = 15;
 
 /// Rules version 2 — block time as the specification has it (ADR-053
 /// §T1.1): `BlockHeader.timestamp` is Unix **nanoseconds** and is strictly
@@ -186,6 +186,19 @@ pub const RULES_VERSION_V13: u16 = 13;
 /// version 13)?
 pub fn delegation(rules_version: u16) -> bool {
     rules_version >= RULES_VERSION_V13
+}
+
+/// Rules version 14 — a silent validator leaves (ADR-110). A validator
+/// that entered on stake and has not been the proposer of a block for
+/// [`crate::staking::LIVENESS_WINDOW_BLOCKS`] starts unbonding at the next
+/// activation height, without a penalty. Up to version 13 nothing removes
+/// a validator that stops working.
+pub const RULES_VERSION_V14: u16 = 14;
+
+/// Does a silent validator leave the set under `rules_version` (rules
+/// version 14)?
+pub fn liveness_exit(rules_version: u16) -> bool {
+    rules_version >= RULES_VERSION_V14
 }
 
 /// How long protected mode lasts after a slash, in blocks (ADR-100 §3):
@@ -494,6 +507,7 @@ pub const BUILTIN_SCHEDULES: &[(&str, &[(u16, u64)])] = &[(
         (11, 32_000),
         (12, 34_000),
         (13, 42_000),
+        (14, 48_000),
     ],
 )];
 
@@ -627,6 +641,15 @@ mod proofs {
         assert!(!delegation(low) || delegation(high));
         assert!(delegation(RULES_VERSION_V13) && !delegation(RULES_VERSION_V12));
     }
+
+    #[kani::proof]
+    fn the_switch_of_version_14_stays_on() {
+        let low: u16 = kani::any();
+        let high: u16 = kani::any();
+        kani::assume(low <= high);
+        assert!(!liveness_exit(low) || liveness_exit(high));
+        assert!(liveness_exit(RULES_VERSION_V14) && !liveness_exit(RULES_VERSION_V13));
+    }
 }
 
 #[cfg(test)]
@@ -737,7 +760,7 @@ mod tests {
         ));
     }
 
-    #[cfg(not(feature = "test-rules-v14"))]
+    #[cfg(not(feature = "test-rules-v15"))]
     #[test]
     fn a_schedule_this_build_cannot_apply_is_refused() {
         assert_eq!(
@@ -754,25 +777,26 @@ mod tests {
                 up(11, 1_000),
                 up(12, 1_100),
                 up(13, 1_200),
-                up(14, 1_300)
+                up(14, 1_300),
+                up(15, 1_400)
             ]),
             Err(ScheduleError::Unsupported {
-                rules_version: 14,
-                supported: 13
+                rules_version: 15,
+                supported: 14
             })
         );
     }
 
-    #[cfg(not(feature = "test-rules-v14"))]
+    #[cfg(not(feature = "test-rules-v15"))]
     #[test]
     fn a_header_from_newer_rules_is_from_the_future_not_merely_invalid() {
         let s = UpgradeSchedule::genesis_only();
         assert_eq!(
-            s.check_header(50, 14),
+            s.check_header(50, 15),
             Err(HeaderVersionError::FromTheFuture {
                 height: 50,
-                found: 14,
-                supported: 13
+                found: 15,
+                supported: 14
             })
         );
         assert_eq!(

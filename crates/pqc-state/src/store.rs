@@ -2459,12 +2459,34 @@ impl StateStore {
         );
     }
 
+    /// Rules version 14 (ADR-110): `proposer` is the proposer named in the
+    /// header of block `height`. Called for every block, by the engine and
+    /// by replay alike, before the height advances. Only an active
+    /// validator that entered on stake has the height recorded.
+    pub fn record_proposal(&mut self, proposer: &Address, height: u64) {
+        if !pqc_types::liveness_exit(self.rules_version)
+            || !self
+                .validators
+                .get(&proposer.0)
+                .is_some_and(|v| v.status == ValidatorStatus::Active)
+        {
+            return;
+        }
+        if let Some(st) = self.staking.get_mut(&proposer.0) {
+            if st.entered_on_stake {
+                st.last_proposed_height = Some(height);
+            }
+        }
+    }
+
     /// Rules version 13 (ADR-109): the set changes on stake at an
     /// activation height `height` (the block just executed).
     ///
     /// 1. A validator that entered on stake and whose power fell below
     ///    [`pqc_types::staking::VALIDATOR_MIN_POWER`] starts unbonding, as by
-    ///    `ValidatorExit`, unless it is the last active validator.
+    ///    `ValidatorExit`, unless it is the last active validator. From
+    ///    rules version 14 so does one that proposed no block for
+    ///    [`pqc_types::staking::LIVENESS_WINDOW_BLOCKS`] (ADR-110).
     /// 2. Then at most [`pqc_types::staking::ACTIVATIONS_PER_PERIOD_V13`]
     ///    eligible candidates become active, highest power first, then
     ///    earliest registration, then lowest address. Eligible: power at
@@ -2475,7 +2497,9 @@ impl StateStore {
         use pqc_types::staking::{ACTIVATIONS_PER_PERIOD_V13, VALIDATOR_MIN_POWER};
         let next = height.saturating_add(1);
 
-        let mut leaving: Vec<Address> = self
+        let liveness = pqc_types::liveness_exit(self.rules_version);
+
+        let entered: Vec<Address> = self
             .staking
             .iter()
             .filter(|(op, st)| {
@@ -2486,20 +2510,50 @@ impl StateStore {
                         .is_some_and(|v| v.status == ValidatorStatus::Active)
             })
             .map(|(op, _)| Address(*op))
-            .filter(|op| self.validator_power(op) < VALIDATOR_MIN_POWER)
             .collect();
-        leaving.sort_by_key(|a| a.0);
-        for operator in leaving {
+        if liveness {
+            // One that entered under version 13 has no height yet: its
+            // silence counts from here.
+            for op in &entered {
+                if let Some(st) = self.staking.get_mut(&op.0) {
+                    st.last_proposed_height.get_or_insert(height);
+                }
+            }
+        }
+        let mut leaving: Vec<(Address, bool)> = entered
+            .into_iter()
+            .filter_map(|op| {
+                let silent = liveness
+                    && self
+                        .staking
+                        .get(&op.0)
+                        .is_some_and(|st| st.silent_at(height));
+                let below = self.validator_power(&op) < VALIDATOR_MIN_POWER;
+                (below || silent).then_some((op, silent))
+            })
+            .collect();
+        leaving.sort_by_key(|(a, _)| a.0);
+        for (operator, silent) in leaving {
             if self.active_validator_count() <= 1 {
                 break;
             }
+            let mut node_id = String::new();
             if let Some(record) = self.validators.get_mut(&operator.0) {
                 record.status = ValidatorStatus::Unbonding {
                     start_height: height,
                 };
+                node_id.clone_from(&record.node_id);
             }
             self.commit_validator_mutation(&operator);
-            tracing::info!(height, "a validator below the stake floor leaves the set");
+            if let Some(st) = self.staking.get_mut(&operator.0) {
+                st.last_proposed_height = None;
+            }
+            tracing::info!(
+                height,
+                node_id = %node_id,
+                silent,
+                "a validator that entered on stake leaves the set"
+            );
         }
 
         if self.protected_at(next) {
@@ -2534,6 +2588,7 @@ impl StateStore {
             self.activate_validator(&operator, height);
             let mut st = self.staking.get(&op).cloned().unwrap_or_default();
             st.entered_on_stake = true;
+            st.last_proposed_height = liveness.then_some(height);
             self.set_validator_staking(&operator, st);
             tracing::info!(height, "a candidate enters the set on stake");
         }

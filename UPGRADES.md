@@ -21,6 +21,7 @@ A network is born once, from its genesis. After that its rules do not change wit
 | `viper-testnet-7` | 11 | 32000 | v0.28.0 | Declared quorum (ADR-098 §4-§5): a block is final with the commit signatures of more than two thirds of all active validators, counting only those that hold a valid release declaration; votes of the others are ignored. A node without a valid declaration, or whose own executable differs from the one it declared, does not sign (`CANNOT SIGN`). Every validator must declare between block 29000 and this block. |
 | `viper-testnet-7` | 12 | 34000 | v0.30.0 | Protected mode (ADR-100, TASK-272): a valid `SubmitEquivocationEvidence` puts the chain in protected mode for 14 400 blocks (a later slash extends it). Meanwhile a `GovernanceProposal` is refused and a passed proposal takes effect only after the end, `ValidatorRegister` and `ValidatorUnjail` are refused; everything else works. The record is state category 0x18, in checkpoints and in `/v1/status.protected_mode`. Validator nodes submit the evidence they see themselves from v0.30.0, at any height. |
 | `viper-testnet-7` | 13 | 42000 | v0.37.0 | Delegation and open entry (ADR-109, TASK-281): `Delegate` (`0x0408`), `Undelegate` (`0x0409`, unbonding of 201 600 + 2 blocks, as self-bonds) and `ValidatorSetCommission` (`0x040A`, default 1 000 bps, at most 5 000, steps of 500 at most once a day of blocks). The fees a validator is paid are shared with its delegators, net of commission, in proportion to stake; a slash takes the same fraction of its delegations. `ValidatorRegister` needs a self-bond of 10 000 000 000 venom; a candidate enters at an activation height when its self-bond plus delegations reach 1 000 000 000 000 venom (one per activation height, highest first, ready to sign, declared, not in protected mode, at most 24 active); one that entered so and falls below the floor leaves. Votes count one per validator, as before. State category 0x19. Before this block the three transactions are not executed. |
+| `viper-testnet-7` | 14 | 48000 | v0.38.0 | A silent validator leaves (ADR-110, TASK-282): a validator that entered on stake and has not been the proposer of a block for 7 200 blocks starts unbonding at the next activation height, without a penalty. The four validators active before version 13 are not subject to it. The staking record of category `0x19` gains the height of the last proposal. |
 
 `viper-testnet-7` is live since 2026-12-01. Networks up to `viper-testnet-6` were replaced by a new genesis at each incompatible release and are listed in [`genesis/README.md`](genesis/README.md).
 
@@ -194,3 +195,15 @@ What operators do: nothing for the four validators, whose self-bonds are not sub
 To admit a guest without giving it coins, an account that holds stake delegates to its candidate
 (`pqcd wallet delegate`); undelegating removes it at the next activation height after its stake
 falls below the floor. Every node of the network must run v0.37.0 or later before the height.
+
+## A silent validator leaves: rules version 14 (ADR-110)
+
+Scheduled on `viper-testnet-7` at block 48 000 by v0.38.0 (register above, `BUILTIN_SCHEDULES`,
+`KNOWN_NETWORKS` of `crates/viper-evidence/src/networks.rs`). A node left on v0.37.0 or earlier stops
+at block 47 999 and says why. Below its first block nothing changes: same state root, same
+checkpoint bytes.
+
+What operators do: nothing for the four validators. Whoever entered on stake keeps its node
+working: `GET /v1/validators/{address}/delegations` gives `silent_exit_height`, the height at which
+the validator leaves if it proposes nothing more. One that left gets its stake back after the
+unbonding period and may register again.

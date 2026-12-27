@@ -314,6 +314,9 @@ pub fn assemble_block(
         );
     }
 
+    // Rules version 14 (ADR-110). Mirrored by replay (recovery.rs).
+    store.record_proposal(&proposer_addr, ctx.height);
+
     pool.reset_vc_count();
     store.advance_height();
 

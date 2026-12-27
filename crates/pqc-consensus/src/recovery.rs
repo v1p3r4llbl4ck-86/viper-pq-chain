@@ -318,6 +318,8 @@ fn replay_blocks_inner(
                 pool_slice,
                 &fee_dist,
             );
+            // Rules version 14 (ADR-110) — mirror of engine.rs.
+            state.record_proposal(&proposer_addr, stored.block.header.height);
         }
 
         // Apply AIMD adaptive base fee update — SPEC-FEE-002 §6.2.

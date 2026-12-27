@@ -16,12 +16,12 @@ use pqc_types::{
     slashing::{encode_equivocation_evidence, EquivocationEvidence, EquivocationVote},
     staking::{
         DelegationPayload, SetCommissionPayload, COMMISSION_CHANGE_INTERVAL_BLOCKS,
-        MAX_DELEGATORS_PER_VALIDATOR, MAX_UNBONDING_PER_DELEGATION, MIN_DELEGATION,
-        VALIDATOR_MIN_POWER, VALIDATOR_MIN_SELF_BOND_V13,
+        LIVENESS_WINDOW_BLOCKS, MAX_DELEGATORS_PER_VALIDATOR, MAX_UNBONDING_PER_DELEGATION,
+        MIN_DELEGATION, VALIDATOR_MIN_POWER, VALIDATOR_MIN_SELF_BOND_V13,
     },
     validator::{unbonding_release_height, ValidatorRecord, ValidatorStatus},
     ReleaseDeclaration, ValidatorClassicalKey, RULES_VERSION_V12, RULES_VERSION_V13,
-    VALIDATOR_ACTIVATION_PERIOD_BLOCKS as PERIOD,
+    RULES_VERSION_V14, VALIDATOR_ACTIVATION_PERIOD_BLOCKS as PERIOD,
 };
 use std::collections::BTreeSet;
 
@@ -572,6 +572,143 @@ fn nobody_enters_while_the_chain_is_protected() {
     assert_eq!(
         store.get_validator(&GUEST).unwrap().status,
         ValidatorStatus::Candidate
+    );
+}
+
+// ── Rules version 14: a silent validator leaves (ADR-110) ────────────────────
+
+fn is_active(store: &StateStore, who: &Address) -> bool {
+    store.get_validator(who).unwrap().status == ValidatorStatus::Active
+}
+
+/// A store under `rules_version` where `GUEST` entered on stake, and the
+/// height it entered at.
+fn with_guest(rules_version: u16) -> (StateStore, u64) {
+    let mut store = store_at(rules_version);
+    register(&mut store, &GUEST, VALIDATOR_MIN_POWER).unwrap();
+    make_ready(&mut store, &GUEST);
+    let entered = next_period_after(START);
+    end_block(&mut store, entered);
+    assert!(is_active(&store, &GUEST));
+    (store, entered)
+}
+
+/// Every activation height in `(from, to]`.
+fn end_periods(store: &mut StateStore, from: u64, to: u64) {
+    let mut h = next_period_after(from);
+    while h <= to {
+        end_block(store, h);
+        h += PERIOD;
+    }
+}
+
+#[test]
+fn a_silent_validator_leaves_after_the_window_with_its_whole_stake() {
+    let (mut store, entered) = with_guest(RULES_VERSION_V14);
+    let window_end = entered + LIVENESS_WINDOW_BLOCKS;
+    assert_eq!(
+        store
+            .validator_staking(&GUEST)
+            .unwrap()
+            .silent_exit_height(),
+        Some(window_end)
+    );
+    end_periods(&mut store, entered, window_end - PERIOD);
+    assert!(is_active(&store, &GUEST));
+    end_block(&mut store, window_end);
+    let record = store.get_validator(&GUEST).unwrap();
+    assert_eq!(
+        record.status,
+        ValidatorStatus::Unbonding {
+            start_height: window_end
+        }
+    );
+    assert_eq!(record.self_bond, VALIDATOR_MIN_POWER);
+    assert!(!record.tombstoned);
+    assert_eq!(
+        store
+            .validator_staking(&GUEST)
+            .unwrap()
+            .last_proposed_height,
+        None
+    );
+    // The four from before version 13 never proposed here and stay.
+    end_periods(
+        &mut store,
+        window_end,
+        window_end + 2 * LIVENESS_WINDOW_BLOCKS,
+    );
+    assert_eq!(store.active_validator_count(), 4);
+}
+
+#[test]
+fn one_proposal_restarts_the_window() {
+    let (mut store, entered) = with_guest(RULES_VERSION_V14);
+    let proposed = entered + LIVENESS_WINDOW_BLOCKS - 1;
+    end_periods(&mut store, entered, proposed);
+    store.record_proposal(&GUEST, proposed);
+    end_periods(&mut store, proposed, proposed + LIVENESS_WINDOW_BLOCKS - 1);
+    assert!(is_active(&store, &GUEST));
+    let leaves = store
+        .validator_staking(&GUEST)
+        .unwrap()
+        .silent_exit_height()
+        .unwrap();
+    assert!(leaves >= proposed + LIVENESS_WINDOW_BLOCKS);
+    end_block(&mut store, leaves);
+    assert!(!is_active(&store, &GUEST));
+}
+
+#[test]
+fn under_version_13_silence_changes_nothing_and_is_not_recorded() {
+    let (mut store, entered) = with_guest(RULES_VERSION_V13);
+    let before = store.validator_staking(&GUEST).unwrap().leaf_payload();
+    store.record_proposal(&GUEST, entered + 1);
+    end_periods(&mut store, entered, entered + 2 * LIVENESS_WINDOW_BLOCKS);
+    assert!(is_active(&store, &GUEST));
+    assert_eq!(
+        store.validator_staking(&GUEST).unwrap().leaf_payload(),
+        before
+    );
+
+    // Version 14 begins: the window starts there, not at the entry.
+    store.set_rules_version(RULES_VERSION_V14);
+    let first = next_period_after(entered + 2 * LIVENESS_WINDOW_BLOCKS);
+    end_block(&mut store, first);
+    assert!(is_active(&store, &GUEST));
+    end_periods(&mut store, first, first + LIVENESS_WINDOW_BLOCKS - 1);
+    assert!(is_active(&store, &GUEST));
+    end_block(&mut store, first + LIVENESS_WINDOW_BLOCKS);
+    assert!(!is_active(&store, &GUEST));
+}
+
+#[test]
+fn proposals_of_other_validators_write_nothing() {
+    let (mut store, entered) = with_guest(RULES_VERSION_V14);
+    let root = store.state_root();
+    store.record_proposal(&Address([0x71; 32]), entered + 1);
+    store.record_proposal(&ALICE, entered + 1);
+    assert_eq!(store.state_root(), root);
+    store.record_proposal(&GUEST, entered + 1);
+    assert_ne!(store.state_root(), root);
+}
+
+#[test]
+fn delegators_take_their_stake_back_from_a_validator_that_left_silent() {
+    let (mut store, entered) = with_guest(RULES_VERSION_V14);
+    delegate(&mut store, &ALICE, &GUEST, MIN_DELEGATION).unwrap();
+    let gone = entered + LIVENESS_WINDOW_BLOCKS;
+    end_periods(&mut store, entered, gone);
+    assert!(!is_active(&store, &GUEST));
+    undelegate(&mut store, &ALICE, &GUEST, MIN_DELEGATION).unwrap();
+    let before = store.get_account(&ALICE).unwrap().balance;
+    end_block(
+        &mut store,
+        unbonding_release_height(RULES_VERSION_V14, gone),
+    );
+    assert_eq!(
+        store.get_account(&ALICE).unwrap().balance,
+        before + MIN_DELEGATION
     );
 }
 

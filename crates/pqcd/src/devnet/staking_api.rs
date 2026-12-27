@@ -64,6 +64,7 @@ pub(super) async fn handle_validator_delegations(
     };
     let empty = ValidatorStaking::default();
     let st = guard.state.validator_staking(&addr).unwrap_or(&empty);
+    let active = validator.status == pqc_types::validator::ValidatorStatus::Active;
     let delegations: Vec<serde_json::Value> = st
         .delegations
         .iter()
@@ -79,6 +80,8 @@ pub(super) async fn handle_validator_delegations(
             "commission_bps": st.commission_bps.unwrap_or(DEFAULT_COMMISSION_BPS),
             "commission_changed_at": st.commission_changed_at,
             "entered_on_stake": st.entered_on_stake,
+            "last_proposed_height": st.last_proposed_height.filter(|_| active),
+            "silent_exit_height": st.silent_exit_height().filter(|_| active),
             "delegations": delegations,
             "unbonding": unbonding_json(st, None),
         }

@@ -114,7 +114,12 @@ default = ["token_economics"]
 ## Test only: the build also applies rules version 2 (a no-op upgrade that
 ## exists to exercise an upgrade boundary, `tests/upgrade_boundary.rs`).
 ## A node built with it says so at startup. Never part of a release build.
-test-rules-v14 = ["pqc-types/test-rules-v14"]
+test-rules-v15 = ["pqc-types/test-rules-v15"]
+
+## Test only: the liveness window of rules version 14 is 60 blocks instead of
+## 7 200 (`tests/delegation_devnet.rs`, ADR-110). A node built with it says so
+## at startup. Never part of a release build.
+test-short-liveness = ["pqc-types/test-short-liveness"]
 
 ## Test only: the local network `viper-release-test` has a release publisher
 ## (`tests/release_declaration.rs`, ADR-098). A node built with it says so at

@@ -34,7 +34,12 @@ serde = ["dep:serde", "pqc-crypto/serde"]
 ## Test only: the build also applies rules version 2, which changes nothing
 ## but the header version. It exists to exercise an upgrade boundary
 ## (`upgrade.rs`). Never part of a release build.
-test-rules-v14 = []
+test-rules-v15 = []
+
+## Test only: a validator that entered on stake is silent after 60 blocks
+## instead of 7 200 (`staking::LIVENESS_WINDOW_BLOCKS`, ADR-110), so that a
+## test network can see it leave. Never part of a release build.
+test-short-liveness = []
 
 ## Test only: the local network `viper-release-test` has a release
 ## publisher (`TEST_RELEASE_PUBLISHER`), so that a test network can

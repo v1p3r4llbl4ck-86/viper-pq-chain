@@ -58,7 +58,8 @@ What is **not** an offence today:
 
 - two different signed **proposals** for the same height and round (the evidence carries votes
   only; KNOWN-ISSUES G-06 (a));
-- being active and not voting, or not proposing (no liveness rule; KNOWN-ISSUES G-07);
+- being active and not voting, or not proposing (from rules version 14 a validator that entered on
+  stake and stops proposing leaves the set, without a penalty: ADR-110);
 - invalid blocks, censorship, or anything not signed as a vote.
 
 ## 3 Equivocation evidence (`0x01`)

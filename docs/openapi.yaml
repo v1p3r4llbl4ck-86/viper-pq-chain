@@ -486,6 +486,14 @@ paths:
                       commission_bps: { type: integer }
                       commission_changed_at: { type: integer, nullable: true }
                       entered_on_stake: { type: boolean }
+                      last_proposed_height:
+                        type: integer
+                        nullable: true
+                        description: From rules version 14, for an active validator that entered on stake. The last block it proposed, or the height its silence counts from.
+                      silent_exit_height:
+                        type: integer
+                        nullable: true
+                        description: The height at which it leaves the set if it proposes nothing more.
                       delegations:
                         type: array
                         items:

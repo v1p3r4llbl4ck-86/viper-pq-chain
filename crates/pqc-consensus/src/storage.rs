@@ -1249,6 +1249,9 @@ pub(crate) struct StakingSnapshotRecord {
     commission_bps: Option<u16>,
     commission_changed_at: Option<u64>,
     entered_on_stake: bool,
+    /// Rules version 14 (ADR-110). Not written before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_proposed_height: Option<u64>,
     delegations: Vec<([u8; 32], u128)>,
     /// `(delegator, amount, start_height, release_height)`.
     unbonding: Vec<([u8; 32], u128, u64, u64)>,
@@ -1972,6 +1975,7 @@ pub(crate) fn state_into_record(state: &StateStore) -> StateSnapshotRecord {
                 commission_bps: st.commission_bps,
                 commission_changed_at: st.commission_changed_at,
                 entered_on_stake: st.entered_on_stake,
+                last_proposed_height: st.last_proposed_height,
                 delegations: st.delegations.iter().map(|(d, a)| (*d, *a)).collect(),
                 unbonding: st
                     .unbonding
@@ -2347,6 +2351,7 @@ pub(crate) fn record_into_state(
             commission_bps: rec.commission_bps,
             commission_changed_at: rec.commission_changed_at,
             entered_on_stake: rec.entered_on_stake,
+            last_proposed_height: rec.last_proposed_height,
             delegations: rec
                 .delegations
                 .into_iter()

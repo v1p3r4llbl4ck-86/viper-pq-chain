@@ -54,6 +54,15 @@ pub const COMMISSION_CHANGE_INTERVAL_BLOCKS: u64 = 14_400;
 /// version 13.
 pub const ACTIVATIONS_PER_PERIOD_V13: usize = 1;
 
+/// From rules version 14, blocks a validator that entered on stake may go
+/// without being the proposer of one before it leaves the set (ADR-110):
+/// half a day of six-second blocks, 300 turns in a set of 24.
+#[cfg(not(feature = "test-short-liveness"))]
+pub const LIVENESS_WINDOW_BLOCKS: u64 = 7_200;
+/// Test builds only.
+#[cfg(feature = "test-short-liveness")]
+pub const LIVENESS_WINDOW_BLOCKS: u64 = 60;
+
 const BPS: u128 = 10_000;
 
 /// Payload of `Delegate` and `Undelegate`. CBOR map, both keys, in this
@@ -189,6 +198,11 @@ pub struct ValidatorStaking {
     /// The validator became active under rules version 13 and must keep
     /// [`VALIDATOR_MIN_POWER`] to stay active.
     pub entered_on_stake: bool,
+    /// Rules version 14: height of the last block this validator proposed,
+    /// or from which its silence counts (it entered, or version 14 began).
+    /// Written only for an active validator that entered on stake, and
+    /// meaningful only while it is active.
+    pub last_proposed_height: Option<u64>,
     /// Bonded delegations by delegator address; no zero amounts.
     pub delegations: BTreeMap<[u8; 32], u128>,
     /// Pending undelegations, in (release height, delegator, start height)
@@ -254,7 +268,29 @@ impl ValidatorStaking {
             out.extend_from_slice(&e.start_height.to_be_bytes());
             out.extend_from_slice(&e.release_height.to_be_bytes());
         }
+        // Appended from rules version 14 only: a record without it has the
+        // bytes it had under version 13.
+        if let Some(h) = self.last_proposed_height {
+            out.push(1);
+            out.extend_from_slice(&h.to_be_bytes());
+        }
         out
+    }
+
+    /// Has this validator been silent for the whole window at the end of
+    /// block `height`?
+    pub fn silent_at(&self, height: u64) -> bool {
+        self.last_proposed_height
+            .is_some_and(|last| height.saturating_sub(last) >= LIVENESS_WINDOW_BLOCKS)
+    }
+
+    /// The activation height at which it leaves if it proposes nothing
+    /// more.
+    pub fn silent_exit_height(&self) -> Option<u64> {
+        let period = crate::VALIDATOR_ACTIVATION_PERIOD_BLOCKS;
+        self.last_proposed_height
+            .and_then(|last| last.checked_add(LIVENESS_WINDOW_BLOCKS))
+            .and_then(|h| h.checked_next_multiple_of(period))
     }
 }
 

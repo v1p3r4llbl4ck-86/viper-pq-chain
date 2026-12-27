@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-7` (release v0.37.0, TEST network)
+## Now — `viper-testnet-7` (release v0.38.0, TEST network)
 
 `viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
 the last network born from a new genesis because of an incompatible release. v0.5.0 is not
@@ -209,8 +209,9 @@ Open items with a reference; none is scheduled.
   behaviour of the previous step. Rules version 13 (ADR-109, 0.37.0):
   delegation, commission, entry on stake one validator per 60 blocks and
   removal of a validator whose stake is withdrawn; votes stay one per
-  validator. Still to do: scheduling it on `viper-testnet-7`, removal for
-  downtime, and (as its own decision) stake-weighted votes.
+  validator. Rules version 14 (ADR-110, 0.38.0): removal of a validator that
+  stops proposing. Still to do, as its own decision: stake-weighted
+  votes.
 - **Long horizon**: STARK signature
   aggregation (ADR-061), PQ-VRF migration (ADR-062), a third signature
   family from the NIST on-ramp (ADR-063), operator diversity targets.

@@ -5720,3 +5720,57 @@ self-bond (5 %, correlation multiplier) and tombstones the validator.
   of one faucet drip makes that cost 64 drips. Recorded in KNOWN-ISSUES.
 - Fee crediting costs one account update per delegator of each paid validator per block, at most
   64 × 24.
+
+## ADR-110 - A Silent Validator Leaves The Set
+
+**Date:** 2026-12-26 · **Status:** Accepted · Closes ADR-109's open point on downtime (KNOWN-ISSUES D-02 (c)) · Rule change: rules version 14. No new transaction, no change to blocks, votes, quorum or peer protocols.
+
+### Context
+
+From rules version 13 anyone with enough stake behind it enters the active set, and every active
+validator counts in the quorum, one vote each. Nothing removed one that stopped working: with four
+validators and one silent entrant, the next failure stops the chain. Slashing for downtime was put
+off (ADR-030, ADR-042) because a chain cannot tell a dishonest silence from a network partition.
+
+"Did not sign" cannot be the measure. A block is final with the signatures of a quorum, each node
+keeps the ones it saw first, and two honest nodes hold different signatures for the same block
+(seen on `viper-testnet-7` at block 42 000). A rule on them would split the state. Counting them
+would need the signatures of a block inside the next one: 5 KB each, a new block format, a new
+light client.
+
+### Decision
+
+1. **The measure is proposing.** The proposer of a block is in its header, is the same for every
+   node, and turns go round the set by address (`proposer_of`). A validator that works proposes
+   about one block in `n`. One that is off proposes none: its turn passes to the next round.
+2. **The window is `LIVENESS_WINDOW_BLOCKS` = 7 200 blocks**, half a day at the six-second block
+   time and about five days on an idle network (one block a minute). That is at least 300 turns
+   in a set of 24. At an activation height (a multiple of 60) a validator that has not been the
+   proposer of any block for the window starts unbonding, exactly as one below the stake floor.
+   Every silent one leaves at that height: a chain that advances has a quorum without them.
+3. **No penalty.** No slash, no jail, no tombstone. The self-bond and the delegations go through
+   the normal unbonding period, delegators may undelegate, and the operator may register again.
+   This is why the reasoning of ADR-030 does not apply: a validator on the wrong side of a
+   partition loses its place, not its stake.
+4. **Who it applies to.** Validators that entered on stake (`entered_on_stake`), as the stake
+   floor does. The validators active before version 13 are not subject to it.
+5. **Where the count starts.** At the height the validator enters; for one that entered under
+   version 13, at the first activation height under version 14. Nobody leaves for a silence older
+   than the rule.
+6. **State.** The staking record (category `0x19`) gains `last_proposed_height`, appended to the
+   leaf only when present: a record without it has the bytes of version 13, so earlier state
+   roots are unchanged. Checkpoints carry it, omitted while absent.
+7. **Protected mode** (ADR-100) does not stop the exit, as it does not stop the one for stake.
+8. **Schedule.** Version 14 is scheduled on `viper-testnet-7` at block 48 000 by v0.38.0.
+
+### Consequences
+
+- An entrant that is switched off weighs on the quorum for at most the window plus sixty blocks.
+- If the silent validators are enough to stop the chain, no block comes and nobody is removed:
+  the rule limits how long one failure lasts, it does not restart a halted chain.
+- A validator that proposes and does not vote is not caught. It has to run a node to do so.
+- Validators holding more than a third of the votes could refuse the proposals of an entrant for a
+  whole window and push it out. The same validators can already stop the chain; the entrant keeps
+  its stake.
+- A validator too slow to have its proposals accepted leaves like one that is off. For the quorum
+  it is the same thing.

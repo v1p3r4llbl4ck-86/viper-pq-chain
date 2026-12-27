@@ -72,6 +72,16 @@ const DECLARATIONS_FROM: u64 = 40;
 const DECLARED_QUORUM_FROM: u64 = 160;
 const DELEGATION_FROM: u64 = 162;
 
+/// How the fifth validator leaves the set.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// Its delegator withdraws (rules version 13).
+    Withdrawn,
+    /// It stops working (rules version 14, ADR-110).
+    #[cfg_attr(not(feature = "test-short-liveness"), allow(dead_code))]
+    Silent,
+}
+
 fn scaled(d: Duration) -> Duration {
     let factor = std::env::var("PQCD_TEST_TIME_SCALE")
         .ok()
@@ -112,8 +122,8 @@ fn chain_id() -> &'static [u8] {
     TEST_RELEASE_NETWORK.as_bytes()
 }
 
-fn upgrades() -> Vec<ScheduledUpgrade> {
-    [
+fn upgrades(end: End) -> Vec<ScheduledUpgrade> {
+    let mut list = vec![
         (2, 2),
         (3, 3),
         (4, 4),
@@ -126,13 +136,16 @@ fn upgrades() -> Vec<ScheduledUpgrade> {
         (11, DECLARED_QUORUM_FROM),
         (12, DECLARED_QUORUM_FROM + 1),
         (13, DELEGATION_FROM),
-    ]
-    .into_iter()
-    .map(|(rules_version, activation_height)| ScheduledUpgrade {
-        rules_version,
-        activation_height,
-    })
-    .collect()
+    ];
+    if end == End::Silent {
+        list.push((14, DELEGATION_FROM + 1));
+    }
+    list.into_iter()
+        .map(|(rules_version, activation_height)| ScheduledUpgrade {
+            rules_version,
+            activation_height,
+        })
+        .collect()
 }
 
 fn node_id(i: usize) -> String {
@@ -357,7 +370,7 @@ fn release_attestation(folder: &Tree) -> (Vec<u8>, AttestationId) {
     (raw, id)
 }
 
-async fn start(dir: &TempDir) -> Result<Vec<DevnetNodeHandle>> {
+async fn start(dir: &TempDir, end: End) -> Result<Vec<DevnetNodeHandle>> {
     let libp2p_addrs: Vec<String> = (0..NODES).map(|_| reserve_local_addr()).collect();
     let multiaddrs: Vec<String> = (0..NODES)
         .map(|i| {
@@ -405,7 +418,7 @@ async fn start(dir: &TempDir) -> Result<Vec<DevnetNodeHandle>> {
                 keystore_path: (!genesis_validator).then(|| keystore_path.clone()),
                 distributed_signing: true,
                 distributed_signing_quorum_wait_ms: 1500,
-                upgrades: upgrades(),
+                upgrades: upgrades(end),
                 ..Default::default()
             },
             genesis_accounts: genesis_accounts(),
@@ -546,6 +559,19 @@ async fn light_sync(state: &Path, trust: Option<&Path>, api: &str) -> Result<Str
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_validator_enters_on_delegated_stake_and_leaves_when_it_is_withdrawn() -> Result<()> {
+    run(End::Withdrawn).await
+}
+
+/// Rules version 14 (ADR-110), with the window of `test-short-liveness`: the
+/// fifth validator stays while it works, for more than a window, and leaves
+/// by itself once its node is off. The light client follows.
+#[cfg(feature = "test-short-liveness")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_validator_that_stops_leaves_the_set_by_itself() -> Result<()> {
+    run(End::Silent).await
+}
+
+async fn run(end: End) -> Result<()> {
     // What the nodes say: `RUST_LOG`, else warnings.
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -554,11 +580,14 @@ async fn a_validator_enters_on_delegated_stake_and_leaves_when_it_is_withdrawn()
         )
         .with_test_writer()
         .try_init();
-    let dir = TempDir::new("open-entry");
+    let dir = TempDir::new(match end {
+        End::Withdrawn => "open-entry",
+        End::Silent => "silent-exit",
+    });
     let local = tokio::task::spawn_blocking(pqcd::release_identity::local_binary_imprint)
         .await?
         .context("the imprint of the test binary")?;
-    let nodes = start(&dir).await?;
+    let mut nodes = start(&dir, end).await?;
     let api = format!("http://{}", nodes[0].api_addr.expect("api of node 0"));
     let http = reqwest::Client::new();
     let genesis_path = dir.path().join("genesis.json");
@@ -811,6 +840,10 @@ async fn a_validator_enters_on_delegated_stake_and_leaves_when_it_is_withdrawn()
         5
     );
 
+    if end == End::Silent {
+        return leaves_when_silent(&mut nodes, &joiner, &http, &api, &light_state).await;
+    }
+
     // ── The delegator takes back a part: the joiner leaves ───────────────
     let raw = signed(
         &DELEGATOR_SEED,
@@ -849,6 +882,65 @@ async fn a_validator_enters_on_delegated_stake_and_leaves_when_it_is_withdrawn()
     assert!(out.contains("5 -> 4 validators"), "{out}");
 
     for node in nodes {
+        node.shutdown().await?;
+    }
+    Ok(())
+}
+
+/// The end of the rules version 14 run: `nodes` with the joiner, the last
+/// one, in the set.
+async fn leaves_when_silent(
+    nodes: &mut Vec<DevnetNodeHandle>,
+    joiner: &Address,
+    http: &reqwest::Client,
+    api: &str,
+    light_state: &Path,
+) -> Result<()> {
+    use pqc_types::staking::LIVENESS_WINDOW_BLOCKS;
+    let url = format!("{api}/v1/validators/{}/delegations", hex::encode(joiner.0));
+    let read = || async {
+        let v: serde_json::Value = http.get(&url).send().await?.json().await?;
+        anyhow::Ok(v["data"].clone())
+    };
+
+    // ── Working, it stays past the window ─────────────────────────────────
+    let past = min_height(nodes).await + LIVENESS_WINDOW_BLOCKS + 62;
+    wait_until(
+        "a window and a period",
+        Duration::from_secs(480),
+        || async { min_height(nodes).await >= past },
+    )
+    .await?;
+    assert!(active_everywhere(nodes, joiner, true).await);
+    let working = read().await?;
+    let last = working["last_proposed_height"]
+        .as_u64()
+        .context("a last proposal")?;
+    assert!(last + LIVENESS_WINDOW_BLOCKS > past, "{working}");
+
+    // ── Its node stops: it leaves, with its stake ─────────────────────────
+    nodes.pop().context("the joiner's node")?.shutdown().await?;
+    wait_until(
+        "the silent validator out of the set on every node",
+        Duration::from_secs(600),
+        || async { active_everywhere(nodes, joiner, false).await },
+    )
+    .await?;
+    let gone = read().await?;
+    assert_eq!(gone["status"], "unbonding", "{gone}");
+    assert_eq!(gone["self_bond"], VALIDATOR_MIN_SELF_BOND_V13.to_string());
+    assert_eq!(gone["power"], VALIDATOR_MIN_POWER.to_string());
+    assert!(gone["last_proposed_height"].is_null(), "{gone}");
+
+    // ── The four go on, and the light client follows ──────────────────────
+    let h = min_height(nodes).await;
+    wait_until("blocks of the four", Duration::from_secs(60), || async {
+        min_height(nodes).await >= h + 5
+    })
+    .await?;
+    let out = light_sync(light_state, None, api).await?;
+    assert!(out.contains("5 -> 4 validators"), "{out}");
+    for node in nodes.drain(..) {
         node.shutdown().await?;
     }
     Ok(())

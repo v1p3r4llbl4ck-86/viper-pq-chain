@@ -1982,9 +1982,13 @@ pub async fn start_from_config_path(config_path: &Path) -> Result<DevnetNodeHand
             "idle heartbeat: an empty mempool builds a block only when the tip is this old"
         );
     }
-    #[cfg(feature = "test-rules-v14")]
+    #[cfg(feature = "test-rules-v15")]
     tracing::warn!(
-        "built with test-rules-v14: this binary applies a test-only rules version and is not a release build"
+        "built with test-rules-v15: this binary applies a test-only rules version and is not a release build"
+    );
+    #[cfg(feature = "test-short-liveness")]
+    tracing::warn!(
+        "built with test-short-liveness: this binary removes a silent validator after 60 blocks and is not a release build"
     );
     #[cfg(feature = "test-release-publishers")]
     tracing::warn!(

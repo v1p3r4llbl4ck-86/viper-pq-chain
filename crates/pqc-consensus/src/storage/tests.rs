@@ -968,6 +968,7 @@ fn a_checkpoint_carries_staking_records() {
         commission_bps: Some(1_200),
         commission_changed_at: Some(40),
         entered_on_stake: true,
+        last_proposed_height: Some(77),
         ..Default::default()
     };
     st.delegations.insert([3; 32], 5_000_000_000);
