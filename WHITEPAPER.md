@@ -5,7 +5,7 @@ cryptographic architecture, account model, transaction format, consensus and fee
 the design as built. Two sections are framed differently from the original: §12 — the validator set
 is operator-run proof of authority; §13 — the chain's test coins sit behind the `token_economics`
 feature, which the public test network switches on and which is not an offer of anything. The public
-**test** network is `viper-testnet-7` (release v0.38.0): operator-run, test coins without value; from this
+**test** network is `viper-testnet-7` (release v0.38.1): operator-run, test coins without value; from this
 network on rules change at a block height (`UPGRADES.md`) instead of a new genesis; `viper-testnet-1`
 to `-6` ran from 2026-08-25 and are retired.
 
@@ -430,7 +430,7 @@ Governance controls:
 | 6 — Mainnet Launch and Stabilization | produce genesis block, bring validators online, sustain 30-day stabilization | dress rehearsal execution; genesis ceremony (`viper-mainnet-1`); coordinated launch; 30-day no-upgrade stabilization window; production incident-response drills |
 | 7 — Product Layer and First Users | make the trust layer accessible to developers and end users | TypeScript and Python SDKs, first vertical product spec, public documentation site |
 | 8 — Hardening and devnet-3 cutover | landing libp2p auth, M2 dynamic validator set, M2b distributed BFT signing, M4 archival overlay (RFC 3161 / RFC 4998), Phase-8 audit readiness | ML-KEM authenticated transport (ADR-041), `CommitQuorumPolicy::from_state_store()` (ADR-051), `viper-archival-sidecar` crate, internal audit kickoff |
-| 8.5 — `viper-pq-1` launch and mainnet-discipline pivot | replace the `phase-N-devnet-M-rcK` reset pattern with a permanent, forward-compatible chain | ADR-052 Policy P-COMPAT-001 (no resets, every breaking change ships with ADR + activation height + dual-path decoder + cold-sync test); ADR-053 Tier 1+2+3 (BlockHeader v1, ForkDigest signing domains, chain-id-bound addresses, hash registry, stake-weighted churn, multi-dim fee market, storage fund, BIP340 double-tagged hashing, binary Merkle state tree, ePBS-ready extension keys, unified smart-account, sync committee scaffolding); `launch-viper-pq-1.yml` ceremony executed 2026-04-25; SDKs `@v1p3r4llbl4ck/sdk@0.2.0` + `viper-pqchain==0.2.0` published; public site shell at `pqchain.agwswebconsulting.it` (landing + docs + explorer + notary) |
+| 8.5 — `viper-pq-1` launch and mainnet-discipline pivot | replace the `phase-N-devnet-M-rcK` reset pattern with a permanent, forward-compatible chain | ADR-052 Policy P-COMPAT-001 (no resets, every breaking change ships with ADR + activation height + dual-path decoder + cold-sync test); ADR-053 Tier 1+2+3 (BlockHeader v1, ForkDigest signing domains, chain-id-bound addresses, hash registry, stake-weighted churn, multi-dim fee market, storage fund, BIP340 double-tagged hashing, binary Merkle state tree, ePBS-ready extension keys, unified smart-account, sync committee scaffolding); `launch-viper-pq-1.yml` ceremony executed 2026-04-25; SDKs `@v1p3r4llbl4ck/sdk@0.2.0` + `viper-pqchain==0.2.0` published; public site shell at `pqchain.albertogalassi.it` (landing + docs + explorer + notary) |
 
 Phases 0–5 are complete (Phase 5 closed 2026-04-12, ADR-026). Phase 6 (`viper-mainnet-1` ceremony) executed 2026-04-20 (ADR-040) and was subsequently superseded operationally by the Phase 8 + 8.5 lineage on the same hosts. Phase 7 SDK publication landed in lockstep — current registry pins are 0.2.0 (post-launch). Phase 8 closed 2026-04-23 (audit readiness) → 2026-04-24 (rc1 incident, KNOWN-ISSUES R-09) → Phase 8.5 launch 2026-04-25.
 
@@ -438,4 +438,4 @@ Phase 9+ (post-launch soak): final `block_time_ms` decision, follower prune scri
 
 ---
 
-*This document is the vision-and-overview reference for the design as built; `viper-testnet-7` (a test network, release v0.38.0) is the current public network. Section-level normative detail lives in the `specs/` corpus referenced inline. Forward-looking items are tagged "Forward:" or marked with a referenced ADR; sections with no such tag describe the as-built protocol.*
+*This document is the vision-and-overview reference for the design as built; `viper-testnet-7` (a test network, release v0.38.1) is the current public network. Section-level normative detail lives in the `specs/` corpus referenced inline. Forward-looking items are tagged "Forward:" or marked with a referenced ADR; sections with no such tag describe the as-built protocol.*

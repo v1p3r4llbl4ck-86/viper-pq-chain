@@ -30,7 +30,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$REPO/bench-results/$(date -u +%Y-%m-%d)"
 ONLY="micro,devnet,live"
-NODE="https://pqchain.agwswebconsulting.it"
+NODE="https://pqchain.albertogalassi.it"
 PQCD="${PQCD:-pqcd}"
 PROBE=0
 GENESIS="$REPO/genesis/viper-testnet-7/genesis.json"

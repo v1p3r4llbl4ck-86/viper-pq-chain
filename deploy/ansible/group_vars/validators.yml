@@ -28,7 +28,7 @@ notary_config_dir: /etc/viper-notary
 # CORS allowed origin for the React frontend.
 # Use "*" for devnet. In production set to your actual domain, e.g.:
 #   notary_cors_origin: "https://notary.viper-chain.io"
-notary_cors_origin: "https://pqchain.agwswebconsulting.it"
+notary_cors_origin: "https://pqchain.albertogalassi.it"
 
 # Chain ID the notary uses when building attestation transactions.
 # Must match the chain_id_hex in node.json (UTF-8 bytes of the string).
@@ -57,10 +57,10 @@ notary_schema_id_hex: "bf8312ff974b5343b9475b4a6bb9f71c7c196e9d59df952c052b24cfd
 # ------------------------------------------------------------
 
 # Public domain for the Viper Notary service (proxied to notary_port).
-notary_domain: "pqchain.agwswebconsulting.it"
+notary_domain: "pqchain.albertogalassi.it"
 
 # Public domain for the block explorer (static files + /v1/ proxy to viper_api_port).
-explorer_domain: "pqchain.agwswebconsulting.it"
+explorer_domain: "pqchain.albertogalassi.it"
 
 # Email address for Let's Encrypt registration (required by certbot).
-certbot_email: "admin@agwswebconsulting.it"
+certbot_email: "info@albertogalassi.it"

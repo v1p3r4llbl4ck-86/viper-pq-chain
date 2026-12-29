@@ -27,7 +27,7 @@ pqcd version
 ```
 
 ```bash
-NODE=https://pqchain.agwswebconsulting.it
+NODE=https://pqchain.albertogalassi.it
 ```
 
 Set `NODE` again in every new terminal: when it is empty the commands below fail with
@@ -145,7 +145,7 @@ mnemonic you wrote down in step 1 backs up both. The account on chain does not k
 key yet. Add it once:
 
 ```bash
-pqcd wallet lt-key-add wallet.json --node https://pqchain.agwswebconsulting.it
+pqcd wallet lt-key-add wallet.json --node https://pqchain.albertogalassi.it
 ```
 
 ```text
@@ -157,7 +157,7 @@ active from height: 1234 (now 1224)
 A new key becomes active a few blocks later (about a minute). Then:
 
 ```bash
-pqcd wallet attest wallet.json --node https://pqchain.agwswebconsulting.it --file contract.pdf
+pqcd wallet attest wallet.json --node https://pqchain.albertogalassi.it --file contract.pdf
 ```
 
 (`pqcd wallet attest-lt` is the same command under its older name.)
@@ -204,7 +204,7 @@ anchors them together: one attestation on chain, one small proof file per docume
 
 ```bash
 pqcd batch build --out ./batch-01 contracts/*.pdf
-pqcd wallet attest-lt wallet.json --node https://pqchain.agwswebconsulting.it --batch ./batch-01/batch.json
+pqcd wallet attest-lt wallet.json --node https://pqchain.albertogalassi.it --batch ./batch-01/batch.json
 ```
 
 `batch build` touches no network: it fingerprints the files and writes `batch.json` and
@@ -214,7 +214,7 @@ its proof; they check it with:
 
 ```bash
 pqcd batch verify --proof 000-a.pdf.proof.json --file a.pdf \
-  --node https://pqchain.agwswebconsulting.it --issuer <your address>
+  --node https://pqchain.albertogalassi.it --issuer <your address>
 ```
 
 Without `--node` the check only says the document belongs to a batch with that root, not that
@@ -227,7 +227,7 @@ With `--node` the answer is that node's word. To keep a proof that needs no node
 evidence file once and check it offline (from v0.11.0):
 
 ```bash
-pqcd evidence fetch --node https://pqchain.agwswebconsulting.it \
+pqcd evidence fetch --node https://pqchain.albertogalassi.it \
   --batch-proof 000-a.pdf.proof.json --out a.pdf.evidence.json
 pqcd evidence verify a.pdf.evidence.json --file a.pdf
 ```
@@ -244,14 +244,14 @@ change when any byte or any name inside changes.
 
 ```
 pqcd imprint make ./model-v1                      # prints the imprint, touches no network
-pqcd wallet attest wallet.json --node https://pqchain.agwswebconsulting.it --object ./model-v1
+pqcd wallet attest wallet.json --node https://pqchain.albertogalassi.it --object ./model-v1
 ```
 
 Later, one part is proved alone, without the rest of the object:
 
 ```
 pqcd imprint prove ./model-v1 --part weights/layer0.bin --out layer0.proof.json
-pqcd evidence fetch --node https://pqchain.agwswebconsulting.it --attestation <id> \
+pqcd evidence fetch --node https://pqchain.albertogalassi.it --attestation <id> \
   --object-proof layer0.proof.json --out layer0.evidence.json
 pqcd evidence verify layer0.evidence.json --file layer0.bin          # anywhere, no node
 ```
@@ -271,7 +271,7 @@ signatures included, to a time with something that will still hold. One package 
 
 ```bash
 pqcd renew scan ./archive --out ./renewal-2026
-pqcd renew anchor ./renewal-2026 --wallet wallet.json --node https://pqchain.agwswebconsulting.it
+pqcd renew anchor ./renewal-2026 --wallet wallet.json --node https://pqchain.albertogalassi.it
 pqcd renew verify ./renewal-2026
 ```
 
@@ -355,7 +355,7 @@ calendar:
 ```bash
 export VIPER_PASSPHRASE=...   # the passphrase of the wallet
 pqcd renew watch ./archive --archive ./proofs --wallet wallet.json \
-  --node https://pqchain.agwswebconsulting.it --renew-every 365d
+  --node https://pqchain.albertogalassi.it --renew-every 365d
 ```
 
 `./proofs/report.json` says, batch by batch, which package proves which files and what its

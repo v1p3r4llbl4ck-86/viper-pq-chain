@@ -47,7 +47,7 @@ import time
 import urllib.error
 import urllib.request
 
-DEFAULT_NODE = "https://pqchain.agwswebconsulting.it"
+DEFAULT_NODE = "https://pqchain.albertogalassi.it"
 UA = "viper-bench/1 (read-only measurement)"
 PROBE_MAX = 50
 

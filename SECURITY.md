@@ -11,7 +11,7 @@ Please report privately, not in a public issue:
 
 - **GitHub private vulnerability reporting** — "Report a vulnerability" under
   the Security tab of this repository (preferred);
-- or e-mail `agalassi@agwswebconsulting.it`.
+- or e-mail `info@albertogalassi.it`.
 
 There is no PGP key. If a report needs encryption, say so in a first short
 message and we will agree a channel.
@@ -52,7 +52,7 @@ In scope: the Rust workspace in `crates/`, `vendor/` patches, the Helm chart,
 `deploy/`, `docker/`, `scripts/join-testnet.sh`, `scripts/join-validator.sh`, `scripts/install-desktop.sh`,
 `scripts/install-desktop.ps1` and the release artefacts.
 Findings against the test network itself (`boot1.pqchain.agwswebconsulting.it`,
-`pqchain.agwswebconsulting.it`) are welcome as reports; please do not degrade
+`pqchain.albertogalassi.it`) are welcome as reports; please do not degrade
 the network for others to demonstrate them — no load or denial-of-service
 testing.
 

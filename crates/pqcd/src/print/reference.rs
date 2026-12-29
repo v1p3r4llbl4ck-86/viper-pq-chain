@@ -31,10 +31,14 @@ pub const MAX_REFERENCE_LEN: usize = 2048;
 pub const PATH_STEP_LEN: usize = 49;
 
 /// The public address of the verification page of each network this build
-/// knows: `(chain_id, base URL)`. One host per network, so a reference
-/// cannot be read against the wrong chain.
-pub const KNOWN_BASE_URLS: &[(&str, &str)] =
-    &[("viper-testnet-7", "https://pqchain.agwswebconsulting.it")];
+/// knows: `(chain_id, base URL)`. A host belongs to one network, so a
+/// reference cannot be read against the wrong chain. A network may have more
+/// than one host: new references carry the first, every one is recognised. The
+/// first of `viper-testnet-7` is printed on paper and never leaves this list.
+pub const KNOWN_BASE_URLS: &[(&str, &str)] = &[
+    ("viper-testnet-7", "https://pqchain.agwswebconsulting.it"),
+    ("viper-testnet-7", "https://pqchain.albertogalassi.it"),
+];
 
 /// Base URL of the verification page of a network, when this build knows it.
 pub fn known_base_url(chain_id: &str) -> Option<&'static str> {
@@ -646,6 +650,12 @@ mod tests {
         }
         let base = known_base_url("viper-testnet-7").unwrap();
         assert_eq!(network_of_base_url(base), Some("viper-testnet-7"));
+        // The second host is recognised; the first stays the one on new QRs.
+        assert_eq!(base, "https://pqchain.agwswebconsulting.it");
+        assert_eq!(
+            network_of_base_url("https://pqchain.albertogalassi.it"),
+            Some("viper-testnet-7")
+        );
         assert_eq!(known_base_url("viper-mainnet"), None);
         assert_eq!(network_of_base_url("https://example.org"), None);
     }

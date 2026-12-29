@@ -24,7 +24,7 @@ npm install @v1p3r4llbl4ck/sdk
 ```ts
 import { ViperClient, TESTNET_API_URL } from "@v1p3r4llbl4ck/sdk";
 
-const client = new ViperClient({ baseUrl: TESTNET_API_URL }); // https://pqchain.agwswebconsulting.it
+const client = new ViperClient({ baseUrl: TESTNET_API_URL }); // https://pqchain.albertogalassi.it
 
 const status = await client.getStatus();
 console.log(status.chainId, status.height, status.forkDigest);

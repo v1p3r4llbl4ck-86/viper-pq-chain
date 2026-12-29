@@ -33,7 +33,7 @@
 #   --folder <dir>       an existing release folder (with --attestation)
 #   --work <dir>         where the folder is assembled (default ./release-work)
 #   --node <url>         node to attest with and fetch the evidence from
-#                        (default https://pqchain.agwswebconsulting.it)
+#                        (default https://pqchain.albertogalassi.it)
 #   --chain <id>         network (default viper-testnet-7)
 #   --pqcd <path>        the pqcd to run (default: pqcd on PATH)
 #   --repo <owner/name>  GitHub repository of the releases
@@ -47,7 +47,7 @@ tag=$1; shift
 case "$tag" in v[0-9]*) ;; *) echo "the tag must look like v0.27.0, not $tag" >&2; exit 2 ;; esac
 
 repro="" keystore="" previous="" attestation="" folder="" work=./release-work
-node=https://pqchain.agwswebconsulting.it chain=viper-testnet-7 pqcd=pqcd
+node=https://pqchain.albertogalassi.it chain=viper-testnet-7 pqcd=pqcd
 repo=v1p3r4llbl4ck-86/viper-pq-chain
 while [ $# -gt 0 ]; do
   case "$1" in

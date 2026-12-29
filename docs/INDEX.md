@@ -10,7 +10,7 @@ an integrator or an auditor needs beyond that.
 | You are | Start with |
 |---|---|
 | trying it for the first time | the table "What you can do here" in [../README.md](../README.md) |
-| checking a proof | <https://agwswebconsulting.it/en/viper-pq-chain/verify/>, [browser-verifier.md](browser-verifier.md) |
+| checking a proof | <https://albertogalassi.it/en/projects/viper-pq-chain/verify/>, [browser-verifier.md](browser-verifier.md) |
 | sealing documents without a terminal | [gui.md](gui.md) (IT + EN) |
 | using the command line | [wallet-quickstart.md](wallet-quickstart.md) |
 | invited to run a validator | [validator-invitation.md](validator-invitation.md) (IT + EN) |

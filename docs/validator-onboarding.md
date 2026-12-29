@@ -46,7 +46,7 @@ already has one, edit those two fields by hand. Example on a host where 26656/26
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/v1p3r4llbl4ck-86/viper-pq-chain/main/scripts/join-testnet.sh \
-  | bash -s -- --version v0.38.0 --api-port 27657 --p2p-port 27656
+  | bash -s -- --version v0.38.1 --api-port 27657 --p2p-port 27656
 ```
 
 The script ends by suggesting to open the P2P port to the internet. That is for a `full`
@@ -72,7 +72,7 @@ c["api_listen_addr"] = "0.0.0.0:26657"
 json.dump(c, open("full.json", "w"), indent=2)
 PY
 chmod 600 full.json
-IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.38.0
+IMG=ghcr.io/v1p3r4llbl4ck-86/pqcd:v0.38.1
 # runs as your user, so it can read the 600 config and write ./data
 docker run -d --name viper-testnet --restart unless-stopped --user "$(id -u):$(id -g)" \
   -e VIPER_AUDIT_LOG_DIR=/var/lib/pqchain/data/audit \
@@ -307,7 +307,7 @@ curl -s http://127.0.0.1:26657/v1/status | jq
 returns `height`, `chain_id`, `state_root`, `tip_hash`, `node_id`,
 `base_fee`, `epoch_number` and `epoch_length_blocks`. Compare `height`
 and `tip_hash` with the public read API
-(`https://pqchain.agwswebconsulting.it/v1/status`, GET only) or with any other operator's `rpc` node: you are in sync when
+(`https://pqchain.albertogalassi.it/v1/status`, GET only) or with any other operator's `rpc` node: you are in sync when
 your height stays within a block or two of theirs and the `tip_hash`
 at a common height matches. Note that the `syncing` field is a
 placeholder and is always `false`; use the height comparison, not that
@@ -365,7 +365,7 @@ What the code implements today (`crates/pqc-state/src/apply/validator.rs`,
   the candidate's account on purpose.
 - `ValidatorRegister` debits `--self-bond` from the operator account.
   On `viper-testnet-7` a new operator opens its account with the faucet
-  (`POST https://pqchain.agwswebconsulting.it/faucet`, see
+  (`POST https://pqchain.albertogalassi.it/faucet`, see
   [wallet-quickstart.md](wallet-quickstart.md)), receives the bond from
   the network's operator, then registers with
   `pqcd wallet register-validator`. On a network built without

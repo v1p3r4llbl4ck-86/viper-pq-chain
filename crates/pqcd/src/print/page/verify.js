@@ -758,8 +758,8 @@
 
   var BROWSER_VERIFIERS = {
     'viper-testnet-7': {
-      it: 'https://agwswebconsulting.it/it/viper-pq-chain/verifica/',
-      en: 'https://agwswebconsulting.it/en/viper-pq-chain/verify/'
+      it: 'https://albertogalassi.it/progetti/viper-pq-chain/verifica/',
+      en: 'https://albertogalassi.it/en/projects/viper-pq-chain/verify/'
     }
   };
 

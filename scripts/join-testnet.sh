@@ -239,5 +239,5 @@ again first: join-validator.sh and docs/validator-onboarding.md ask a validator 
 outbound-only and reachable through its sentry/seed peers, not on an open ${P2P_PORT}.
 Check progress with:
     curl -s http://127.0.0.1:${API_PORT}/v1/status
-and compare the height with https://pqchain.agwswebconsulting.it/v1/status
+and compare the height with https://pqchain.albertogalassi.it/v1/status
 EOF

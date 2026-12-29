@@ -1,6 +1,6 @@
 version = 1
 SPDX-PackageName = "viper-pq-chain"
-SPDX-PackageSupplier = "Alberto Galassi <agalassi@agwswebconsulting.it>"
+SPDX-PackageSupplier = "Alberto Galassi <info@albertogalassi.it>"
 
 # Files without an SPDX header are covered here (REUSE 3.2). Rust sources carry
 # their own `// SPDX-License-Identifier:` line; scripts/check-licenses.sh checks both.
@@ -18,10 +18,16 @@ SPDX-FileCopyrightText = "2026 Alberto Galassi"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["crates/**", "fuzz/**", "charts/**", "deploy/**", "docker/**", "scripts/**", "tools/print-qr/**", "configs/**", "Cargo.toml", "Cargo.lock", "Makefile", "flake.nix", "flake.lock", "deny.toml", "audit.toml", ".gitlab-ci.yml", ".gitleaks.toml", "rust-toolchain.toml"]
+path = ["crates/**", "fuzz/**", "charts/**", "deploy/**", "docker/**", "scripts/**", "tools/print-qr/**", "tools/page-fonts/**", "configs/**", "Cargo.toml", "Cargo.lock", "Makefile", "flake.nix", "flake.lock", "deny.toml", "audit.toml", ".gitlab-ci.yml", ".gitleaks.toml", "rust-toolchain.toml"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Alberto Galassi"
 SPDX-License-Identifier = "BUSL-1.1"
+
+[[annotations]]
+path = ["crates/pqcd/src/page_fonts/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2020 The Dela Gothic Project Authors", "2022 The Zen Kaku Gothic Project Authors", "2020 The JetBrains Mono Project Authors"]
+SPDX-License-Identifier = "OFL-1.1"
 
 [[annotations]]
 path = ["vendor/slh-dsa/**"]

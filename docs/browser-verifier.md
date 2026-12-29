@@ -7,8 +7,8 @@ The offline verifier of evidence files (`crates/viper-evidence`, the code behind
 `pqcd evidence verify`) also builds as a WebAssembly module, and a web page can run it.
 
 Public page for `viper-testnet-7`:
-<https://agwswebconsulting.it/en/viper-pq-chain/verify/> (Italian:
-<https://agwswebconsulting.it/it/viper-pq-chain/verifica/>). The page of a printed QR
+<https://albertogalassi.it/en/projects/viper-pq-chain/verify/> (Italian:
+<https://albertogalassi.it/progetti/viper-pq-chain/verifica/>). The page of a printed QR
 (`GET /v/<attestation id>` on a node, [print-qr.md](print-qr.md)) links to it.
 
 ## What it checks

@@ -63,7 +63,7 @@ scripts/repro-build.sh --ref v0.32.0 --compare v0.32.0 --out /tmp/repro   # byte
 ```
 
 A local network (one validator and two full nodes): [TESTING.md](../TESTING.md). The public test network can be read
-at `https://pqchain.agwswebconsulting.it/v1/status` and joined with `scripts/join-testnet.sh`;
+at `https://pqchain.albertogalassi.it/v1/status` and joined with `scripts/join-testnet.sh`;
 please no load or denial-of-service tests against it.
 
 ## 6. What we expect back

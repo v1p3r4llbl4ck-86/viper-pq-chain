@@ -353,7 +353,7 @@ class ViperClient:
     HTTP client for the Viper PQ Chain node API.
 
     :param base_url: Base URL of the node, e.g.
-                     ``"https://pqchain.agwswebconsulting.it"`` (the public
+                     ``"https://pqchain.albertogalassi.it"`` (the public
                      test network) or ``"http://localhost:8080"``.
                      Trailing slashes are stripped.
     :param timeout: Request timeout in seconds. Default: 10.

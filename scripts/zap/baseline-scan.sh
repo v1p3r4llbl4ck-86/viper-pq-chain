@@ -3,7 +3,7 @@
 # viper-pq-1 public HTTPS frontend.
 #
 # Runs zap-baseline.py from the official OWASP container against
-# https://pqchain.agwswebconsulting.it/. Baseline (passive) scan only —
+# https://pqchain.albertogalassi.it/. Baseline (passive) scan only —
 # does not actively attack endpoints, just spiders + observes responses
 # for the OWASP Top-10 Web Application Security Risks. Safe to run
 # against the production frontend.
@@ -24,7 +24,7 @@
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-TARGET="${1:-https://pqchain.agwswebconsulting.it}"
+TARGET="${1:-https://pqchain.albertogalassi.it}"
 REPORT_DIR="${REPO_DIR}/reports/zap"
 TS=$(date -u +%Y-%m-%dT%H%M%SZ)
 

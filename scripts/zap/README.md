@@ -10,7 +10,7 @@ against the live production frontend.
 ## When to run
 
 - **Once per release window** of the notary frontend, the docs site,
-  or any URL exposed at `pqchain.agwswebconsulting.it/`.
+  or any URL exposed at `pqchain.albertogalassi.it/`.
 - **Pre-audit** as one of the standard L6 deliverables.
 - **Post-incident** if a finding from a different layer (Falco,
   semgrep, daily-check) suggests a frontend exposure.

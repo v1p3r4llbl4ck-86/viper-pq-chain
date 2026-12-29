@@ -40,7 +40,7 @@
 #                    /var/lib/viper-testnet when that one exists)
 #   --name NAME      the name shown in the validator list (default: the node_id)
 #   --node URL       public API that takes the transactions
-#                    (default: https://pqchain.agwswebconsulting.it)
+#                    (default: https://pqchain.albertogalassi.it)
 #   --faucet URL     faucet (default: <node>/faucet)
 #   --bond N         bond in venom (default: 1000000000000, the minimum)
 #   --no-faucet      do not ask the faucet (the account is opened some other way)
@@ -50,7 +50,7 @@
 set -euo pipefail
 
 CMD=${1:-}; [ $# -gt 0 ] && shift
-DIR=""; NAME=""; NODE="https://pqchain.agwswebconsulting.it"; FAUCET=""
+DIR=""; NAME=""; NODE="https://pqchain.albertogalassi.it"; FAUCET=""
 BOND=1000000000000; USE_FAUCET=1; DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in

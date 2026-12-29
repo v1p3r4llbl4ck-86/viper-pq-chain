@@ -10,16 +10,23 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#/">Viper PQ Chain <span>explorer</span></a>
+  <a class="brand" href="#/"><svg viewBox="0 0 40 44" fill="none" stroke="#14142B" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path fill="#FFC91F" d="M20 3l16 6v12c0 10-7 17-16 20C11 38 4 31 4 21V9z"/><path d="M13 22l5 5 9-11"/></svg><span>Viper PQ Chain</span></a>
+  <a class="site" lang="it" href="https://albertogalassi.it/progetti/viper-pq-chain/" rel="noopener">Il progetto</a>
+  <a class="site" lang="en" href="https://albertogalassi.it/en/projects/viper-pq-chain/" rel="noopener">The project</a>
+</header>
+<section class="hero">
+  <h1><span lang="it">Esplora la catena</span><span lang="en">Explore the chain</span></h1>
+  <p lang="it">Rete di prova con un solo gestore: le monete non hanno valore.</p>
+  <p lang="en">Test network with a single operator: the coins have no value.</p>
   <form class="search" id="search" role="search">
-    <input id="q" type="search" autocomplete="off" spellcheck="false"
-      aria-label="search" placeholder="">
+    <input id="q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="">
     <button type="submit" id="go"></button>
   </form>
-</header>
-<section class="stats" id="stats" aria-live="polite"></section>
+</section>
+<section class="stats" id="stats"></section>
 <main id="main"><p class="muted" id="loading"></p></main>
-<footer class="foot" id="foot"></footer>
+<noscript><p class="error">Questa pagina ha bisogno di JavaScript. This page needs JavaScript.</p></noscript>
+<footer class="foot" id="foot"><a id="api" href="https://github.com/v1p3r4llbl4ck-86/viper-pq-chain/blob/main/docs/openapi.yaml" rel="noopener">API</a></footer>
 <script>{{SCRIPT}}</script>
 </body>
 </html>

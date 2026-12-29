@@ -545,9 +545,9 @@ same for any chain started per §12.
 
 | Purpose | Address |
 |---|---|
-| Status page | `https://agwswebconsulting.it/en/viper-pq-chain/network/` |
-| Read API (GET, plus `POST /v1/txs`; rate limited) | `https://pqchain.agwswebconsulting.it/v1/status` |
-| Faucet (free test coins) | `https://pqchain.agwswebconsulting.it/faucet` (see [wallet-quickstart.md](../wallet-quickstart.md)) |
+| Status page | `https://albertogalassi.it/en/projects/viper-pq-chain/network/` |
+| Read API (GET, plus `POST /v1/txs`; rate limited) | `https://pqchain.albertogalassi.it/v1/status` |
+| Faucet (free test coins) | `https://pqchain.albertogalassi.it/faucet` (see [wallet-quickstart.md](../wallet-quickstart.md)) |
 | P2P seed | `boot1.pqchain.agwswebconsulting.it:26656` (UDP QUIC primary, TCP/TLS fallback) |
 
 ### 11.1 Choose a role
@@ -1055,4 +1055,4 @@ Every command that opens the store needs the node stopped. Passphrases come from
 Related: `docs/validator-onboarding.md` (joining as a validator),
 `docs/observability.md` (logs, metrics, audit log), `configs/README.md`,
 `charts/viper-pq-chain/README.md`, `deploy/ansible/README.md`, `docker/README.md`,
-`API.md`, `SECURITY.md` (`agalassi@agwswebconsulting.it`).
+`API.md`, `SECURITY.md` (`info@albertogalassi.it`).

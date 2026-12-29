@@ -22,7 +22,7 @@ use viper_evidence::{
 };
 
 /// The node asked for the status of the attestation today.
-pub const DEFAULT_NODE: &str = "https://pqchain.agwswebconsulting.it";
+pub const DEFAULT_NODE: &str = "https://pqchain.albertogalassi.it";
 
 pub const RELEASE_USAGE: &str = "Usage:
   pqcd release verify [--binary <path>] [--proof <file>] [--node <url>] [--genesis <genesis.json>] \
@@ -36,7 +36,7 @@ verify   checks that a binary is a release registered on the chain: the release
                     downloaded from the public repository for the tag
          --tag      the release to look for (default: the version of this pqcd)
          --node     node asked whether the attestation is still active today
-                    (default https://pqchain.agwswebconsulting.it)
+                    (default https://pqchain.albertogalassi.it)
          --offline  do not ask a node: the status is the one in the proof
          --genesis  genesis of a network this build does not know
          --json     the verdict as JSON

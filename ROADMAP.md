@@ -75,7 +75,7 @@ release itself:
 
 ---
 
-## Now — `viper-testnet-7` (release v0.38.0, TEST network)
+## Now — `viper-testnet-7` (release v0.38.1, TEST network)
 
 `viper-testnet-7` (2026-12-01) replaces `viper-testnet-6` (2026-11-30 → 2026-12-01), and it is
 the last network born from a new genesis because of an incompatible release. v0.5.0 is not
@@ -128,7 +128,7 @@ non-validating nodes first and can be admitted as validators.
 - First validator behind sentries, a DNS-stable bootnode, and rpc nodes
   for the read API, deployed from `charts/viper-pq-chain`.
 - Public endpoints: the status page and read API at
-  `pqchain.agwswebconsulting.it`, the P2P seed at
+  `pqchain.albertogalassi.it`, the P2P seed at
   `boot1.pqchain.agwswebconsulting.it:26656`.
 
 **External operators**

@@ -8,6 +8,22 @@ KNOWN-ISSUES.md.
 
 ## [Unreleased] — public release preparation (opened 2026-08-24)
 
+### 0.38.1 — the pages of the node take the look of albertogalassi.it (2026-12-28)
+
+No consensus change: rules version 14 stays in force, nodes on 0.38.0 keep following the chain.
+
+- **Changed — `GET /explorer` and `GET /v/{id}`**: new style, typefaces inside the page (Latin
+  subset, OFL 1.1, one script and the same content security policy), tables as blocks on a phone,
+  links to the project at `albertogalassi.it`. Same data, paths, API and headers.
+- **Added — `https://pqchain.albertogalassi.it`** as a recognised page address of
+  `viper-testnet-7`. New QRs keep `https://pqchain.agwswebconsulting.it`.
+- **Fixed — the “API” link of the explorer** pointed to `/docs`, which the public host does not
+  serve; it now opens the published `docs/openapi.yaml`.
+- **Changed — addresses**: documents, scripts and defaults (`attest-release`, `join-validator`, SDK
+  `TESTNET_API_URL`) use `https://pqchain.albertogalassi.it`; contact `info@albertogalassi.it`. The
+  old host keeps answering: QRs, published proofs, the credential vocabulary, the genesis file and
+  the P2P seed name it and do not change.
+
 ### 0.38.0 — a silent validator leaves the set, rules version 14 at block 48 000 (TASK-282, ADR-110) (2026-12-26)
 
 **Consensus rule change.** Rules version 14 is scheduled on `viper-testnet-7` at block **48 000**

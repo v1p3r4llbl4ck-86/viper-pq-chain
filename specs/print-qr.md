@@ -84,12 +84,13 @@ does not have to know the document.
 
 Anything else is an error, never a guess.
 
-**Network.** One host per network, so that a reference cannot be read against the wrong chain.
+**Network.** A host belongs to one network, so that a reference cannot be read against the wrong chain.
 This build knows:
 
 | `chain_id` | `<base>` |
 |---|---|
-| `viper-testnet-7` | `https://pqchain.agwswebconsulting.it` |
+| `viper-testnet-7` | `https://pqchain.agwswebconsulting.it` (written in new QRs) |
+| `viper-testnet-7` | `https://pqchain.albertogalassi.it` (recognised) |
 
 A mainnet will have its own host; no parameter names the network. A checker that knows the host
 requires the evidence to be of that network; in every case the evidence states its `chain_id`

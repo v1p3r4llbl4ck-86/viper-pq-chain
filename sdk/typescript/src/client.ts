@@ -41,7 +41,7 @@ type Json = any;
 
 export interface ViperClientOptions {
   /**
-   * Base URL of the node, e.g. "https://pqchain.agwswebconsulting.it" (the
+   * Base URL of the node, e.g. "https://pqchain.albertogalassi.it" (the
    * public test network) or "http://localhost:8080".
    */
   baseUrl: string;

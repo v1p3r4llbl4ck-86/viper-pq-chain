@@ -41,8 +41,8 @@ import { randomBytes } from "k6/crypto";
 import { SharedArray } from "k6/data";
 import { Counter, Rate, Trend } from "k6/metrics";
 
-const BASE_URL_HTTPS = __ENV.NOTARY_HTTPS || "https://pqchain.agwswebconsulting.it";
-const BASE_URL_HTTP  = __ENV.NOTARY_HTTP  || "http://pqchain.agwswebconsulting.it";
+const BASE_URL_HTTPS = __ENV.NOTARY_HTTPS || "https://pqchain.albertogalassi.it";
+const BASE_URL_HTTP  = __ENV.NOTARY_HTTP  || "http://pqchain.albertogalassi.it";
 
 // Per-scenario custom metrics so the summary distinguishes outcomes.
 const burst_5xx        = new Counter("burst_5xx");

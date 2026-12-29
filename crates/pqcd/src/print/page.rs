@@ -16,14 +16,18 @@ const TEMPLATE: &str = include_str!("page/verify.html");
 const STYLE: &str = include_str!("page/verify.css");
 /// The script of the page. Its first half is pure functions that
 /// `tools/print-qr/test-verify-js.mjs` runs under Node.
-pub const SCRIPT: &str = include_str!("page/verify.js");
+/// The typefaces come first: one script, one hash.
+pub const SCRIPT: &str = concat!(
+    include_str!("../page_fonts/fonts.js"),
+    include_str!("page/verify.js")
+);
 
 /// The only addresses of another origin the page names: the pages that
 /// verify a seal in the browser. They are links the reader may follow, never
 /// something the page loads (the policy forbids every load but `'self'`).
 pub const OUTBOUND_LINKS: [&str; 2] = [
-    "https://agwswebconsulting.it/it/viper-pq-chain/verifica/",
-    "https://agwswebconsulting.it/en/viper-pq-chain/verify/",
+    "https://albertogalassi.it/progetti/viper-pq-chain/verifica/",
+    "https://albertogalassi.it/en/projects/viper-pq-chain/verify/",
 ];
 
 /// The page with its [`OUTBOUND_LINKS`] taken out, for the checks that no

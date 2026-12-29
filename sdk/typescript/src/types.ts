@@ -14,7 +14,7 @@ export const DEFAULT_CHAIN_ID = "viper-testnet-7";
 export const DEFAULT_CHAIN_ID_HEX = "76697065722d746573746e65742d36";
 
 /** Public API of the test network. */
-export const TESTNET_API_URL = "https://pqchain.agwswebconsulting.it";
+export const TESTNET_API_URL = "https://pqchain.albertogalassi.it";
 
 /** Hex-encoded 32-byte account address. */
 export type Address = string;

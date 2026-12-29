@@ -10,12 +10,12 @@ glibc 2.35 or later, Windows x86_64, macOS arm64; `SHA256SUMS` is signed with Si
 follow [docs/wallet-quickstart.md](docs/wallet-quickstart.md): a wallet, free test coins from the
 faucet, a transfer, an attestation, the evidence file, its verification with no network
 (`pqcd evidence verify`). The same evidence file verifies in a browser at
-<https://agwswebconsulting.it/en/viper-pq-chain/verify/>. Change one byte of the document or of
+<https://albertogalassi.it/en/projects/viper-pq-chain/verify/>. Change one byte of the document or of
 the evidence and the check must fail: try it.
 
 **2. A node of your own that re-checks the whole chain.** `scripts/join-testnet.sh`
 (README, "Run a node"). Compare `curl -s http://127.0.0.1:26657/v1/status` with
-`https://pqchain.agwswebconsulting.it/v1/status`: same height, same block hash at any height
+`https://pqchain.albertogalassi.it/v1/status`: same height, same block hash at any height
 (`/v1/blocks/<n>`).
 
 **3. The test suite.** Rust 1.92.0 (pinned in `rust-toolchain.toml`).

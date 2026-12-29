@@ -16,7 +16,7 @@ info:
     0.4.0 (on npm and PyPI); 0.3.0 and earlier target a retired network.
 
 servers:
-  - url: https://pqchain.agwswebconsulting.it
+  - url: https://pqchain.albertogalassi.it
     description: >
       Public API of viper-testnet-7, rate limited to 150 requests per 10 s per
       IP. Read routes are GET; the token-state routes (`/v1/accounts`,
@@ -1722,7 +1722,7 @@ paths:
         `api.expose_peer_addresses` is true (default false). Meant for a
         seed node whose API is internal, so the status page can draw an
         approximate map. Never exposed publicly: the public ingress blocks
-        it, and it is not served on `https://pqchain.agwswebconsulting.it`.
+        it, and it is not served on `https://pqchain.albertogalassi.it`.
         Implemented by `crates/pqcd/src/devnet.rs::handle_peers`.
       operationId: getPeers
       responses:

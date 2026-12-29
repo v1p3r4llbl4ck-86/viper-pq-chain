@@ -21,7 +21,7 @@ DEFAULT_CHAIN_ID: str = "viper-testnet-7"
 DEFAULT_CHAIN_ID_HEX: str = "76697065722d746573746e65742d36"
 
 #: Public API of the test network.
-TESTNET_API_URL: str = "https://pqchain.agwswebconsulting.it"
+TESTNET_API_URL: str = "https://pqchain.albertogalassi.it"
 
 # Hex-encoded 32-byte account address.
 Address = str

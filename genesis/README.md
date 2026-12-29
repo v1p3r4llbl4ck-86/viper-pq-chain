@@ -38,8 +38,8 @@ Public seed (the author's sentry; QUIC first, TCP/TLS 1.3 fallback; both negotia
 /dns4/boot1.pqchain.agwswebconsulting.it/tcp/26656/p2p/QmVYcGh2ynnpyUAAdzpbVQaCGAXah9CtwpvSfS9fN3o6tn
 ```
 
-API: `https://pqchain.agwswebconsulting.it/v1/` (reads are GET; signed transactions go to `POST /v1/txs`).
-Faucet: `https://pqchain.agwswebconsulting.it/faucet` — `pqcd wallet faucet <keystore> --url https://pqchain.agwswebconsulting.it/faucet`; see
+API: `https://pqchain.albertogalassi.it/v1/` (reads are GET; signed transactions go to `POST /v1/txs`).
+Faucet: `https://pqchain.albertogalassi.it/faucet` — `pqcd wallet faucet <keystore> --url https://pqchain.albertogalassi.it/faucet`; see
 [docs/wallet-quickstart.md](../docs/wallet-quickstart.md).
 
 | Parameter | Value |

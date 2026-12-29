@@ -15,9 +15,9 @@ serves two HTTP routers on port 26657:
   identical.
 
 On the public test network `viper-testnet-7` the API of the author's full node is
-served at `https://pqchain.agwswebconsulting.it/v1/` (read routes are GET; `POST /v1/txs`
+served at `https://pqchain.albertogalassi.it/v1/` (read routes are GET; `POST /v1/txs`
 submits a signed transaction; rate limited to 150 requests per 10 s per IP). Test coins come
-from the faucet at `https://pqchain.agwswebconsulting.it/faucet` (`GET` for info, `POST` with
+from the faucet at `https://pqchain.albertogalassi.it/faucet` (`GET` for info, `POST` with
 `{"public_key_hex": "<hex>"}` to open the account and receive 10,000,000 venom; one request per
 address and per client IP every 24 hours); see [docs/wallet-quickstart.md](docs/wallet-quickstart.md).
 You can also run your own node (`scripts/join-testnet.sh`).
@@ -548,7 +548,7 @@ Serves the Swagger UI interactive documentation page. Content-type: `text/html`.
 
 ### GET /v1/peers
 
-Connected peers with the IP address of their connection and the transport. Registered only when `api.expose_peer_addresses` is `true` (default `false`); otherwise `404`. It is meant for a seed node whose API is internal, so a status page can draw an approximate map of the network. It is never exposed publicly: the public ingress blocks it and `https://pqchain.agwswebconsulting.it` does not serve it.
+Connected peers with the IP address of their connection and the transport. Registered only when `api.expose_peer_addresses` is `true` (default `false`); otherwise `404`. It is meant for a seed node whose API is internal, so a status page can draw an approximate map of the network. It is never exposed publicly: the public ingress blocks it and `https://pqchain.albertogalassi.it` does not serve it.
 
 ```json
 {

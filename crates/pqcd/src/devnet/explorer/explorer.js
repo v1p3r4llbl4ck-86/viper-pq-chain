@@ -23,7 +23,7 @@
     revoked: "Revocata al blocco", schema: "Schema", payloadHash: "Impronta del contenuto",
     verify: "Pagina di verifica", proposals: "Proposte di governance", none: "nessuna",
     pending: "in attesa", noTxs: "Nessuna transazione.", chain: "Rete", ago: "fa", secs: "s",
-    index: "Posizione", foot: "Dati letti da questo nodo (/v1). Rete di prova: monete senza valore.",
+    index: "Posizione", foot: "Dati letti da questo nodo (/v1). Rete di prova con un solo gestore: monete senza valore.",
     rpcDocs: "API", sigAlg: "Algoritmo di firma", inBlock: "Nel blocco", expires: "Scade al blocco",
     proposal: "Proposta", votes: "Voti", pendingTx: "Transazione in attesa", recipient: "Destinatario", amount: "Importo", content: "Contenuto"
   } : {
@@ -44,7 +44,7 @@
     revoked: "Revoked at block", schema: "Schema", payloadHash: "Payload hash",
     verify: "Verification page", proposals: "Governance proposals", none: "none",
     pending: "pending", noTxs: "No transactions.", chain: "Network", ago: "ago", secs: "s",
-    index: "Index", foot: "Data read from this node (/v1). Test network: coins without value.",
+    index: "Index", foot: "Data read from this node (/v1). Test network with a single operator: coins without value.",
     rpcDocs: "API", sigAlg: "Signature algorithm", inBlock: "In block", expires: "Expires at block",
     proposal: "Proposal", votes: "Votes", pendingTx: "Pending transaction", recipient: "Recipient", amount: "Amount", content: "Content"
   };
@@ -188,7 +188,12 @@
     var t = h("table");
     t.appendChild(h("thead", null, [h("tr", null, head.map(function (x) { return h("th", null, [x]); }))]));
     t.appendChild(h("tbody", null, rows.map(function (r) {
-      return h("tr", null, r.map(function (c) { return h("td", null, [c]); }));
+      return h("tr", null, r.map(function (c, i) {
+        // The name of the column, for the phone layout.
+        var td = h("td", null, [h("span", null, [c])]);
+        td.setAttribute("data-l", head[i]);
+        return td;
+      }));
     })));
     return t;
   }
@@ -196,7 +201,11 @@
     main.textContent = "";
     nodes.forEach(function (n) { main.appendChild(n); });
   }
-  function fail(msg) { show([h("p", "error", [msg])]); }
+  function fail(msg) {
+    var p = h("p", "error", [msg]);
+    p.setAttribute("role", "alert");
+    show([p]);
+  }
   function get(path) {
     return fetch(path, { headers: { accept: "application/json" }, cache: "no-store" }).then(function (r) {
       if (r.status === 404) return null;
@@ -434,11 +443,12 @@
   }
 
   document.getElementById("q").placeholder = T.search;
+  document.getElementById("q").setAttribute("aria-label", T.search);
   document.getElementById("go").textContent = T.go;
   document.getElementById("loading").textContent = T.loading;
-  var foot = document.getElementById("foot");
-  foot.appendChild(document.createTextNode(T.foot + " "));
-  foot.appendChild(link("/docs", T.rpcDocs));
+  var api = document.getElementById("api");
+  api.textContent = T.rpcDocs;
+  document.getElementById("foot").insertBefore(h("p", null, [T.foot]), api);
   document.getElementById("search").addEventListener("submit", function (ev) {
     ev.preventDefault();
     search(document.getElementById("q").value);

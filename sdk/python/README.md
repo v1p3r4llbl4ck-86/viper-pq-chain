@@ -31,7 +31,7 @@ without them a call that needs one raises an `ImportError` that says what to ins
 ```python
 from viper_pqchain import ViperClient, TESTNET_API_URL
 
-client = ViperClient(TESTNET_API_URL)   # https://pqchain.agwswebconsulting.it
+client = ViperClient(TESTNET_API_URL)   # https://pqchain.albertogalassi.it
 
 status = client.get_status()
 print(status.chain_id, status.height, status.fork_digest)
